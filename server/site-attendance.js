@@ -1,0 +1,36 @@
+import {summarizePunches} from './domain/attendance.js';
+import {siteDay} from './domain/site-time.js';
+import {z} from 'zod';
+const dateSchema=z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v=>{const d=new Date(v+'T00:00:00.000Z');return Number.isFinite(+d)&&d.toISOString().slice(0,10)===v},'Invalid date.');
+const fail=(message,status)=>Object.assign(new Error(message),{status});
+const plus=(v,n)=>new Date(Date.parse(v+'T00:00:00.000Z')+n*86400000).toISOString().slice(0,10);
+export function registerSiteAttendance(app,{db,auth,wrap}){
+ const linked=async user=>{const x=await db.query('SELECT e.id FROM employee_accounts a JOIN employees e ON e.id=a.employee_id AND e.company_id=a.company_id WHERE a.user_id=? AND a.company_id=? AND e.status=?',[user.id,user.company_id,'Active']);if(!x.length)throw fail('No active employee is linked to this account.',403);return x[0].id};
+ const manager=(req,res,next)=>req.user.roles.includes('manager')?next():res.status(403).json({error:'Manager access required.'});
+ async function range(user,ids,from,to){
+  if(to<from||Date.parse(to)-Date.parse(from)>61*86400000)throw fail('Date range must be at most 62 days.',400);
+  if(!ids.length)return {days:[],unassigned:[]};
+  const marks=ids.map(()=>'?').join(','),args=[user.company_id,...ids];
+  const assignments=await db.query(`SELECT a.employee_id,a.effective_from,a.effective_to,s.id AS site_id,s.name,s.time_zone FROM employee_assignments a JOIN sites s ON s.id=a.site_id AND s.company_id=a.company_id WHERE a.company_id=? AND a.employee_id IN (${marks}) AND a.effective_from<=? AND (a.effective_to IS NULL OR a.effective_to>=?) ORDER BY a.effective_from DESC`,[...args,to,from]);
+  const zones=await db.query('SELECT site_id,effective_from,time_zone FROM site_time_zones WHERE company_id=? AND effective_from<=? ORDER BY effective_from DESC',[user.company_id,to]);
+  const punches=await db.query(`SELECT id,employee_id,occurred_at,direction,source,work_mode FROM punches WHERE company_id=? AND employee_id IN (${marks}) AND occurred_at>=? AND occurred_at<? ORDER BY occurred_at,id`,[...args,plus(from,-2)+'T00:00:00.000Z',plus(to,3)+'T00:00:00.000Z']);
+  const days=[],unassigned=[],used=new Set();
+  for(const employee of ids)for(let date=from;date<=to;date=plus(date,1)){
+   const candidates=assignments.filter(a=>a.employee_id===employee&&a.effective_from<=date&&(!a.effective_to||a.effective_to>=date));
+   if(candidates.length!==1){unassigned.push({employee_id:employee,date,reason:candidates.length?'Overlapping site assignments':'No site assignment'});continue}
+   const site=candidates[0],zone=zones.find(z=>z.site_id===site.site_id&&z.effective_from<=date)?.time_zone||site.time_zone,w=siteDay(date,zone),p=punches.filter(x=>x.employee_id===employee&&x.occurred_at>=w.from&&x.occurred_at<w.to);
+   if(p.some(x=>used.has(x.id)))throw fail('Site transfer creates overlapping local days; attendance needs manual review.',409);
+   for(const x of p)used.add(x.id);
+   if(p.length){const sorted=p, last=sorted.at(-1),first=sorted.find(x=>x.direction==='IN');days.push({employee_id:employee,date,timeZone:zone,site:site.name,...summarizePunches(sorted),firstInAt:first?.occurred_at||null,lastPunchAt:last?.occurred_at||null,lastDirection:last?.direction||null,currentlyIn:last?.direction==='IN',punches:p})}
+  }
+  return {days,unassigned};
+ }
+ app.get('/api/self/site-days',auth,wrap(async(req,res)=>{const from=dateSchema.parse(req.query.from),to=dateSchema.parse(req.query.to),id=await linked(req.user);res.json(await range(req.user,[id],from,to))}));
+ app.get('/api/team/site-days',auth,manager,wrap(async(req,res)=>{const from=dateSchema.parse(req.query.from),to=dateSchema.parse(req.query.to),id=await linked(req.user);const team=await db.query('SELECT e.id,e.display_name,e.employee_number FROM reporting_lines r JOIN employees e ON e.id=r.employee_id AND e.company_id=r.company_id WHERE r.company_id=? AND r.manager_employee_id=? AND e.status=? ORDER BY e.display_name',[req.user.company_id,id,'Active']);const result=await range(req.user,team.map(e=>e.id),from,to);const leave=await db.query('SELECT l.employee_id,l.start_date,l.end_date,l.status FROM leave_requests l JOIN reporting_lines r ON r.employee_id=l.employee_id AND r.company_id=l.company_id WHERE l.company_id=? AND r.manager_employee_id=? AND l.status IN (?,?) AND l.start_date<=? AND l.end_date>=?',[req.user.company_id,id,'Approved','Pending',to,from]);res.json({team,...result,leave})}));
+ app.get('/api/team/site-overview',auth,manager,wrap(async(req,res)=>{
+  const me=await linked(req.user),company=req.user.company_id,team=await db.query('SELECT e.id,e.display_name,e.employee_number FROM reporting_lines r JOIN employees e ON e.id=r.employee_id AND e.company_id=r.company_id WHERE r.company_id=? AND r.manager_employee_id=? AND e.status=? ORDER BY e.display_name',[company,me,'Active']),members=[];
+  for(const e of team){const sites=await db.query('SELECT a.effective_from,a.effective_to,s.time_zone FROM employee_assignments a JOIN sites s ON s.id=a.site_id AND s.company_id=a.company_id WHERE a.company_id=? AND a.employee_id=? ORDER BY a.effective_from DESC',[company,e.id]);const matches=sites.filter(s=>{const date=new Intl.DateTimeFormat('en-CA',{timeZone:s.time_zone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());return s.effective_from<=date&&(!s.effective_to||s.effective_to>=date)});if(matches.length!==1){members.push({...e,siteUnavailable:true,onApprovedLeave:false,punchCount:0,workedMinutes:0,exceptions:[],firstInAt:null,lastPunchAt:null,currentlyIn:false});continue}const zone=matches[0].time_zone,date=new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()),result=await range(req.user,[e.id],date,date),record=result.days[0],leave=await db.query('SELECT id FROM leave_requests WHERE company_id=? AND employee_id=? AND status=? AND start_date<=? AND end_date>=?',[company,e.id,'Approved',date,date]);members.push({...e,timeZone:zone,localDate:date,siteUnavailable:false,onApprovedLeave:!!leave.length,...(record||{punchCount:0,workedMinutes:0,exceptions:[],firstInAt:null,lastPunchAt:null,currentlyIn:false})})}
+  const pending=await db.query('SELECT COUNT(*) AS count,MIN(l.submitted_at) AS oldest FROM leave_requests l JOIN reporting_lines r ON r.employee_id=l.employee_id AND r.company_id=l.company_id WHERE l.company_id=? AND r.manager_employee_id=? AND l.status=?',[company,me,'Pending']),holiday=await db.query('SELECT COUNT(*) AS count FROM holiday_requests h JOIN reporting_lines r ON r.employee_id=h.employee_id AND r.company_id=h.company_id WHERE h.company_id=? AND r.manager_employee_id=? AND h.status=?',[company,me,'Pending']),known=members.filter(m=>!m.siteUnavailable);
+  res.json({teamSize:team.length,withPunch:known.filter(m=>m.punchCount>0).length,currentlyIn:known.filter(m=>m.currentlyIn).length,onApprovedLeave:known.filter(m=>m.onApprovedLeave).length,noPunchNoLeave:known.filter(m=>!m.punchCount&&!m.onApprovedLeave).length,missingSite:members.length-known.length,pendingLeave:Number(pending[0]?.count||0),oldestPendingLeaveAt:pending[0]?.oldest||null,pendingHolidays:Number(holiday[0]?.count||0),members});
+ }));
+}

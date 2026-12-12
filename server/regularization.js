@@ -1,0 +1,21 @@
+import {randomUUID} from 'node:crypto';
+import {z} from 'zod';
+const fail=(message,status)=>Object.assign(new Error(message),{status});
+export function registerRegularization(app,{db,auth,wrap,audit}){
+ const linked=async(q,user)=>{const rows=await q('SELECT e.id FROM employee_accounts a JOIN employees e ON e.id=a.employee_id AND e.company_id=a.company_id WHERE a.user_id=? AND a.company_id=? AND e.status=?',[user.id,user.company_id,'Active']);if(!rows.length)throw fail('No active employee is linked to this account.',403);return rows[0].id};
+ const manager=(req,res,next)=>req.user.roles.includes('manager')?next():res.status(403).json({error:'Manager access required.'});
+ app.get('/api/self/regularizations',auth,wrap(async(req,res)=>{const id=await linked(db.query,req.user);res.json(await db.query('SELECT id,occurred_at,direction,reason,status,decision_reason,submitted_at FROM regularization_requests WHERE company_id=? AND employee_id=? ORDER BY submitted_at DESC LIMIT 100',[req.user.company_id,id]))}));
+ app.post('/api/self/regularizations',auth,wrap(async(req,res)=>{
+  const d=z.object({occurredAt:z.string().datetime({offset:true}),direction:z.enum(['IN','OUT']),reason:z.string().trim().min(1).max(500)}).parse(req.body),time=new Date(d.occurredAt);
+  if(time.getTime()>Date.now())throw fail('The proposed punch cannot be in the future.',400);
+  const id=randomUUID();await db.transaction(async q=>{const employee=await linked(q,req.user);const mgr=await q('SELECT manager_employee_id FROM reporting_lines WHERE company_id=? AND employee_id=?',[req.user.company_id,employee]);if(!mgr.length)throw fail('No reporting manager is assigned.',400);await q('INSERT INTO regularization_requests(id,company_id,employee_id,occurred_at,direction,reason,status,submitted_by,submitted_at) VALUES(?,?,?,?,?,?,?,?,?)',[id,req.user.company_id,employee,time.toISOString(),d.direction,d.reason,'Pending',req.user.id,new Date().toISOString()]);await audit(q,req.user,'regularization.requested',id)});res.status(201).json({id});
+ }));
+ app.get('/api/team/regularizations',auth,manager,wrap(async(req,res)=>{const id=await linked(db.query,req.user);res.json(await db.query('SELECT x.id,x.employee_id,e.display_name,x.occurred_at,x.direction,x.reason,x.status,x.submitted_at,x.decision_reason FROM regularization_requests x JOIN reporting_lines r ON r.employee_id=x.employee_id AND r.company_id=x.company_id JOIN employees e ON e.id=x.employee_id AND e.company_id=x.company_id WHERE x.company_id=? AND r.manager_employee_id=? ORDER BY x.submitted_at DESC LIMIT 100',[req.user.company_id,id]))}));
+ app.post('/api/team/regularizations/:id/decision',auth,manager,wrap(async(req,res)=>{
+  const d=z.object({decision:z.enum(['Approved','Rejected']),reason:z.string().trim().min(1).max(500)}).parse(req.body);
+  await db.transaction(async q=>{const me=await linked(q,req.user);await q('UPDATE companies SET name=name WHERE id=?',[req.user.company_id]);const rows=await q('SELECT x.* FROM regularization_requests x JOIN reporting_lines r ON r.employee_id=x.employee_id AND r.company_id=x.company_id WHERE x.id=? AND x.company_id=? AND r.manager_employee_id=?',[req.params.id,req.user.company_id,me]);if(!rows.length)throw fail('Request not found.',404);const x=rows[0];if(x.employee_id===me||x.submitted_by===req.user.id)throw fail('You cannot decide your own request.',403);if(x.status!=='Pending')throw fail('Request has already been decided.',409);let punch=null;
+   if(d.decision==='Approved'){const existing=await q('SELECT id FROM punches WHERE company_id=? AND employee_id=? AND occurred_at=? AND direction=?',[req.user.company_id,x.employee_id,x.occurred_at,x.direction]);if(existing.length)throw fail('An identical punch already exists.',409);punch=randomUUID();await q('INSERT INTO punches(id,company_id,employee_id,occurred_at,direction,source,created_at) VALUES(?,?,?,?,?,?,?)',[punch,req.user.company_id,x.employee_id,x.occurred_at,x.direction,'Regularization',new Date().toISOString()])}
+   await q('UPDATE regularization_requests SET status=?,decided_by=?,decided_at=?,decision_reason=?,punch_id=? WHERE id=? AND company_id=?',[d.decision,req.user.id,new Date().toISOString(),d.reason,punch,x.id,req.user.company_id]);await audit(q,req.user,'regularization.'+d.decision.toLowerCase(),x.id)
+  });res.status(204).end();
+ }));
+}

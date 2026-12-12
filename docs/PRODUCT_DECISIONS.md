@@ -1,0 +1,11 @@
+# Product development principles
+
+Apply the stakeholder directive alongside the supplied standalone product and dashboard specifications. This document records product decisions; it does not represent external stakeholder review or professional certification.
+
+Evaluate substantial features from the relevant user, attendance and leave operations, payroll, security, usability, implementation and support perspectives. Start with the problem, customer configuration, permissions and acceptance criteria. Use one shared product and authoritative owner for each data domain. Plan for small organizations and multi-site enterprises, external HR and payroll connections, and standalone deployment without requiring payroll configuration for attendance-only customers.
+
+Separate evidence from policy outcomes. Preserve original punches, record decisions and their reasons, and make historical calculations reproducible. Handle schedules, holidays, night shifts, missing punches, approvals, historical changes and period locks before using outputs for payroll. Verify jurisdiction-specific rules rather than assuming statutory requirements. Device access needs authenticated, replay-resistant ingestion; physical compatibility needs device-specific evidence.
+
+Use shared components and accessible responsive behavior. The supplied screenshots are visual references for compact navigation, workspace context, tables and focused popup workflows; they are not implementation documents to copy. Show authorized persisted data and identify incomplete capabilities. Evaluate keyboard, mobile, error, empty and realistic-data states.
+
+Important gaps in the current foundation: administrators have broad company HR access; system administration and HR/payroll permissions are not yet separated. Administrator, manager and employee capabilities can be combined in a limited way, but a full multi-role and granular permission model is absent. The balance is an optional single whole-day pool without accruals or leave types. Reporting lines and weekly offs are not effective-dated, and shift previews are not assigned-shift policy calculations. Access recovery, account lifecycle, site isolation, true period closing, device adapters, production deployment, and PostgreSQL/MySQL integration tests remain necessary. The current implementation must not be treated as production ready.
