@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import {assertEmployeeSiteRange,assertEmployeeSiteInstant} from './site-scope.js';
 
 // Leave types and a running ledger. Balance = sum of ledger entries for (employee, leave type).
 // Entry types: opening, credit, accrual, adjustment, debit (approved leave), reversal (cancelled leave), lapse (year-end).
@@ -10,9 +11,9 @@ const round2=n=>Math.round(n*100)/100;
 const today=()=>new Date().toISOString().slice(0,10);
 const isoDate=z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
-async function addEntry(q,user,{employeeId,typeId,entryType,days,effectiveDate,period=null,requestId=null,key=null,reason}){
+async function addEntry(q,user,{employeeId,typeId,entryType,days,effectiveDate,period=null,requestId=null,key=null,reason,reversesId=null}){
   if(key&&(await q('SELECT id FROM leave_ledger WHERE company_id=? AND idempotency_key=?',[user.company_id,key])).length)return false;
-  await q('INSERT INTO leave_ledger(id,company_id,employee_id,leave_type_id,entry_type,days,effective_date,period,request_id,idempotency_key,reason,created_at,actor_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',[randomUUID(),user.company_id,employeeId,typeId,entryType,round2(days),effectiveDate,period,requestId,key,reason,new Date().toISOString(),user.id]);
+  await q('INSERT INTO leave_ledger(id,company_id,employee_id,leave_type_id,entry_type,days,effective_date,period,request_id,idempotency_key,reason,created_at,actor_id,reverses_entry_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[randomUUID(),user.company_id,employeeId,typeId,entryType,round2(days),effectiveDate,period,requestId,key,reason,new Date().toISOString(),user.id,reversesId]);
   return true;
 }
 export async function balanceOf(q,companyId,employeeId,typeId,asOf=null){
@@ -53,18 +54,18 @@ export async function debitTrackedBalance(q,user,requestId,employeeId,days){
 }
 // Reverses exactly what was debited for a request (nothing if it was never debited).
 async function reverseDebit(q,user,requestId,reason){
-  const d=await q('SELECT employee_id,leave_type_id,days,effective_date FROM leave_ledger WHERE company_id=? AND idempotency_key=?',[user.company_id,`debit:${requestId}`]);
+  const d=await q('SELECT id,employee_id,leave_type_id,days,effective_date FROM leave_ledger WHERE company_id=? AND idempotency_key=?',[user.company_id,`debit:${requestId}`]);
   if(!d.length)return 0;
-  await addEntry(q,user,{employeeId:d[0].employee_id,typeId:d[0].leave_type_id,entryType:'reversal',days:-Number(d[0].days),effectiveDate:d[0].effective_date,requestId,key:`reversal:${requestId}`,reason});
+  await addEntry(q,user,{employeeId:d[0].employee_id,typeId:d[0].leave_type_id,entryType:'reversal',days:-Number(d[0].days),effectiveDate:d[0].effective_date,requestId,key:`reversal:${requestId}`,reason,reversesId:d[0].id});
   return -Number(d[0].days);
 }
-const lockCalendar=(q,c)=>q('UPDATE leave_calendars SET weekly_off_days=weekly_off_days WHERE company_id=?',[c]);
+const lockCalendar=(q,c)=>q('UPDATE companies SET name=name WHERE id=?',[c]);
 async function ensureGeneral(q,user){let id=await generalType(q,user.company_id);if(!id){id=randomUUID();await q('INSERT INTO leave_types(id,company_id,code,name,paid,tracks_balance,annual_entitlement,accrual,carry_forward_max,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',[id,user.company_id,'GEN','General leave',1,1,null,'none',null,'Active',new Date().toISOString()])}return id}
 async function linkedEmployee(q,user){const e=await q('SELECT e.id FROM employee_accounts a JOIN employees e ON e.id=a.employee_id AND e.company_id=a.company_id WHERE a.user_id=? AND a.company_id=? AND e.status=?',[user.id,user.company_id,'Active']);if(!e.length)throw fail('No active employee linked.',403);return e[0].id}
 
 const typeBody=z.object({code:text(1,16).transform(v=>v.toUpperCase()),name:text(1,100),paid:z.boolean(),tracksBalance:z.boolean(),annualEntitlement:z.number().min(0).max(366).nullable().optional(),accrual:z.enum(['none','monthly','yearly']).default('none'),carryForwardMax:z.number().min(0).max(366).nullable().optional()}).refine(x=>x.accrual==='none'||(x.tracksBalance&&x.annualEntitlement),'Accrual needs a tracked balance and an annual entitlement.');
 
-export function registerLeaveBalances(app,{db,auth,can,wrap,audit}){
+export function registerLeaveBalances(app,{db,auth,can,canAtSite,wrap,audit}){
   // ----- Leave types -----
   app.get('/api/leave/types',auth,wrap(async(req,res)=>res.json(await db.query('SELECT id,code,name,paid,tracks_balance,annual_entitlement,accrual,carry_forward_max,status FROM leave_types WHERE company_id=? ORDER BY status,name',[req.user.company_id]))));
   app.post('/api/leave/types',auth,can('leave.admin'),wrap(async(req,res)=>{
@@ -87,13 +88,21 @@ export function registerLeaveBalances(app,{db,auth,can,wrap,audit}){
   }));
 
   // ----- Balances -----
-  app.get('/api/leave/balances',auth,can('leave.read'),wrap(async(req,res)=>{
+  app.get('/api/leave/balances',auth,canAtSite('leave.read'),wrap(async(req,res)=>{
     const c=req.user.company_id;
-    const rows=await db.query('SELECT l.employee_id,l.leave_type_id,SUM(l.days) AS days,e.display_name,e.employee_number FROM leave_ledger l JOIN employees e ON e.id=l.employee_id AND e.company_id=l.company_id WHERE l.company_id=? GROUP BY l.employee_id,l.leave_type_id,e.display_name,e.employee_number ORDER BY e.display_name',[c]);
-    const pending=await db.query('SELECT employee_id,leave_type_id,SUM(leave_days) AS days FROM leave_requests WHERE company_id=? AND status=? AND leave_type_id IS NOT NULL GROUP BY employee_id,leave_type_id',[c,'Pending']);
+    const read=async q=>{
+    const rows=await q('SELECT l.employee_id,l.leave_type_id,SUM(l.days) AS days,e.display_name,e.employee_number FROM leave_ledger l JOIN employees e ON e.id=l.employee_id AND e.company_id=l.company_id WHERE l.company_id=? GROUP BY l.employee_id,l.leave_type_id,e.display_name,e.employee_number ORDER BY e.display_name',[c]);
+    const pending=await q('SELECT employee_id,leave_type_id,SUM(leave_days) AS days FROM leave_requests WHERE company_id=? AND status=? AND leave_type_id IS NOT NULL GROUP BY employee_id,leave_type_id',[c,'Pending']);
     const pend=new Map(pending.map(p=>[p.employee_id+'|'+p.leave_type_id,Number(p.days)]));
-    const general=await generalType(db.query,c);
-    res.json(rows.map(r=>({...r,days:round2(Number(r.days)),pending:pend.get(r.employee_id+'|'+r.leave_type_id)||0,legacy_general:r.leave_type_id===general})));
+    const general=await generalType(q,c);
+    let allowed=null;
+    if(req.siteScope!==null){
+      const now=new Date().toISOString();allowed=new Set();
+      for(const employeeId of new Set(rows.map(r=>r.employee_id))){try{await assertEmployeeSiteInstant(q,c,employeeId,now,req.siteScope,{useShifts:false});allowed.add(employeeId)}catch(e){if(e.status!==404)throw e}}
+    }
+    return rows.filter(r=>!allowed||allowed.has(r.employee_id)).map(r=>({...r,days:round2(Number(r.days)),pending:pend.get(r.employee_id+'|'+r.leave_type_id)||0,legacy_general:r.leave_type_id===general}));
+    };
+    res.json(req.siteScope!==null?await db.transaction(read):await read(db.query));
   }));
   // Manual adjustment (positive or negative) with a reason. Kept for compatibility: /credit adds to General leave when no type is given.
   const adjust=async(req,res,{defaultEntry})=>{
@@ -102,17 +111,19 @@ export function registerLeaveBalances(app,{db,auth,can,wrap,audit}){
       await lockCalendar(q,req.user.company_id);
       const cal=await q('SELECT company_id FROM leave_calendars WHERE company_id=?',[req.user.company_id]);if(!cal.length)throw fail('Configure the leave calendar first.',400);
       const emp=await q('SELECT id FROM employees WHERE id=? AND company_id=? AND status=?',[d.employeeId,req.user.company_id,'Active']);if(!emp.length)throw fail('Employee not found.',404);
+      const currentDate=await assertEmployeeSiteInstant(q,req.user.company_id,d.employeeId,new Date().toISOString(),req.siteScope,{useShifts:false}),effectiveDate=d.effectiveDate||currentDate||today();
+      await assertEmployeeSiteRange(q,req.user.company_id,d.employeeId,effectiveDate,effectiveDate,req.siteScope);
       let typeId=d.leaveTypeId;
       if(typeId){const t=await q('SELECT tracks_balance FROM leave_types WHERE id=? AND company_id=? AND status=?',[typeId,req.user.company_id,'Active']);if(!t.length)throw fail('Leave type not found.',404);if(!Number(t[0].tracks_balance))throw fail('This leave type does not track a balance.',400)}
       else{if(d.days<0)throw fail('Choose a leave type for a deduction.',400);typeId=await ensureGeneral(q,req.user)}
       if(d.days<0){const b=await balanceOf(q,req.user.company_id,d.employeeId,typeId);if(b.days+d.days<0)throw fail(`Deduction exceeds the balance of ${b.days} day(s).`,409)}
-      await addEntry(q,req.user,{employeeId:d.employeeId,typeId,entryType:d.entryType||defaultEntry,days:d.days,effectiveDate:d.effectiveDate||today(),reason:d.reason});
+      await addEntry(q,req.user,{employeeId:d.employeeId,typeId,entryType:d.entryType||defaultEntry,days:d.days,effectiveDate,reason:d.reason});
       await audit(q,req.user,d.days>0?'leave.balance_credited':'leave.balance_deducted',d.employeeId);
     });
     res.status(204).end();
   };
-  app.post('/api/leave/balances/credit',auth,can('leave.admin'),wrap((req,res)=>adjust(req,res,{defaultEntry:'credit'})));
-  app.post('/api/leave/balances/adjust',auth,can('leave.admin'),wrap((req,res)=>adjust(req,res,{defaultEntry:'adjustment'})));
+  app.post('/api/leave/balances/credit',auth,canAtSite('leave.admin'),wrap((req,res)=>adjust(req,res,{defaultEntry:'credit'})));
+  app.post('/api/leave/balances/adjust',auth,canAtSite('leave.admin'),wrap((req,res)=>adjust(req,res,{defaultEntry:'adjustment'})));
 
   // ----- Accrual -----
   // Credits each accruing type for employees employed at any point in the month. Safe to re-run (idempotent per employee, type and month).
@@ -177,11 +188,11 @@ export function registerLeaveBalances(app,{db,auth,can,wrap,audit}){
     res.status(204).end();
   }));
   // Administrator cancellation of approved leave (including leave that has started), with a reason.
-  app.post('/api/leave/requests/:id/cancel',auth,can('leave.admin'),wrap(async(req,res)=>{
+  app.post('/api/leave/requests/:id/cancel',auth,canAtSite('leave.admin'),wrap(async(req,res)=>{
     const d=z.object({reason:text(1,500)}).parse(req.body);
     await db.transaction(async q=>{
       await lockCalendar(q,req.user.company_id);
-      const r=await q('SELECT status FROM leave_requests WHERE id=? AND company_id=?',[req.params.id,req.user.company_id]);if(!r.length)throw fail('Request not found.',404);
+      const r=await q('SELECT status,employee_id,start_date,end_date FROM leave_requests WHERE id=? AND company_id=?',[req.params.id,req.user.company_id]);if(!r.length)throw fail('Request not found.',404);await assertEmployeeSiteRange(q,req.user.company_id,r[0].employee_id,r[0].start_date,r[0].end_date,req.siteScope);
       if(r[0].status!=='Approved')throw fail('Only approved requests can be cancelled here.',409);
       await reverseDebit(q,req.user,req.params.id,`Cancelled: ${d.reason}`);
       await q('UPDATE leave_requests SET status=?,decided_by=?,decided_at=?,decision_reason=? WHERE id=?',['Cancelled',req.user.id,new Date().toISOString(),d.reason,req.params.id]);

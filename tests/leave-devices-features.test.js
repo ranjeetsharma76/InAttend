@@ -44,6 +44,7 @@ test('leave types, ledger, accrual, cancellation, year-end; device event log; co
  bal=await json(req('/api/self/leave-balance','GET',undefined,worker));assert.equal(elBal().balance,3);
  // Employee cancels approved future leave: exact reversal
  assert.equal((await req(`/api/self/leave/${r1}/cancel`,'POST',undefined,worker)).status,204);
+ const reversal=await db.query('SELECT d.id AS debit_id,r.reverses_entry_id FROM leave_ledger d JOIN leave_ledger r ON r.reverses_entry_id=d.id AND r.company_id=d.company_id WHERE d.request_id=? AND d.entry_type=? AND r.entry_type=?',[r1,'debit','reversal']);assert.equal(reversal.length,1);assert.equal(reversal[0].debit_id,reversal[0].reverses_entry_id);
  bal=await json(req('/api/self/leave-balance','GET',undefined,worker));assert.equal(elBal().balance,6);
  assert.equal((await req(`/api/self/leave/${r1}/cancel`,'POST',undefined,worker)).status,409,'already cancelled');
  const mine=await json(req('/api/self/leave','GET',undefined,worker));assert.equal(mine.find(x=>x.id===r1).status,'Cancelled');assert.equal(mine.find(x=>x.id===r1).leave_type,'Earned leave');
@@ -58,8 +59,9 @@ test('leave types, ledger, accrual, cancellation, year-end; device event log; co
  const thisYear=new Date().getUTCFullYear();
  assert.equal((await req('/api/leave/year-end','POST',{year:thisYear},admin)).status,400);
  const preview=await json(req(`/api/leave/year-end/preview?year=${thisYear-1}`,'GET',undefined,admin));assert.ok(Array.isArray(preview.rows));
- // Simulate a past year by back-dating this test company's entries
- await db.query("UPDATE leave_ledger SET effective_date='2025-06-01' WHERE leave_type_id=?",[el]);
+ // Create a historical balance using immutable compensating entries.
+ assert.equal((await req('/api/leave/balances/adjust','POST',{employeeId:w,leaveTypeId:el,days:8.5,effectiveDate:'2025-06-01',reason:'Historical opening'},admin)).status,204);
+ assert.equal((await req('/api/leave/balances/adjust','POST',{employeeId:w,leaveTypeId:el,days:-8.5,reason:'Offset test opening'},admin)).status,204);
  const ye=await json(req('/api/leave/year-end','POST',{year:2025},admin));const row=ye.rows.find(r=>r.employee==='worker');assert.equal(row.balance,8.5);assert.equal(row.lapse,3.5);
  await req('/api/leave/year-end','POST',{year:2025},admin);
  bal=await json(req('/api/self/leave-balance','GET',undefined,worker));assert.equal(elBal().balance,5);

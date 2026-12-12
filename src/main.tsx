@@ -14,6 +14,7 @@ import {Auth} from './features/Auth';
 import {AccountPage,ApprovalsPage,MyAttendancePage,MyLeavePage,TeamPunchesPage} from './features/SelfService';
 import {AccessPage,AdminRolesPage,AttendancePage,DevicesPage,LeaveAdminPage,OrganizationPage,PeoplePage} from './pages/AdminPages';
 import {CompanySettingsPage} from './pages/CompanySettings';
+import {SiteWorkspace} from './features/SiteWorkspace';
 import {builtInDefaults,usePreferences,type GlobalPrefs,type WorkspacePrefs} from './lib/prefs';
 import {go,useRoute} from './lib/router';
 import {defaultWorkspace,workspacesFor,type Identity,type Workspace} from './lib/workspaces';
@@ -62,6 +63,7 @@ function App(){
  const ctx={can:(p:string)=>identity.user.permissions.includes(p),roles:identity.user.roles,pageSize:effective.pageSize||25,workspace:workspace.id,features:identity.features,reloadIdentity:()=>void loadIdentity()};
  const page=workspace.id==='my'?(p==='attendance'?<MyAttendancePage/>:p==='leave'?<MyLeavePage params={params}/>:p==='account'?<AccountPage onLogout={()=>void logout()}/>:<MyDashboard tab={tab} onTab={onTab} user={identity.user.displayName} leaveOn={leaveOn}/>)
   :workspace.id==='manager'?(p==='approvals'?<ApprovalsPage/>:p==='team-attendance'?<TeamPunchesPage/>:<ManagerDashboard tab={tab} onTab={onTab} leaveOn={leaveOn}/>)
+  :workspace.id==='site'?<SiteWorkspace key={JSON.stringify([identity.user.permissions,identity.user.sitePermissions])} page={p} identity={identity}/>
   :workspace.id==='hr'?(p==='people'?<PeoplePage params={params}/>:p==='organization'?<OrganizationPage params={params}/>:p==='access'?<AccessPage/>:p==='company'?<CompanySettingsPage/>:p==='leave'?<LeaveAdminPage params={params}/>:<OperationsDashboard ws="hr" tab={tab} onTab={onTab}/>)
   :workspace.id==='ops'?(p==='attendance'?<AttendancePage params={params}/>:p==='leave'?<LeaveAdminPage params={params}/>:p==='devices'?<DevicesPage params={params}/>:<OperationsDashboard ws="ops" tab={tab} onTab={onTab}/>)
   :(p==='admins'?<AdminRolesPage/>:<SystemDashboard/>);

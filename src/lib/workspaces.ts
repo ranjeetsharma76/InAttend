@@ -1,7 +1,7 @@
 import {Activity,Building2,CalendarDays,Clock3,Fingerprint,Gauge,KeyRound,LayoutDashboard,ListChecks,ServerCog,Settings2,ShieldCheck,UserCog,UserRound,Users,type LucideIcon} from 'lucide-react';
-export type Identity={user:{id:string;displayName:string;role:string;roles:string[];permissions:string[];hasEmployee:boolean};company:{id:string;name:string};homeCompanyId:string;companies:{id:string;name:string}[];features:{leave:boolean;payrollMode:string;setupMode:'simple'|'advanced'};previewData?:boolean};
-export type WorkspaceId='my'|'manager'|'hr'|'ops'|'system';
-export type NavItem={page:string;label:string;icon:LucideIcon;section:string;needs?:string[];leave?:boolean};
+export type Identity={user:{id:string;displayName:string;role:string;roles:string[];permissions:string[];sitePermissions?:Record<string,string[]>;hasEmployee:boolean};company:{id:string;name:string};homeCompanyId:string;companies:{id:string;name:string}[];features:{leave:boolean;payrollMode:string;setupMode:'simple'|'advanced'};previewData?:boolean};
+export type WorkspaceId='my'|'manager'|'hr'|'ops'|'system'|'site';
+export type NavItem={page:string;label:string;icon:LucideIcon;section:string;needs?:string[];siteNeeds?:string[];leave?:boolean};
 export type Workspace={id:WorkspaceId;label:string;description:string;icon:LucideIcon;nav:NavItem[]};
 // A workspace is UI context only. Every API enforces its own permission; nothing here grants access.
 const all:(Workspace&{visible:(i:Identity)=>boolean})[]=[
@@ -14,6 +14,13 @@ const all:(Workspace&{visible:(i:Identity)=>boolean})[]=[
   {page:'home',label:'Team Dashboard',icon:LayoutDashboard,section:'Overview'},
   {page:'approvals',label:'Approvals',icon:ListChecks,section:'Workforce'},
   {page:'team-attendance',label:'Team Punches',icon:Clock3,section:'Workforce'}]},
+ {id:'site',label:'Site Workspace',description:'Site-scoped people, attendance and leave records',icon:Building2,visible:i=>Object.values(i.user.sitePermissions||{}).some(v=>v.length>0),nav:[
+  {page:'home',label:'Site overview',icon:LayoutDashboard,section:'Overview'},
+  {page:'people',label:'People',icon:Users,section:'Workforce',siteNeeds:['people.read']},
+  {page:'attendance',label:'Attendance & rosters',icon:Clock3,section:'Workforce',siteNeeds:['attendance.read']},
+  {page:'devices',label:'Devices',icon:Fingerprint,section:'Operations',siteNeeds:['devices.manage']},
+  {page:'payroll',label:'Sealed payroll',icon:ShieldCheck,section:'Operations',siteNeeds:['payroll.read']},
+  {page:'leave',label:'Leave requests',icon:CalendarDays,section:'Workforce',siteNeeds:['leave.read'],leave:true}]},
  {id:'hr',label:'HR Workspace',description:'Employees, organization structure, leave administration and accounts',icon:UserCog,visible:i=>['people.write','org.write','access.employees'].some(p=>i.user.permissions.includes(p)),nav:[
   {page:'home',label:'HR Dashboard',icon:LayoutDashboard,section:'Overview'},
   {page:'people',label:'People',icon:Users,section:'People',needs:['people.read']},
@@ -32,9 +39,10 @@ const all:(Workspace&{visible:(i:Identity)=>boolean})[]=[
 ];
 export function workspacesFor(identity:Identity):Workspace[]{
  const has=(n?:string[])=>!n||n.some(p=>identity.user.permissions.includes(p));
- return all.filter(w=>w.visible(identity)).map(({visible:_v,...w})=>({...w,nav:w.nav.filter(n=>has(n.needs)&&(!n.leave||identity.features?.leave!==false))})).filter(w=>w.nav.length);
+ const hasSite=(n?:string[])=>!n||n.some(p=>identity.user.permissions.includes(p)||(identity.user.sitePermissions?.[p]?.length||0)>0);
+ return all.filter(w=>w.visible(identity)).map(({visible:_v,...w})=>({...w,nav:w.nav.filter(n=>has(n.needs)&&hasSite(n.siteNeeds)&&(!n.leave||identity.features?.leave!==false))})).filter(w=>w.nav.length);
 }
 export function defaultWorkspace(list:Workspace[],preferred?:string):WorkspaceId{return (list.find(w=>w.id===preferred)||list.find(w=>w.id==='my')||list[0]).id}
 const roleNames:Record<string,string>={hr_admin:'HR Admin',attendance_admin:'Attendance Admin',system_admin:'System Admin',manager:'Manager'};
-export const roleLabel=(identity:Identity)=>[...identity.user.roles.filter(r=>roleNames[r]).map(r=>roleNames[r]),identity.user.hasEmployee?'Employee':null].filter(Boolean).join(' · ')||'User';
+export const roleLabel=(identity:Identity)=>[...identity.user.roles.filter(r=>roleNames[r]).map(r=>roleNames[r]),Object.values(identity.user.sitePermissions||{}).some(v=>v.length)?'Site access':null,identity.user.hasEmployee?'Employee':null].filter(Boolean).join(' · ')||'User';
 export const can=(identity:Identity,p:string)=>identity.user.permissions.includes(p);

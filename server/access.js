@@ -37,36 +37,43 @@ const fail=(message,status)=>Object.assign(new Error(message),{status});
 // The client may ask for another company with X-Company-Id; it must hold a role assignment there.
 export async function resolveAccess(db,req,user){
   const home=user.company_id,requested=req.get('x-company-id')||'';
-  const assignments=await db.query('SELECT company_id,role FROM role_assignments WHERE user_id=?',[user.id]);
+  const assignments=await db.query('SELECT company_id,role,site_id FROM role_assignments WHERE user_id=?',[user.id]);
   const companies=[...new Set([home,...assignments.map(a=>a.company_id)])];
   const active=requested||home;
   if(!companies.includes(active))throw fail('You do not have access to that company.',403);
-  const roles=new Set(assignments.filter(a=>a.company_id===active).map(a=>a.role));
-  if(active===home&&user.role==='manager')roles.add('manager');
+  const grants=assignments.filter(a=>a.company_id===active),roles=new Set(grants.filter(a=>!a.site_id).map(a=>a.role));
+  // Legacy manager accounts predate role assignments; an explicit scoped grant must never
+  // be silently upgraded by the old users.role fallback.
+  if(active===home&&user.role==='manager'&&!grants.some(a=>a.role==='manager'))roles.add('manager');
   const list=[...roles];
-  return {home_company_id:home,company_id:active,companies,roles:[...list,...(list.some(r=>ROLES[r]?.admin)?['admin']:[]),...(active===home?['employee']:[])],permissions:permissionsFor(list)};
+  const sitePermissions={};for(const grant of grants.filter(a=>a.site_id)){const site=await db.query('SELECT id FROM sites WHERE id=? AND company_id=?',[grant.site_id,active]);if(!site.length)continue;for(const permission of ROLES[grant.role]?.permissions||[]){if(!sitePermissions[permission])sitePermissions[permission]=[];if(!sitePermissions[permission].includes(grant.site_id))sitePermissions[permission].push(grant.site_id)}}
+  return {home_company_id:home,company_id:active,companies,roles:[...list,...(list.some(r=>ROLES[r]?.admin)?['admin']:[]),...(active===home?['employee']:[])],permissions:permissionsFor(list),sitePermissions};
 }
 
 // Middleware: allow when the user holds ANY of the listed permissions in the active company.
 export const can=(...needed)=>(req,res,next)=>needed.some(p=>req.user.permissions.includes(p))?next():res.status(403).json({error:'Not permitted.'});
+// Only explicitly adapted routes may use a site-scoped grant. All other `can` routes
+// continue to require a company-wide grant, so a restricted role cannot leak other sites.
+export const canAtSite=permission=>(req,res,next)=>{if(req.user.permissions.includes(permission)){req.siteScope=null;return next()}const ids=req.user.sitePermissions?.[permission]||[];if(!ids.length)return res.status(403).json({error:'Not permitted.'});if(req.app.locals.dbProvider!=='sqlite')return res.status(409).json({error:'Site-scoped access requires the verified SQLite provider.'});req.siteScope=ids;next()};
 
 export function registerAccess(app,{db,auth,wrap,audit}){
   app.get('/api/access/roles',auth,can('access.admins','access.employees'),(req,res)=>res.json({roles:Object.entries(ROLES).map(([id,r])=>({id,...r})),permissions:PERMISSIONS}));
   app.get('/api/access/assignments',auth,can('access.admins','access.employees'),wrap(async(req,res)=>{
     const users=await db.query('SELECT u.id,u.username,u.display_name,u.role,u.company_id AS home_company_id,a.employee_id FROM users u LEFT JOIN employee_accounts a ON a.user_id=u.id AND a.company_id=? WHERE u.company_id=? OR u.id IN (SELECT user_id FROM role_assignments WHERE company_id=?) ORDER BY u.display_name',[req.user.company_id,req.user.company_id,req.user.company_id]);
     const rows=await db.query('SELECT user_id,role,site_id,created_at FROM role_assignments WHERE company_id=?',[req.user.company_id]);
-    res.json(users.map(u=>({...u,roles:rows.filter(r=>r.user_id===u.id).map(r=>r.role)})));
+    res.json(users.map(u=>({...u,roles:rows.filter(r=>r.user_id===u.id).map(r=>r.role),roleGrants:rows.filter(r=>r.user_id===u.id).map(r=>({role:r.role,siteId:r.site_id||null}))})));
   }));
-  const body=z.object({userId:z.string().uuid(),role:z.enum(['hr_admin','attendance_admin','system_admin'])});
+  const body=z.object({userId:z.string().uuid(),role:z.enum(['hr_admin','attendance_admin','system_admin']),siteId:z.string().uuid().optional()}).strict();
   app.post('/api/access/assignments',auth,can('access.admins'),wrap(async(req,res)=>{
     const d=body.parse(req.body);
     if(!req.user.roles.includes(d.role))throw fail('You can only grant an administrator role you hold in this company.',403);
     await db.transaction(async q=>{
       const u=await q('SELECT id FROM users WHERE id=? AND (company_id=? OR id IN (SELECT user_id FROM role_assignments WHERE company_id=?))',[d.userId,req.user.company_id,req.user.company_id]);
       if(!u.length)throw fail('Account not found.',404);
-      const existing=await q('SELECT id FROM role_assignments WHERE user_id=? AND company_id=? AND role=?',[d.userId,req.user.company_id,d.role]);
-      if(existing.length)return;
-      await q('INSERT INTO role_assignments(id,user_id,company_id,role,created_at,created_by) VALUES(?,?,?,?,?,?)',[randomUUID(),d.userId,req.user.company_id,d.role,new Date().toISOString(),req.user.id]);
+      if(d.siteId){if(d.role==='system_admin')throw fail('System Administrator is company-wide.',400);const sites=await q('SELECT id FROM sites WHERE id=? AND company_id=? AND status=?',[d.siteId,req.user.company_id,'Active']);if(!sites.length)throw fail('Site not found.',404)}
+      const existing=await q('SELECT id,site_id FROM role_assignments WHERE user_id=? AND company_id=? AND role=?',[d.userId,req.user.company_id,d.role]);
+      if(existing.length){if((existing[0].site_id||null)===(d.siteId||null))return;throw fail('Revoke the existing role before changing its scope.',409)}
+      await q('INSERT INTO role_assignments(id,user_id,company_id,site_id,role,created_at,created_by) VALUES(?,?,?,?,?,?,?)',[randomUUID(),d.userId,req.user.company_id,d.siteId||null,d.role,new Date().toISOString(),req.user.id]);
       await audit(q,req.user,`role.granted.${d.role}`,d.userId);
     });
     res.status(204).end();

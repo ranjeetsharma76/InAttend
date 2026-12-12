@@ -32,7 +32,7 @@ export async function createEmployment(q,user,employeeId,d){
   return employmentId;
 }
 
-export function registerOrganization(app,{db,auth,can,wrap,audit}){
+export function registerOrganization(app,{db,auth,can,canAtSite,wrap,audit}){
   // Companies the user is authorized for (role assignment or home company).
   app.get('/api/org/companies',auth,wrap(async(req,res)=>res.json(await db.query(`SELECT id,name,created_at FROM companies WHERE id IN (${req.user.companies.map(()=>'?').join(',')}) ORDER BY name`,req.user.companies))));
   // A new legal entity. The creator receives the same roles there that they hold in the current company.
@@ -42,14 +42,14 @@ export function registerOrganization(app,{db,auth,can,wrap,audit}){
       const same=await q(`SELECT id FROM companies WHERE LOWER(name)=LOWER(?) AND id IN (${req.user.companies.map(()=>'?').join(',')})`,[d.name,...req.user.companies]);if(same.length)throw fail('A company with this name already exists.',409);
       await q('INSERT INTO companies(id,name,created_at) VALUES(?,?,?)',[id,d.name,now]);
       await q('INSERT INTO sites(id,company_id,code,name,time_zone,status,created_at) VALUES(?,?,?,?,?,?,?)',[randomUUID(),id,'MAIN',d.siteName,d.timeZone,'Active',now]);
-      const roles=await q('SELECT role FROM role_assignments WHERE user_id=? AND company_id=? AND role<>?',[req.user.id,req.user.company_id,'manager']);
+      const roles=await q('SELECT role FROM role_assignments WHERE user_id=? AND company_id=? AND role<>? AND site_id IS NULL',[req.user.id,req.user.company_id,'manager']);
       for(const r of roles)await q('INSERT INTO role_assignments(id,user_id,company_id,role,created_at,created_by) VALUES(?,?,?,?,?,?)',[randomUUID(),req.user.id,id,r.role,now,req.user.id]);
       await audit(q,req.user,'company.created',id);
     });
     res.status(201).json({id});
   }));
 
-  app.get('/api/org/sites',auth,can('org.read'),wrap(async(req,res)=>res.json(await db.query('SELECT s.id,s.code,s.name,s.time_zone,s.status,(SELECT COUNT(*) FROM employee_assignments a JOIN employees e ON e.id=a.employee_id WHERE a.site_id=s.id AND a.effective_from<=? AND (a.effective_to IS NULL OR a.effective_to>=?) AND e.status=?) AS headcount FROM sites s WHERE s.company_id=? ORDER BY s.code',[today(),today(),'Active',req.user.company_id]))));
+  app.get('/api/org/sites',auth,canAtSite('org.read'),wrap(async(req,res)=>{const filter=req.siteScope?` AND s.id IN (${req.siteScope.map(()=>'?').join(',')})`:'';res.json(await db.query(`SELECT s.id,s.code,s.name,s.time_zone,s.status,(SELECT COUNT(*) FROM employee_assignments a JOIN employees e ON e.id=a.employee_id AND e.company_id=a.company_id WHERE a.company_id=s.company_id AND a.site_id=s.id AND a.effective_from<=? AND (a.effective_to IS NULL OR a.effective_to>=?) AND e.status=?) AS headcount FROM sites s WHERE s.company_id=?${filter} ORDER BY s.code`,[today(),today(),'Active',req.user.company_id,...(req.siteScope||[])]))}));
   app.post('/api/org/sites',auth,can('org.write'),wrap(async(req,res)=>{
     const d=z.object({code:text(1,32).transform(v=>v.toUpperCase()),name:text(1,150),timeZone:zone}).parse(req.body),id=randomUUID();
     await db.transaction(async q=>{const now=new Date().toISOString();await q('INSERT INTO sites(id,company_id,code,name,time_zone,status,created_at) VALUES(?,?,?,?,?,?,?)',[id,req.user.company_id,d.code,d.name,d.timeZone,'Active',now]);await q('INSERT INTO site_time_zones(id,company_id,site_id,effective_from,time_zone,recorded_at,recorded_by) VALUES(?,?,?,?,?,?,?)',[randomUUID(),req.user.company_id,id,'0001-01-01',d.timeZone,now,req.user.id]);await audit(q,req.user,'site.created',id)});

@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 // Per-user UI preferences. These are presentation choices only: they never grant access.
 // Scope "global" holds shell preferences; "workspace:<id>" holds dashboard preferences for that workspace.
-const workspaceId = z.enum(['my','manager','hr','ops','system']);
+const workspaceId = z.enum(['my','manager','hr','ops','system','site']);
 const widgetId = z.string().regex(/^[a-z0-9-]{1,40}$/);
 const scopeSchema = z.string().regex(/^(global|workspace:(my|manager|hr|ops|system))$/);
 const globalSchema = z.object({
