@@ -12,7 +12,7 @@ export function applyAppearance(p:GlobalPrefs){
  const root=document.documentElement,dark=p.theme==='dark'||(p.theme!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches);
  const pal=palettes.find(x=>x.id===paletteId(p.palette))!;
  root.dataset.theme=dark?'dark':'light';root.dataset.palette=pal.id;root.dataset.density=p.density||'compact';root.dataset.highlight=p.highlightExceptions===false?'off':'on';
- root.style.setProperty('--chrome-base',pal.chrome);root.style.setProperty('--primary',pal.primary);root.style.setProperty('--secondary',pal.secondary);
+ root.style.setProperty('--chrome-base',pal.chrome);root.style.setProperty('--primary',pal.primary);root.style.setProperty('--secondary',pal.secondary);root.style.setProperty('--nav-grad-start',pal.navStart);root.style.setProperty('--nav-grad-end',pal.navEnd);
  setNumberFormat(p.numberFormat);
  try{localStorage.setItem(LOCAL,JSON.stringify(Object.fromEntries(APPEARANCE_KEYS.map(k=>[k,p[k]]))))}catch{}
 }

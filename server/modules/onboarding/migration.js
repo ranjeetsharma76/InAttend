@@ -1,0 +1,10 @@
+// Version 62 is additive; historical migrations remain unchanged.
+export const batch5Migration = {
+  version: 62,
+  name: 'batch5_digest_onboarding',
+  statements: [
+    "CREATE TABLE IF NOT EXISTS onboarding_progress (id VARCHAR(64) PRIMARY KEY,tenant_id VARCHAR(64) NOT NULL,company_id VARCHAR(64) NOT NULL,current_step INTEGER NOT NULL DEFAULT 1,selected_profile VARCHAR(32) NOT NULL DEFAULT 'ATTENDANCE_LITE',completed_steps_json TEXT NOT NULL DEFAULT '[]',draft_json TEXT NOT NULL DEFAULT '{}',is_completed INTEGER NOT NULL DEFAULT 0,dismissed_at VARCHAR(40),completed_by VARCHAR(64),completed_at VARCHAR(40),row_version INTEGER NOT NULL DEFAULT 1,updated_at VARCHAR(40) NOT NULL,UNIQUE(tenant_id,company_id))",
+    "CREATE TABLE IF NOT EXISTS digest_configs (id VARCHAR(64) PRIMARY KEY,tenant_id VARCHAR(64) NOT NULL,company_id VARCHAR(64) NOT NULL,site_id VARCHAR(64),is_enabled INTEGER NOT NULL DEFAULT 0,send_time_local VARCHAR(5) NOT NULL DEFAULT '10:30',time_zone VARCHAR(100) NOT NULL DEFAULT 'Asia/Kolkata',include_week_offs INTEGER NOT NULL DEFAULT 0,email_enabled INTEGER NOT NULL DEFAULT 0,whatsapp_enabled INTEGER NOT NULL DEFAULT 0,whatsapp_provider VARCHAR(32) NOT NULL DEFAULT 'MOCK',whatsapp_template_name VARCHAR(128),whatsapp_phone_number_id VARCHAR(128),whatsapp_secret_ciphertext TEXT,recipients_json TEXT NOT NULL DEFAULT '[]',last_sent_date_local VARCHAR(10),row_version INTEGER NOT NULL DEFAULT 1,updated_by VARCHAR(64),updated_at VARCHAR(40) NOT NULL,UNIQUE(tenant_id,company_id))",
+    "CREATE TABLE IF NOT EXISTS digest_delivery_logs (id VARCHAR(64) PRIMARY KEY,tenant_id VARCHAR(64) NOT NULL,company_id VARCHAR(64) NOT NULL,site_id VARCHAR(64),digest_date_local VARCHAR(10) NOT NULL,channel VARCHAR(16) NOT NULL,recipient_masked VARCHAR(200) NOT NULL,provider VARCHAR(32) NOT NULL,idempotency_key VARCHAR(200) NOT NULL,status VARCHAR(32) NOT NULL,estimated_unit_cost_inr DECIMAL(8,4),provider_message_id VARCHAR(200),error_summary VARCHAR(500),payload_snapshot_json TEXT,sent_at VARCHAR(40),UNIQUE(tenant_id,idempotency_key))",
+  ],
+};

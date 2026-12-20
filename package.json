@@ -1,1 +1,44 @@
-{"name":"inattend","version":"0.1.0","private":true,"type":"module","engines":{"node":">=22.13.0"},"scripts":{"dev":"vite --host 127.0.0.1 --port 5173","api":"node server/index.js","build":"tsc --noEmit && vite build","test":"node --test tests/*.test.js"},"dependencies":{"@fontsource/inter":"^5.3.1","express":"^4.21.2","lucide-react":"^0.546.0","mysql2":"^3.15.3","pg":"^8.16.3","react":"^19.0.1","react-dom":"^19.0.1","zod":"^3.25.76"},"devDependencies":{"@types/react":"^19.2.14","@types/react-dom":"^19.2.3","@vitejs/plugin-react":"^6.1.1","typescript":"^5.9.3","vite":"^8.3.0"}}
+{
+  "name": "inattend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "dev": "node server/index.js",
+    "start": "node scripts/start-prod.mjs",
+    "api": "node server/index.js",
+    "build": "tsc --noEmit && vite build",
+    "lint": "tsc --noEmit",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "@fontsource/inter": "^5.3.1",
+    "@types/google.maps": "^3.67.1",
+    "@types/qrcode": "^1.5.6",
+    "@vis.gl/react-google-maps": "^1.10.2",
+    "express": "^4.21.2",
+    "jspdf": "^4.2.1",
+    "jspdf-autotable": "^5.0.9",
+    "lucide-react": "^0.546.0",
+    "mssql": "^12.8.4",
+    "mysql2": "^3.15.3",
+    "nodemailer": "^10.6.6",
+    "openpgp": "^6.3.3",
+    "pg": "^8.16.3",
+    "qrcode": "^1.5.4",
+    "react": "^19.0.1",
+    "react-dom": "^19.0.1",
+    "ssh2-sftp-client": "^13.0.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^6.1.1",
+    "typescript": "^5.9.3",
+    "vite": "^8.3.0"
+  }
+}

@@ -1,0 +1,32 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {openDatabase} from '../server/database.js';
+import {createApp} from '../server/app.js';
+
+test('computed heatmap search spans 15,000 employees without unbounded evidence queries',async t=>{
+ const db=await openDatabase({sqlitePath:':memory:'});
+ const server=createApp(db,{setupKey:'0123456789abcdef0123456789abcdef'}).listen(0);
+ t.after(()=>new Promise(resolve=>server.close(()=>db.close().then(resolve))));
+ const base=`http://127.0.0.1:${server.address().port}`;
+ const req=(path,body,cookie)=>fetch(base+path,{method:body?'POST':'GET',headers:{origin:'http://localhost:3000',...(body?{'content-type':'application/json'}:{}),...(cookie?{cookie}:{})},body:body?JSON.stringify(body):undefined});
+ assert.equal((await req('/api/setup',{setupKey:'0123456789abcdef0123456789abcdef',companyName:'Large Test',username:'large-admin',displayName:'Admin',password:'StrongPassword#1'})).status,201);
+ const cookie=(await req('/api/login',{username:'large-admin',password:'StrongPassword#1'})).headers.get('set-cookie').split(';')[0];
+ const company=(await db.query('SELECT id FROM companies'))[0].id;
+ await db.query("WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<15000) INSERT INTO employees(id,company_id,employee_number,display_name,email,status,created_at) SELECT 'large-'||x,?,'N'||x,'Large Person '||x,'large'||x||'@example.invalid','Active','2026-01-01' FROM n",[company]);
+ const original=db.query,loads=[];db.query=(sql,args=[])=>{if(/FROM punches\s+WHERE company_id=\? AND employee_id IN/i.test(sql))loads.push(args.length);return original(sql,args)};
+ const scopedOriginal=db.scopedTransaction;db.scopedTransaction=(identity,fn)=>scopedOriginal(identity,q=>fn((sql,args=[])=>{if(/FROM punches\s+WHERE company_id=\? AND employee_id IN/i.test(sql))loads.push(args.length);return q(sql,args)}));
+ const response=await req('/api/heatmap/attendance?scope=org_rollup&month=2099-01&q=Large%20Person%2015000',null,cookie);
+ assert.equal(response.status,200,await response.clone().text());const data=await response.json();
+ assert.equal(data.total,1);assert.equal(data.rows[0].employeeId,'large-15000');
+ assert.ok(loads.length<=1);assert.ok(loads.every(n=>n<=503));loads.length=0;
+ const exceptionsResponse=await req('/api/heatmap/attendance?scope=org_rollup&month=2099-01&exceptionsOnly=1',null,cookie);
+ assert.equal(exceptionsResponse.status,200,await exceptionsResponse.clone().text());
+ const exceptions=await exceptionsResponse.json();assert.equal(exceptions.total,0);assert.deepEqual(exceptions.rows,[]);assert.ok(loads.length>=30);assert.ok(loads.every(n=>n<=503));
+ const managerResponse=await req('/api/employees',{employeeNumber:'MANAGER',displayName:'Large Manager',email:'large-manager@example.invalid'},cookie);
+ assert.equal(managerResponse.status,201);const managerId=(await managerResponse.json()).id;
+ assert.equal((await req('/api/employee-accounts',{employeeId:managerId,username:'large-manager',password:'StrongPassword#1',role:'manager'},cookie)).status,201);
+ await db.query("INSERT INTO reporting_lines(employee_id,company_id,manager_employee_id) SELECT id,company_id,? FROM employees WHERE company_id=? AND employee_number LIKE 'N%'",[managerId,company]);
+ const managerCookie=(await req('/api/login',{username:'large-manager',password:'StrongPassword#1'})).headers.get('set-cookie').split(';')[0];
+ const managerResponse2=await req('/api/heatmap/attendance?scope=extended&month=2099-01&q=Large%20Person%2015000',null,managerCookie);
+ assert.equal(managerResponse2.status,200,await managerResponse2.clone().text());const managerData=await managerResponse2.json();assert.equal(managerData.total,1);assert.equal(managerData.rows[0].employeeId,'large-15000');
+});

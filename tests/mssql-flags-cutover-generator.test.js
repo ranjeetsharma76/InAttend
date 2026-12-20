@@ -1,0 +1,54 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildMssqlFkCutoverSql } from '../scripts/generate-mssql-flags-cutover.mjs';
+
+test('F-05 fk_tmf_tenant forward cutover SQL is transactional, guarded, locked, and WITH CHECK', () => {
+  const sql = buildMssqlFkCutoverSql({ mode: 'forward' });
+  assert.match(sql, /^-- REVIEW ONLY:/);
+  assert.match(sql, /SET QUOTED_IDENTIFIER ON;/);
+  assert.match(sql, /SET XACT_ABORT ON;/);
+  assert.match(sql, /BEGIN TRANSACTION;/);
+  assert.match(sql, /COMMIT TRANSACTION;/);
+  assert.match(sql, /THROW 51001/);
+  assert.match(sql, /THROW 51003/);
+  assert.match(sql, /THROW 51004/);
+  assert.match(sql, /THROW 51005/);
+  assert.match(sql, /THROW 51006/);
+  assert.match(sql, /DATALENGTH\(m\.company_id\)=DATALENGTH\(f\.tenant_id\)/);
+  assert.match(sql, /DATALENGTH\(m\.tenant_id\)=DATALENGTH\(f\.tenant_id\)/);
+  assert.match(sql, /GROUP BY m\.tenant_id HAVING COUNT\(DISTINCT m\.company_id\)>1/);
+  assert.match(sql, /TABLOCKX, HOLDLOCK/);
+  assert.match(sql, /ISNULL\(HAS_PERMS_BY_NAME\(N'dbo\.tenant_module_flags'/);
+  assert.match(sql, /ISNULL\(HAS_PERMS_BY_NAME\(DB_NAME\(\), N'DATABASE', N'VIEW DEFINITION'\), 0\) <> 1/);
+  assert.ok(sql.indexOf('HAS_PERMS_BY_NAME(DB_NAME()') < sql.indexOf('TABLOCKX, HOLDLOCK'));
+  assert.match(sql, /ISNULL\(HAS_PERMS_BY_NAME\(N'dbo\.companies'/);
+  assert.match(sql, /ISNULL\(HAS_PERMS_BY_NAME\(N'dbo\.inattend_tenants'/);
+  assert.match(sql, /ISNULL\(HAS_PERMS_BY_NAME\(N'dbo\.inattend_company_tenants'/);
+  assert.match(sql, /sys\.security_predicates/);
+  assert.match(sql, /IF ISNULL\(@fkCount, 0\) <> 1/);
+  assert.match(sql, /@existingFk IS NULL OR ISNULL\(@fkColCount, 0\) <> 1/);
+  assert.match(sql, /ISNULL\(@fkDisabled, 1\) <> 0 OR ISNULL\(@fkNotTrusted, 1\) <> 0/);
+  assert.match(sql, /ISNULL\(@fkTable, N''\) NOT IN/);
+  assert.match(sql, /ISNULL\(t\.status, N''\) <> N'Active'/);
+  assert.match(sql, /WITH CHECK/);
+  assert.match(sql, /REFERENCES dbo\.inattend_tenants\(id\)/);
+  assert.doesNotMatch(sql, /\bTOP\s*\(1\)/i);
+  assert.doesNotMatch(sql.replace(/--.*$/gm, ''), /\bDELETE\s+FROM\b/i);
+  assert.doesNotMatch(sql.replace(/--.*$/gm, ''), /\bREVOKE\b|\bGRANT\b|\bALTER\s+SECURITY\s+POLICY\b/i);
+});
+
+test('F-05 fk_tmf_tenant rollback SQL verifies visibility, RLS, unique FK, and legacy company targets', () => {
+  const sql = buildMssqlFkCutoverSql({ mode: 'rollback' });
+  assert.match(sql, /THROW 51002/);
+  assert.match(sql, /THROW 51003/);
+  assert.match(sql, /THROW 51004/);
+  assert.match(sql, /THROW 51005/);
+  assert.match(sql, /TABLOCKX, HOLDLOCK/);
+  assert.match(sql, /ISNULL\(HAS_PERMS_BY_NAME\(DB_NAME\(\), N'DATABASE', N'VIEW DEFINITION'\), 0\) <> 1/);
+  assert.ok(sql.indexOf('HAS_PERMS_BY_NAME(DB_NAME()') < sql.indexOf('TABLOCKX, HOLDLOCK'));
+  assert.match(sql, /IF ISNULL\(@fkCount, 0\) <> 1/);
+  assert.match(sql, /WITH CHECK/);
+  assert.match(sql, /REFERENCES dbo\.companies\(id\)/);
+  assert.doesNotMatch(sql, /\bTOP\s*\(1\)/i);
+  assert.throws(() => buildMssqlFkCutoverSql({ mode: 'invalid' }), /Unsupported mode/);
+});

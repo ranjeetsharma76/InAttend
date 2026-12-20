@@ -13,3 +13,19 @@ dist/
 *.sqlite-shm
 *.log
 Claude outputs/
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+*-wal
+*-shm
+*-journal
+*.bak
+*.backup*
+*.sqlite*
+*.db*
+private-selfies/
+selfies/
+uploads/
+.inattend-p0-fixtures/

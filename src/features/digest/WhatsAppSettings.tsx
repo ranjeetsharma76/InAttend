@@ -1,0 +1,15 @@
+import {useEffect,useState} from 'react';
+import {api} from '../../api';
+type Settings={enabled:boolean;provider:'MOCK'|'META_CLOUD_API'|'AISENSY_BSP';phone:string;name:string;template:string;phoneNumberId:string;hasSecret:boolean;rowVersion:number};
+export function WhatsAppSettings({refreshKey,onSaved}:{refreshKey:number;onSaved:()=>void}){
+ const [v,setV]=useState<Settings|null>(null),[secret,setSecret]=useState(''),[optedIn,setOptedIn]=useState(false),[utility,setUtility]=useState(false),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
+ useEffect(()=>{void api<Settings|null>('/digest/whatsapp').then(setV).catch(e=>setMessage((e as Error).message))},[refreshKey]);
+ async function save(){if(!v||busy)return;setBusy(true);setMessage('');try{await api('/digest/whatsapp',{method:'PUT',body:JSON.stringify({enabled:v.enabled,provider:v.provider,phone:v.phone,name:v.name,template:v.template,phoneNumberId:v.phoneNumberId,secret,optedIn,utilityConfirmed:utility,rowVersion:v.rowVersion})});setSecret('');setMessage('WhatsApp settings saved.');onSaved()}catch(e){setMessage((e as Error).message)}finally{setBusy(false)}}
+ if(!v)return <p>Save an email schedule first to configure WhatsApp.</p>;
+ return <section><h3>WhatsApp delivery</h3><p className="note">Uses the daily schedule above. Live providers require a pre-approved utility template and an environment-managed secret key. Template parameters are site, date, then the displayed metrics in order.</p><div className="grid g-3">
+ <label>Provider<select value={v.provider} onChange={e=>setV({...v,provider:e.target.value as Settings['provider']})}><option value="MOCK">Mock (no message sent)</option><option value="META_CLOUD_API">Meta Cloud API</option><option value="AISENSY_BSP">AiSensy</option></select></label>
+ <label>Recipient name<input value={v.name} onChange={e=>setV({...v,name:e.target.value})}/></label><label>Phone (E.164)<input type="tel" value={v.phone} onChange={e=>{setOptedIn(false);setV({...v,phone:e.target.value})}} placeholder="+919876543210"/></label>
+ <label>Utility template / campaign<input value={v.template} onChange={e=>setV({...v,template:e.target.value})}/></label>{v.provider==='META_CLOUD_API'&&<label>Meta phone number ID<input value={v.phoneNumberId} onChange={e=>setV({...v,phoneNumberId:e.target.value})}/></label>}
+ {v.provider!=='MOCK'&&<label>Provider credential {v.hasSecret?'(leave blank to keep)':''}<input type="password" autoComplete="new-password" value={secret} onChange={e=>setSecret(e.target.value)}/></label>}</div>
+ <div className="toolbar"><label><input type="checkbox" checked={v.enabled} onChange={e=>setV({...v,enabled:e.target.checked})}/> Enable WhatsApp</label><label><input type="checkbox" checked={optedIn} onChange={e=>setOptedIn(e.target.checked)}/> Recipient opted in</label><label><input type="checkbox" checked={utility} onChange={e=>setUtility(e.target.checked)}/> Approved utility template</label><button className="button" type="button" disabled={busy||!optedIn||!utility} onClick={()=>void save()}>Save WhatsApp</button></div>{message&&<p role="status">{message}</p>}</section>;
+}

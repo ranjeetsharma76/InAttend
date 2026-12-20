@@ -1,0 +1,3 @@
+IF OBJECT_ID('roster_identities','U') IS NULL CREATE TABLE roster_identities (id varchar(64) PRIMARY KEY, company_id varchar(64) NOT NULL, employee_id varchar(64) NOT NULL, created_at varchar(40) NOT NULL, CONSTRAINT uq_roster_identity_company UNIQUE(company_id,id), FOREIGN KEY(company_id) REFERENCES companies(id), FOREIGN KEY(employee_id) REFERENCES employees(id));
+INSERT INTO roster_identities(id,company_id,employee_id,created_at) SELECT id,company_id,employee_id,created_at FROM shift_rosters;
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name='roster_identity_employee' AND object_id=OBJECT_ID('roster_identities')) CREATE INDEX roster_identity_employee ON roster_identities(company_id,employee_id,id);

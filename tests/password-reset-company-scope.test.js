@@ -1,0 +1,52 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {openDatabase} from '../server/database.js';
+import {createApp} from '../server/app.js';
+import {tokenHash} from '../server/security.js';
+
+test('reset token is consumed once within its resolved company scope',async t=>{
+ const db=await openDatabase({provider:'sqlite',sqlitePath:':memory:'});
+ const server=createApp(db,{setupKey:'0123456789abcdef0123456789abcdef'}).listen(0,'127.0.0.1');
+ await new Promise(resolve=>server.once('listening',resolve));
+ t.after(async()=>{await new Promise(resolve=>server.close(resolve));await db.close()});
+ const base=`http://127.0.0.1:${server.address().port}`;
+ const post=(path,body)=>fetch(base+path,{method:'POST',headers:{origin:'http://localhost:3000','content-type':'application/json'},body:JSON.stringify(body)});
+ const setup=await post('/api/setup',{setupKey:'0123456789abcdef0123456789abcdef',companyName:'Scope test',username:'scopeadmin',displayName:'Admin',password:'StrongPassword#1'});
+ assert.equal(setup.status,201);
+ const user=(await db.query("SELECT id,company_id FROM users WHERE username='scopeadmin'"))[0];
+ const token='test-reset-token-1234567890abcdef',now=new Date().toISOString(),expires=new Date(Date.now()+60000).toISOString();
+ await db.query('INSERT INTO password_reset_tokens(id,company_id,user_id,token_hash,expires_at,created_at) VALUES(?,?,?,?,?,?)',[randomUUID(),user.company_id,user.id,tokenHash(token),expires,now]);
+ const bootstrapQuery=db.bootstrapQuery,discovery=[];
+ db.bootstrapQuery=(operation,args)=>{discovery.push(operation);return bootstrapQuery(operation,args)};
+ const original=db.scopedTransaction,scopes=[];
+ db.scopedTransaction=(identity,fn)=>{scopes.push(identity.company_id);return original(identity,fn)};
+ const results=await Promise.all([post('/api/reset-password',{token,newPassword:'NewStrongPassword#1'}),post('/api/reset-password',{token,newPassword:'OtherStrongPassword#2'})]);
+ assert.deepEqual(results.map(r=>r.status).sort(),[200,400]);
+ assert.ok(scopes.length>=1);assert.ok(scopes.every(x=>x===user.company_id));
+ assert.ok(discovery.includes('reset'));
+ const tokenRow=(await db.query('SELECT used_at FROM password_reset_tokens WHERE token_hash=?',[tokenHash(token)]))[0];assert.ok(tokenRow.used_at);
+});
+
+test('password reset resolves trusted tenant before scoped mutation and fails closed',async t=>{
+ const db=await openDatabase({provider:'sqlite',sqlitePath:':memory:'});
+ const server=createApp(db,{setupKey:'0123456789abcdef0123456789abcdef'}).listen(0,'127.0.0.1');
+ await new Promise(resolve=>server.once('listening',resolve));
+ t.after(async()=>{await new Promise(resolve=>server.close(resolve));await db.close()});
+ const base=`http://127.0.0.1:${server.address().port}`;
+ const post=(path,body)=>fetch(base+path,{method:'POST',headers:{origin:'http://localhost:3000','content-type':'application/json'},body:JSON.stringify(body)});
+ assert.equal((await post('/api/setup',{setupKey:'0123456789abcdef0123456789abcdef',companyName:'Scope test',username:'scopeadmin',displayName:'Admin',password:'StrongPassword#1'})).status,201);
+ const user=(await db.query("SELECT id,company_id FROM users WHERE username='scopeadmin'"))[0];
+ const token='test-reset-token-1234567890abcdef',now=new Date().toISOString(),expires=new Date(Date.now()+60000).toISOString();
+ await db.query('INSERT INTO password_reset_tokens(id,company_id,user_id,token_hash,expires_at,created_at) VALUES(?,?,?,?,?,?)',[randomUUID(),user.company_id,user.id,tokenHash(token),expires,now]);
+ const original=db.scopedTransaction,tenant='22222222-2222-4222-8222-222222222222',scopes=[];
+ db.trustedTenantRouting=true;
+ db.resolveTrustedCompanyTenant=async()=>{throw Error('membership unavailable')};
+ db.scopedTransaction=(identity,fn)=>{scopes.push(identity);const {tenant_id,...sqliteIdentity}=identity;return original(sqliteIdentity,fn)};
+ assert.equal((await post('/api/reset-password',{token,newPassword:'NewStrongPassword#1'})).status,500);
+ assert.equal(scopes.length,0);
+ assert.equal((await db.query('SELECT used_at FROM password_reset_tokens WHERE token_hash=?',[tokenHash(token)]))[0].used_at,null);
+ db.resolveTrustedCompanyTenant=async identity=>{assert.equal(identity.company_id,user.company_id);return tenant};
+ assert.equal((await post('/api/reset-password',{token,newPassword:'NewStrongPassword#1'})).status,200);
+ assert.equal(scopes[0].tenant_id,tenant);
+});

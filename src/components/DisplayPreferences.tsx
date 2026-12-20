@@ -20,11 +20,11 @@ export function DisplayPreferences({open,onClose,user,effective,orgDefaults,work
   <div className="prefs">
    {msg&&<div className="alert" role="status">{msg}</div>}{err&&<div className="alert error" role="alert">{err}</div>}
    <h3><span><Palette size={15}/>Appearance & colour theme</span><button className="link" onClick={resetOrg}><RotateCcw size={13}/>Reset to Org Default</button></h3>
-   <p className="help">Choose Light, Dark or System mode and any of the 8 enterprise palettes. Click Save Preferences to keep them across sessions and devices.</p>
+   <p className="help">Choose Light, Dark or System mode and any of the {palettes.length} enterprise palettes—including Midnight Navy &amp; Teal and Executive Teal &amp; Slate. Click Save Preferences to keep them across sessions and devices.</p>
    <div className="sub-h">Appearance mode</div>
    <div className="mode" role="group" aria-label="Appearance mode">{([['light',Sun,'Light Mode'],['dark',Moon,'Dark Mode'],['system',Monitor,'System Auto']] as const).map(([id,Icon,l])=><button key={id} aria-pressed={(draft.theme||'system')===id} onClick={()=>set({theme:id})}><Icon size={15}/>{l}</button>)}</div>
-   <div className="sub-h">Enterprise colour palette</div>
-   <div className="palettes" role="radiogroup" aria-label="Colour palette">{palettes.map(p=>{const on=paletteId(draft.palette)===p.id;return <button key={p.id} role="radio" aria-checked={on} aria-pressed={on} className="pal" onClick={()=>set({palette:p.id})}><span className="sq" style={{background:p.chrome}}/><span className="bars"><i style={{width:38,background:p.primary}}/><i style={{width:18,background:p.secondary}}/></span>{on?<Check size={15} className="ok"/>:<span/>}<b>{p.label}</b><small>{p.primary} · {p.secondary}</small></button>})}</div>
+   <div className="sub-h">Enterprise colour palette &amp; sidebar highlight</div>
+   <div className="palettes" role="radiogroup" aria-label="Colour palette">{palettes.map(p=>{const on=paletteId(draft.palette)===p.id;return <button key={p.id} role="radio" aria-checked={on} aria-pressed={on} className="pal" onClick={()=>set({palette:p.id})}><span className="sq" style={{background:p.chrome}}/><span className="bars"><i style={{width:44,background:`linear-gradient(110deg,${p.navStart},${p.navEnd})`}}/><i style={{width:16,background:p.primary}}/><i style={{width:12,background:p.secondary}}/></span>{on?<Check size={15} className="ok"/>:<span/>}<b>{p.label}</b><small>{p.navStart} → {p.navEnd}</small></button>})}</div>
 
    <h3><span><LayoutPanelLeft size={15}/>Navigation & layout</span></h3>
    <div className="setting"><div><b>Sidebar initial state</b><small>Keep the navigation rail collapsed for wider data grids</small></div><button className="switch" role="switch" aria-checked={!!draft.sidebarCollapsed} aria-label="Start with sidebar collapsed" onClick={()=>set({sidebarCollapsed:!draft.sidebarCollapsed})}/></div>

@@ -7,7 +7,7 @@ function dateValue(value) {
 }
 
 // Requires the caller to supply the employee's applicable schedule and holidays.
-export function calculateLeaveDays({from, to, weeklyOffDays, holidays}) {
+export function calculateLeaveDays({from, to, weeklyOffDays, holidays, weeklyOffByDate = {}}) {
   const start = dateValue(from), end = dateValue(to);
   if (end < start || (end - start) / DAY > 365) throw new Error('Invalid leave period.');
   if (!Array.isArray(weeklyOffDays) || weeklyOffDays.some(day => !Number.isInteger(day) || day < 0 || day > 6) || !Array.isArray(holidays)) throw new Error('Schedule and holidays are required.');
@@ -20,7 +20,7 @@ export function calculateLeaveDays({from, to, weeklyOffDays, holidays}) {
   const days = [];
   for (let time = start; time <= end; time += DAY) {
     const date = new Date(time), key = date.toISOString().slice(0, 10);
-    const classification = weeklyOffDays.includes(date.getUTCDay()) ? 'weekly-off' : excludedHolidays.has(key) ? 'holiday' : 'leave';
+    const classification = (weeklyOffByDate[key] || weeklyOffDays).includes(date.getUTCDay()) ? 'weekly-off' : excludedHolidays.has(key) ? 'holiday' : 'leave';
     days.push({date: key, classification});
   }
   return {leaveDays: days.filter(day => day.classification === 'leave').length, days};

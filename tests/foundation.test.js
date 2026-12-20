@@ -48,7 +48,8 @@ test('bootstrap, authenticated scope, append-only punch and audit',async t=>{
  assert.equal((await sendEvent({...mapped,deviceEmployeeCode:'UNKNOWN'})).status,202,'unmapped events are held, not dropped');
  assert.equal((await sendEvent(mapped)).status,409,'an event identifier cannot be reused for a different device user');
  const mappedNew={...mapped,externalId:'sample-3'};assert.equal((await sendEvent(mappedNew)).status,201);assert.equal((await sendEvent(mappedNew)).status,200);
- const summary=await request(`/api/attendance-summary?employeeId=${id}&date=${now.slice(0,10)}`,{cookie});assert.equal(summary.status,200);assert.equal((await summary.json()).punchCount,3);
+ const localDate=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(now));
+ const summary=await request(`/api/attendance-summary?employeeId=${id}&date=${localDate}`,{cookie});assert.equal(summary.status,200);assert.equal((await summary.json()).punchCount,3);
  const start=new Date(`${now.slice(0,10)}T00:00:00.000Z`),end=new Date(start.getTime()+86400000);const shift={employeeId:id,shiftStartUtc:start.toISOString(),shiftEndUtc:end.toISOString(),captureStartUtc:start.toISOString(),captureEndUtc:end.toISOString()};
  const preview=await request('/api/attendance/shift-preview',{method:'POST',cookie,body:shift});assert.equal(preview.status,200);assert.equal((await preview.json()).punchCount,3);
  assert.equal((await request('/api/attendance/shift-preview',{method:'POST',cookie,body:{...shift,employeeId:otherEmployee}})).status,404);

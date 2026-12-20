@@ -1,0 +1,18 @@
+# Wave 1 implementation status
+
+## Changed files
+
+- Heatmap and directory: `server/heatmap.js`, `server/shift-masters.js`, `src/features/ExtendedTeamHeatmap.tsx`, `src/features/heatmap/types.ts`.
+- Shared CSV encoder: `shared/imports/csvUtils.js`; callers `server/bulk-imports-backups.js`, `server/leave-enhancements.js`, `server/payroll-drafts.js`, `server/payroll-export-templates.js`, `server/payroll-leave-automation.js`, `server/payroll-manual.js`, `server/payroll-policy.js`, `server/payroll-reconciliation.js`, `server/plant-shift-contractors.js`, `server/salary-payroll.js`, `server/statutory-finance.js`, `src/lib/money.ts`, `src/lib/tableExport.ts`, `src/pages/PayrollWorkspace.tsx` and the heatmap/directory files above. Imports/integration CSV paths already use `shared/imports/csvUtils.js`.
+- Upload validation: `server/upload-validation.js`, `server/field-kiosk.js`, `server/lifecycle-compliance.js`, `server/workplace-suite.js`, `server/plant-shift-contractors.js`.
+- Outbound and proxy behavior: `server/analytics-alerts.js`, `server/app.js`, `.env.example`. Workforce analytics now uses the selected site's current time zone, or the configured default, to choose its end date instead of UTC.
+- Tests: `tests/enterprise-suite-heatmap.test.js`, `tests/lifecycle-policies-alerts.test.js`, `tests/foundation.test.js`, `tests/site-scope-ledger.test.js`, `tests/batch5-onboarding-progress.test.js`, `tests/wave1-audit-security.test.js`, `tests/wave1-pagination.test.js`. Existing date fixtures were made site-local where they had assumed the UTC calendar date.
+
+## Scope and verification limits
+
+- Department heatmap and its CSV use the reporting tree for manager access; explicit Manager Workspace also does not inherit a broader administrator view. This does not implement a delegated-department grant.
+- The heatmap calculates totals before returning a bounded page and exposes page controls; `/api/employees/paged` already uses SQL `COUNT` and `LIMIT/OFFSET` and accepts standard query aliases. **Heatmap computation still loads the authorized population and attendance data before slicing**, including full export. It is not yet database-level pagination and its large-population performance/SLA has not been established. The compatibility endpoint `/api/employees` retains its 500-row limit; callers need migration to the paged contract.
+- Heatmap dates now use effective assignment and site time-zone versions. A mid-month India/New York transfer is tested. Overnight attribution, time-zone changes coincident with shifts, overlapping/ambiguous assignments and DST need more scenario and scale testing.
+- PDF and image content are checked against decoded signatures and size, including selfie paths and contractor offline sync. DOCX uses its existing ZIP signature validation. This is not a complete malicious-file scanner; attachments remain inline in the database and external blob storage would require a migration.
+- Webhook HTTPS pins its validated public DNS result, refuses redirect responses and bounds the connection. SMTP delivery and verification connect to the validated IP with the original host retained for TLS certificate verification. The WhatsApp adapter already pins DNS independently. External provider interoperability and every other outbound integration have not been tested live.
+- **Wave 2 remains:** non-SQLite 409 restrictions and cross-engine parity; PostgreSQL/SQL Server RLS and trusted production identity scoping (`server/db-tenant-scope.js` is not wired); decimal payroll/leave math; separation of startup migrations and least-privilege runtime grants. 0068 remains deferred; MOD_ESS_I18N remains planned. No schema changes were made in this pass.

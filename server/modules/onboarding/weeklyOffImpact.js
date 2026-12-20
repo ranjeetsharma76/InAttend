@@ -1,0 +1,9 @@
+import {rosterFingerprint} from './rosterKeep.js';
+import {createHash} from 'node:crypto';
+export async function weeklyOffRosterImpact(q,company,site,effectiveFrom,days,{includeRows=false}={}){
+ const rows=await q(`SELECT r.*,e.display_name FROM active_shift_rosters r JOIN employees e ON e.id=r.employee_id AND e.company_id=r.company_id WHERE r.company_id=? AND r.shift_date>=? AND r.status IN ('Published','Draft') AND EXISTS (SELECT 1 FROM employee_assignments a WHERE a.company_id=r.company_id AND a.employee_id=r.employee_id AND a.site_id=? AND a.effective_from<=r.shift_date AND (a.effective_to IS NULL OR a.effective_to>=r.shift_date)) AND NOT EXISTS (SELECT 1 FROM employee_shift_assignments o WHERE o.company_id=r.company_id AND o.employee_id=r.employee_id AND o.effective_from<=r.shift_date AND (o.effective_to IS NULL OR o.effective_to>=r.shift_date) AND o.weekly_off_json IS NOT NULL) ORDER BY r.shift_date,r.id LIMIT 10001`,[company,effectiveFrom,site]);
+ if(rows.length>10000)throw Object.assign(new Error('Too many future rosters to review in one policy change; contact an administrator.'),{status:409});
+ const affected=rows.filter(r=>days.includes(new Date(r.shift_date+'T12:00:00Z').getUTCDay()));
+ const fingerprint=createHash('sha256').update(JSON.stringify({site,effectiveFrom,days:[...days].sort(),rosters:affected.map(r=>[r.id,rosterFingerprint(r)])})).digest('hex');
+ return {...(includeRows?{rows:affected}:{}),fingerprint,total:affected.length,published:affected.filter(r=>r.status==='Published').length,draft:affected.filter(r=>r.status==='Draft').length,sample:affected.slice(0,20).map(r=>({rosterId:r.id,employee:r.display_name,date:r.shift_date,status:r.status,rosterFingerprint:rosterFingerprint(r)})),note:'Existing rosters are preserved. Review and change conflicting rosters in the roster workspace; newly working days are not filled automatically.'};
+}

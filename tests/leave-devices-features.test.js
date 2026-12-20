@@ -110,7 +110,8 @@ test('leave types, ledger, accrual, cancellation, year-end; device event log; co
 
  // ---- Company feature switches ----
  assert.equal((await req('/api/org/features','PUT',{leave:false,reason:'x'},worker)).status,403);
- assert.equal((await req('/api/org/features','PUT',{payrollMode:'full',reason:'x'},admin)).status,400,'payroll module not available');
+ assert.equal((await req('/api/org/features','PUT',{payrollMode:'invalid_mode',reason:'x'},admin)).status,400,'unsupported payroll mode rejected');
+ assert.equal((await req('/api/salary/components','GET',undefined,admin)).status,403,'salary module blocked in attendance_only');
  const pend=(await json(req('/api/self/leave','POST',{from:'2027-05-03',to:'2027-05-03',reason:'x',leaveTypeId:lop},worker))).id;
  assert.equal((await req('/api/org/features','PUT',{leave:false,reason:'Attendance only'},admin)).status,409,'pending requests block');
  await req(`/api/self/leave/${pend}/cancel`,'POST',undefined,worker);

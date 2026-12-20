@@ -58,7 +58,9 @@ test('employee requests, manager decisions, and isolation',async t=>{
  assert.equal((await req(`/api/employees/${worker}/birthday`,'PUT',{birthday},admin)).status,204);
  assert.equal((await req(`/api/employees/${outsider}/birthday`,'PUT',{birthday},admin)).status,204);
  await db.query('UPDATE employments SET start_date=? WHERE employee_id=?',[`${lastYear}-${birthday}`,worker]);
- const events=await (await req(`/api/self/team-milestones?from=${eventDate}`,'GET',undefined,bossCookie)).json();assert.ok(events.events.some(e=>e.employeeId===worker&&e.type==='birthday'));assert.ok(events.events.some(e=>e.employeeId===worker&&e.type==='anniversary'));assert.ok(!events.events.some(e=>e.employeeId===outsider));assert.ok(events.events.every(e=>!('birthYear' in e)));
+ const originalScope=db.scopedTransaction;let milestoneScoped=false;
+ db.scopedTransaction=(identity,fn)=>originalScope(identity,q=>fn(async(sql,args)=>{if(sql.includes('SELECT DISTINCT e.id,e.display_name,e.birthday_mmdd')){milestoneScoped=true;assert.equal(identity.company_id,companyId)}return q(sql,args)}));
+ const events=await (await req(`/api/self/team-milestones?from=${eventDate}`,'GET',undefined,bossCookie)).json();assert.ok(milestoneScoped);db.scopedTransaction=originalScope;assert.ok(events.events.some(e=>e.employeeId===worker&&e.type==='birthday'));assert.ok(events.events.some(e=>e.employeeId===worker&&e.type==='anniversary'));assert.ok(!events.events.some(e=>e.employeeId===outsider));assert.ok(events.events.every(e=>!('birthYear' in e)));
  assert.equal((await req('/api/self/leave','POST',{from:'2026-12-21',to:'2026-12-27',reason:'Family'},outsiderCookie)).status,400);
  const created=await req('/api/self/leave','POST',{from:'2026-12-21',to:'2026-12-27',reason:'Family',employeeId:outsider},workerCookie);assert.equal(created.status,201);const id=(await created.json()).id;
  assert.equal((await (await req('/api/self/leave','GET',undefined,outsiderCookie)).json()).length,0);
@@ -95,3 +97,70 @@ test('employee requests, manager decisions, and isolation',async t=>{
  assert.equal((await req('/api/password/change','POST',{currentPassword:password,newPassword:'New-Password-2026!'},workerCookie)).status,204);
  assert.equal((await req('/api/self','GET',undefined,workerCookie)).status,401);
 });
+
+test('punch out pairs cleanly even if an earlier IN punch is future-skewed and /api/self includes site geofence metadata', async t => {
+ const db = await openDatabase({ provider: 'sqlite', sqlitePath: ':memory:' });
+ const server = createApp(db, { setupKey: 'Test-only-setup-key-123456789012345' }).listen(0, '127.0.0.1');
+ await new Promise(r => server.once('listening', r));
+ t.after(async () => { await new Promise(r => server.close(r)); await db.close(); });
+ const base = `http://127.0.0.1:${server.address().port}`;
+ const password = 'Testing-Password-2026!';
+ const req = (path, method = 'GET', body, cookie) => fetch(base + path, {
+   method,
+   headers: { origin: 'http://localhost:5173', ...(body ? { 'content-type': 'application/json' } : {}), ...(cookie ? { cookie } : {}) },
+   ...(body ? { body: JSON.stringify(body) } : {}),
+ });
+ assert.equal((await req('/api/setup', 'POST', { setupKey: 'Test-only-setup-key-123456789012345', companyName: 'GeoCo', username: 'admin', displayName: 'Admin', password })).status, 201);
+ const login = async (username) => {
+   const r = await req('/api/login', 'POST', { username, password });
+   assert.equal(r.status, 200);
+   return r.headers.get('set-cookie').split(';')[0];
+ };
+ const admin = await login('admin');
+ const empRes = await req('/api/employees', 'POST', { employeeNumber: 'E-GEO', displayName: 'Geo Worker', email: 'geo@example.test' }, admin);
+ assert.equal(empRes.status, 201);
+ const empId = (await empRes.json()).id;
+ assert.equal((await req('/api/employee-accounts', 'POST', { employeeId: empId, username: 'geoworker', password, role: 'employee' }, admin)).status, 201);
+ const workerCookie = await login('geoworker');
+
+ // Attach a site with geofence coordinates via employee_assignments and verify /api/self exposes them
+ const companyId = (await db.query('SELECT company_id FROM employees WHERE id=?', [empId]))[0].company_id;
+ const siteId = randomUUID();
+ const nowIso = new Date().toISOString();
+ await db.query(
+   'INSERT INTO sites(id,company_id,code,name,time_zone,status,latitude,longitude,geofence_radius_m,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',
+   [siteId, companyId, 'BLR-HQ', 'Bengaluru HQ', 'Asia/Kolkata', 'Active', 12.9716, 77.5946, 250, nowIso]
+ );
+ const employmentId = (await db.query('SELECT id FROM employments WHERE employee_id=? LIMIT 1', [empId]))[0].id;
+ await db.query(
+   'INSERT INTO employee_assignments(id,company_id,employee_id,employment_id,site_id,effective_from,created_at,created_by) VALUES(?,?,?,?,?,?,?,?)',
+   [randomUUID(), companyId, empId, employmentId, siteId, '2026-01-01', nowIso, empId]
+ );
+ const selfBefore = await (await req('/api/self', 'GET', undefined, workerCookie)).json();
+ const blrSite = selfBefore.sites.find(s => s.code === 'BLR-HQ');
+ assert.ok(blrSite);
+ assert.equal(Number(blrSite.geofence_radius_m), 250);
+ assert.ok(Number.isFinite(Number(blrSite.latitude)));
+ assert.ok(Number.isFinite(Number(blrSite.longitude)));
+
+ // Insert a future-skewed IN punch (+2 hours ahead of server clock)
+ const futureInIso = new Date(Date.now() + 2 * 3600000).toISOString();
+ const winFrom = new Date(Date.now() - 12 * 3600000).toISOString();
+ const winTo = new Date(Date.now() + 12 * 3600000).toISOString();
+ await db.query(
+   'INSERT INTO punches(id,company_id,employee_id,direction,occurred_at,source,work_mode,created_at) VALUES(?,?,?,?,?,?,?,?)',
+   [randomUUID(), companyId, empId, 'IN', futureInIso, 'Web', 'Site', nowIso]
+ );
+ const todayUrl = `/api/self/today?from=${encodeURIComponent(winFrom)}&to=${encodeURIComponent(winTo)}`;
+ const todayIn = await (await req(todayUrl, 'GET', undefined, workerCookie)).json();
+ assert.equal(todayIn.currentlyIn, true);
+
+ // Punch OUT should pair strictly after the future-skewed IN punch and clear currentlyIn
+ const outRes = await req('/api/self/punches', 'POST', { direction: 'OUT', workMode: 'WFH' }, workerCookie);
+ assert.equal(outRes.status, 201);
+ const outBody = await outRes.json();
+ assert.ok(Date.parse(outBody.occurredAt) > Date.parse(futureInIso));
+ const todayAfter = await (await req(todayUrl, 'GET', undefined, workerCookie)).json();
+ assert.equal(todayAfter.currentlyIn, false);
+});
+

@@ -1,0 +1,302 @@
+import {AlertTriangle,Download,FileSpreadsheet,Scale,ShieldCheck,TrendingUp,Users} from 'lucide-react';
+import {useEffect,useState} from 'react';
+import {api,apiText} from '../api';
+import {notifyToast} from '../components/Toast';
+import {DataGrid,ErrorState,Kpis,Panel,Pill,Tabs,useData} from '../components/ui';
+import {useApp} from '../lib/context';
+import {triggerFileDownload} from '../lib/money';
+
+type RunItem={id:string;period:string;status:string};
+type VarianceRow={employeeId:string;employeeNumber:string;displayName:string;category:string;prevGross:number;currGross:number;grossDelta:number;prevNet:number;currNet:number;netDelta:number;netDeltaPct:number;flags:string[]};
+type VarianceResp={currentRun:{id:string;period:string;status:string};previousRun:{id:string;period:string;status:string}|null;summary:{currHeadcount:number;prevHeadcount:number;totalCurrGross:number;totalPrevGross:number;grossDelta:number;totalCurrNet:number;totalPrevNet:number;netDelta:number;newJoiners:number;exits:number;largeSpikes:number;complianceWarnings:number};rows:VarianceRow[]};
+
+type LwfConfig={stateCode:string;stateName:string;employeeContribution:number;employerContribution:number;frequency:'monthly'|'half_yearly'|'annual';bonusPct:number;bonusWageCeiling:number;presets:Record<string,{state:string;employee:number;employer:number;frequency:'monthly'|'half_yearly'|'annual'}>};
+type LwfResp={period:string;config:LwfConfig;totals:{employees:number;employeeTotal:number;employerTotal:number;grandTotal:number};rows:{employeeId:string;employeeNumber:string;displayName:string;siteName:string;monthlyGross:number;employeeShare:number;employerShare:number;totalContribution:number}[]};
+type Form24QResp={financialYear:string;quarter:string;periods:string[];totals:{deductees:number;grossPaid:number;tdsDeducted:number;missingPanCount:number};rows:{employeeId:string;employeeNumber:string;displayName:string;panNumber:string;taxRegime:string;monthsIncluded:number;grossPaid:number;tdsDeducted:number;cessEstimate:number}[]};
+type GratuityResp={formula:string;totals:{employees:number;eligibleCount:number;eligibleLiability:number;totalProvision:number};rows:{employeeId:string;employeeNumber:string;displayName:string;hireDate:string;tenureYears:number;completedYears:number;eligible:boolean;basicMonthly:number;accruedProvision:number}[]};
+type BonusResp={financialYear:string;bonusPct:number;wageCeiling:number;totals:{employees:number;eligibleCount:number;totalBonusPayable:number};rows:{employeeId:string;employeeNumber:string;displayName:string;monthlyGross:number;basicMonthly:number;eligible:boolean;calcWageMonthly:number;bonusPct:number;annualBonus:number}[]};
+
+const inr=(n:number)=>`₹${Math.round(Number(n||0)).toLocaleString('en-IN')}`;
+
+export function PayrollVarianceAuditPanel(){
+  const runs=useData(()=>api<RunItem[]>('/payroll-runs').catch(()=>[]),[]);
+  const [runId,setRunId]=useState('');
+  const [exporting,setExporting]=useState(false);
+  useEffect(()=>{if(!runId&&runs.data?.length)setRunId(runs.data[0].id)},[runId,runs.data]);
+  const variance=useData(()=>runId?api<VarianceResp>(`/payroll-runs/${runId}/variance`):Promise.resolve(null),[runId]);
+
+  async function exportVarianceCsv(){
+    if(!runId)return;
+    setExporting(true);
+    try{
+      const csv=await apiText(`/payroll-runs/${runId}/variance.csv`);
+      const period=runs.data?.find(r=>r.id===runId)?.period||runId;
+      triggerFileDownload(csv,`payroll-variance-${period}.csv`,'text/csv;charset=utf-8');
+      notifyToast('Exported payroll variance CSV.','ok');
+    }catch(e){
+      notifyToast((e as Error).message,'bad');
+    }finally{
+      setExporting(false);
+    }
+  }
+
+  if(runs.error)return <Panel><ErrorState error={runs.error} retry={runs.reload}/></Panel>;
+
+  const s=variance.data?.summary;
+  return <div className="stack">
+    <Panel
+      title="Payroll variance & pre-seal audit"
+      sub="Compare any pay run against the prior period to spot new joiners, exits, ≥10% net pay jumps, and missing Bank / UAN / PAN fields before sealing."
+      actions={<div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center'}}>
+        <select value={runId} onChange={e=>setRunId(e.target.value)} aria-label="Select payroll run" style={{width:210}}>
+          {!(runs.data||[]).length&&<option value="">No payroll runs yet</option>}
+          {(runs.data||[]).map(r=><option key={r.id} value={r.id}>{r.period} · {r.status}</option>)}
+        </select>
+        {runId&&<button type="button" className="button" disabled={exporting} onClick={()=>void exportVarianceCsv()}><Download size={14}/>{exporting?'Exporting…':'Variance CSV'}</button>}
+      </div>}
+    >
+      {s&&<div className="panel-body" style={{paddingBottom:0}}>
+        <Kpis label="Payroll variance summary" items={[
+          {label:'Headcount change',value:`${s.currHeadcount} (${s.currHeadcount-s.prevHeadcount>=0?'+':''}${s.currHeadcount-s.prevHeadcount})`,tone:'neutral',sub:`+${s.newJoiners} joined · -${s.exits} exited`,icon:Users},
+          {label:'Gross variance',value:`${s.grossDelta>=0?'+':''}${inr(s.grossDelta)}`,tone:s.grossDelta>0?'info':'neutral',sub:`Current ${inr(s.totalCurrGross)}`,icon:TrendingUp},
+          {label:'Net pay variance',value:`${s.netDelta>=0?'+':''}${inr(s.netDelta)}`,tone:'accent',sub:variance.data?.previousRun?`vs ${variance.data.previousRun.period}`:'First run in company',icon:Scale},
+          {label:'Audit warnings',value:s.largeSpikes+s.complianceWarnings,tone:(s.largeSpikes+s.complianceWarnings)>0?'warn':'ok',sub:`${s.largeSpikes} pay spikes · ${s.complianceWarnings} missing KYC`,icon:AlertTriangle},
+        ]}/>
+      </div>}
+      {variance.error?<ErrorState error={variance.error} retry={variance.reload}/>:
+        <DataGrid
+          label="Payroll variance audit rows"
+          loading={variance.loading||runs.loading}
+          rows={variance.data?.rows||[]}
+          rowKey={r=>r.employeeId}
+          empty="Generate a payroll run first to inspect month-over-month variance and compliance flags."
+          columns={[
+            {id:'emp',label:'Employee',render:r=><div><strong>{r.displayName}</strong><small className="mono" style={{display:'block'}}>{r.employeeNumber}</small></div>},
+            {id:'cat',label:'Category',render:r=><Pill tone={r.category==='Normal'?'ok':r.category==='New Joiner'?'info':'warn'}>{r.category}</Pill>},
+            {id:'prev',label:'Prev Net',render:r=><span className="mono">{inr(r.prevNet)}</span>},
+            {id:'curr',label:'Current Net',render:r=><strong className="mono">{inr(r.currNet)}</strong>},
+            {id:'delta',label:'Net Delta',render:r=><span className="mono" style={{color:r.netDelta>0?'var(--ok)':r.netDelta<0?'var(--bad)':'var(--muted)'}}>{r.netDelta>=0?'+':''}{inr(r.netDelta)} ({r.netDeltaPct}%)</span>},
+            {id:'flags',label:'Audit Flags',render:r=>r.flags.length?<span style={{color:'var(--warn)',fontSize:12}}>{r.flags.join(' · ')}</span>:<span className="muted">Clean</span>},
+          ]}
+        />}
+    </Panel>
+  </div>;
+}
+
+export function ExtendedStatutoryPanel(){
+  const {can}=useApp();
+  const canEdit=can('payroll.prepare')||can('payroll.close');
+  const [sub,setSub]=useState('lwf');
+  const [quarter,setQuarter]=useState('Q3');
+  const [fy,setFy]=useState('2026-27');
+  const [saving,setSaving]=useState(false);
+  const [exportingKey,setExportingKey]=useState('');
+
+  async function downloadStatutoryCsv(key:string,url:string,filename:string){
+    setExportingKey(key);
+    try{
+      const csv=await apiText(url);
+      triggerFileDownload(csv,filename,'text/csv;charset=utf-8');
+      notifyToast(`Exported ${filename}.`,'ok');
+    }catch(e){
+      notifyToast((e as Error).message,'bad');
+    }finally{
+      setExportingKey('');
+    }
+  }
+
+  const lwf=useData(()=>api<LwfResp>('/payroll/statutory/lwf'),[]);
+  const form24q=useData(()=>api<Form24QResp>(`/payroll/statutory/form24q?fy=${encodeURIComponent(fy)}&quarter=${quarter}`),[fy,quarter]);
+  const gratuity=useData(()=>api<GratuityResp>('/payroll/statutory/gratuity'),[]);
+  const bonus=useData(()=>api<BonusResp>(`/payroll/statutory/bonus?fy=${encodeURIComponent(fy)}`),[fy]);
+
+  const [stateCode,setStateCode]=useState('KA');
+  const [empShare,setEmpShare]=useState(20);
+  const [emprShare,setEmprShare]=useState(40);
+  const [freq,setFreq]=useState<'monthly'|'half_yearly'|'annual'>('annual');
+  const [bonusPct,setBonusPct]=useState(8.33);
+  const [bonusCap,setBonusCap]=useState(21000);
+
+  useEffect(()=>{
+    const c=lwf.data?.config;
+    if(!c)return;
+    setStateCode(c.stateCode);
+    setEmpShare(c.employeeContribution);
+    setEmprShare(c.employerContribution);
+    setFreq(c.frequency);
+    setBonusPct(c.bonusPct);
+    setBonusCap(c.bonusWageCeiling);
+  },[lwf.data]);
+
+  function applyStatePreset(code:string){
+    setStateCode(code);
+    const p=lwf.data?.config?.presets?.[code];
+    if(p){setEmpShare(p.employee);setEmprShare(p.employer);setFreq(p.frequency)}
+  }
+
+  async function saveConfig(){
+    setSaving(true);
+    try{
+      await api('/payroll/statutory/lwf-config',{method:'PUT',body:JSON.stringify({
+        stateCode,employeeContribution:empShare,employerContribution:emprShare,
+        frequency:freq,bonusPct,bonusWageCeiling:bonusCap
+      })});
+      notifyToast('LWF & Statutory Bonus configuration updated.','ok');
+      await Promise.all([lwf.reload(),bonus.reload()]);
+    }catch(e){notifyToast((e as Error).message,'bad')}finally{setSaving(false)}
+  }
+
+  return <div className="stack">
+    <Tabs label="Extended statutory compliance registers" value={sub} onChange={setSub} items={[
+      {id:'lwf',label:'Labour Welfare Fund (LWF)'},
+      {id:'24q',label:'Form 24Q (Quarterly TDS)'},
+      {id:'gratuity',label:'Gratuity Provision (5Y)'},
+      {id:'bonus',label:'Statutory Bonus Act'},
+    ]}/>
+
+    {sub==='lwf'&&<Panel
+      title="Labour Welfare Fund (LWF) register"
+      sub="State-wise employee and employer LWF contribution schedule."
+      actions={<div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center'}}>
+        <select disabled={!canEdit} value={stateCode} onChange={e=>applyStatePreset(e.target.value)} aria-label="LWF state" style={{width:150}}>
+          {Object.entries(lwf.data?.config?.presets||{KA:{state:'Karnataka'}}).map(([k,v])=><option key={k} value={k}>{k} · {v.state}</option>)}
+        </select>
+        {canEdit&&<button type="button" className="button primary sm" disabled={saving} onClick={()=>void saveConfig()}>{saving?'Saving…':'Save State Rule'}</button>}
+        <button type="button" className="button sm" disabled={exportingKey==='lwf'} onClick={()=>void downloadStatutoryCsv('lwf','/payroll/statutory/lwf.csv','lwf-register.csv')}><Download size={13}/>{exportingKey==='lwf'?'Exporting…':'LWF CSV'}</button>
+      </div>}
+    >
+      {lwf.data&&<div className="panel-body" style={{paddingBottom:0}}>
+        <Kpis label="LWF summary" items={[
+          {label:'State & cadence',value:`${lwf.data.config.stateName}`,tone:'neutral',sub:lwf.data.config.frequency.replace('_',' '),icon:ShieldCheck},
+          {label:'Employee LWF',value:inr(lwf.data.totals.employeeTotal),tone:'info',sub:`₹${lwf.data.config.employeeContribution}/employee`,icon:Users},
+          {label:'Employer LWF',value:inr(lwf.data.totals.employerTotal),tone:'accent',sub:`₹${lwf.data.config.employerContribution}/employee`,icon:FileSpreadsheet},
+          {label:'Total remittance',value:inr(lwf.data.totals.grandTotal),tone:'ok',sub:`${lwf.data.totals.employees} active staff`,icon:Scale},
+        ]}/>
+      </div>}
+      <DataGrid
+        label="LWF register"
+        loading={lwf.loading}
+        rows={lwf.data?.rows||[]}
+        rowKey={r=>r.employeeId}
+        empty="No active employees found for LWF calculation."
+        columns={[
+          {id:'emp',label:'Employee',render:r=><div><strong>{r.displayName}</strong><small className="mono" style={{display:'block'}}>{r.employeeNumber}</small></div>},
+          {id:'site',label:'Site',render:r=><span>{r.siteName}</span>},
+          {id:'gross',label:'Monthly Gross',render:r=><span className="mono">{inr(r.monthlyGross)}</span>},
+          {id:'ee',label:'Employee Share',render:r=><span className="mono">₹{r.employeeShare}</span>},
+          {id:'er',label:'Employer Share',render:r=><span className="mono">₹{r.employerShare}</span>},
+          {id:'tot',label:'Total LWF',render:r=><strong className="mono">₹{r.totalContribution}</strong>},
+        ]}
+      />
+    </Panel>}
+
+    {sub==='24q'&&<Panel
+      title="Form 24Q — Quarterly TDS statement"
+      sub="Aggregated quarterly salary gross and income-tax deductions for TRACES Form 24Q filing."
+      actions={<div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center'}}>
+        <input value={fy} onChange={e=>setFy(e.target.value)} aria-label="Financial year" style={{width:100}}/>
+        <select value={quarter} onChange={e=>setQuarter(e.target.value)} aria-label="Quarter" style={{width:96}}>
+          <option value="Q1">Q1 (Apr–Jun)</option>
+          <option value="Q2">Q2 (Jul–Sep)</option>
+          <option value="Q3">Q3 (Oct–Dec)</option>
+          <option value="Q4">Q4 (Jan–Mar)</option>
+        </select>
+        <button type="button" className="button sm" disabled={exportingKey==='24q'} onClick={()=>void downloadStatutoryCsv('24q',`/payroll/statutory/form24q.csv?fy=${encodeURIComponent(fy)}&quarter=${quarter}`,`form24q-${fy}-${quarter}.csv`)}><Download size={13}/>{exportingKey==='24q'?'Exporting…':'Form 24Q CSV'}</button>
+      </div>}
+    >
+      {form24q.data&&<div className="panel-body" style={{paddingBottom:0}}>
+        <Kpis label="Form 24Q totals" items={[
+          {label:'Quarter covered',value:`${form24q.data.financialYear} ${form24q.data.quarter}`,tone:'neutral',sub:form24q.data.periods.join(', '),icon:FileSpreadsheet},
+          {label:'Deductees',value:form24q.data.totals.deductees,tone:'info',sub:'Employees in pay runs',icon:Users},
+          {label:'Total TDS deducted',value:inr(form24q.data.totals.tdsDeducted),tone:'accent',sub:`On ${inr(form24q.data.totals.grossPaid)} gross`,icon:Scale},
+          {label:'Missing PAN alerts',value:form24q.data.totals.missingPanCount,tone:form24q.data.totals.missingPanCount>0?'bad':'ok',sub:'20% penal TDS risk',icon:AlertTriangle},
+        ]}/>
+      </div>}
+      <DataGrid
+        label="Form 24Q quarterly TDS rows"
+        loading={form24q.loading}
+        rows={form24q.data?.rows||[]}
+        rowKey={r=>r.employeeId}
+        empty="No payslips found for the selected financial year and quarter."
+        columns={[
+          {id:'emp',label:'Employee',render:r=><div><strong>{r.displayName}</strong><small className="mono" style={{display:'block'}}>{r.employeeNumber}</small></div>},
+          {id:'pan',label:'PAN',render:r=>r.panNumber==='MISSING'?<Pill tone="bad">Missing PAN</Pill>:<span className="mono">{r.panNumber}</span>},
+          {id:'reg',label:'Regime',render:r=><span style={{textTransform:'capitalize'}}>{r.taxRegime}</span>},
+          {id:'mo',label:'Months',render:r=><span className="mono">{r.monthsIncluded}</span>},
+          {id:'gross',label:'Quarterly Gross',render:r=><span className="mono">{inr(r.grossPaid)}</span>},
+          {id:'tds',label:'TDS Deducted',render:r=><strong className="mono">{inr(r.tdsDeducted)}</strong>},
+        ]}
+      />
+    </Panel>}
+
+    {sub==='gratuity'&&<Panel
+      title="Gratuity eligibility & liability provision"
+      sub={gratuity.data?.formula||'Payment of Gratuity Act calculation based on active tenure and last drawn Basic salary.'}
+      actions={<button type="button" className="button sm" disabled={exportingKey==='gratuity'} onClick={()=>void downloadStatutoryCsv('gratuity','/payroll/statutory/gratuity.csv','gratuity-provision.csv')}><Download size={13}/>{exportingKey==='gratuity'?'Exporting…':'Gratuity CSV'}</button>}
+    >
+      {gratuity.data&&<div className="panel-body" style={{paddingBottom:0}}>
+        <Kpis label="Gratuity summary" items={[
+          {label:'Active employees',value:gratuity.data.totals.employees,tone:'neutral',sub:'Evaluated for tenure',icon:Users},
+          {label:'Eligible (5Y rule)',value:gratuity.data.totals.eligibleCount,tone:'ok',sub:'≥ 4 yrs 240 days',icon:ShieldCheck},
+          {label:'Vested liability',value:inr(gratuity.data.totals.eligibleLiability),tone:'warn',sub:'Payable on exit today',icon:Scale},
+          {label:'Total accrued provision',value:inr(gratuity.data.totals.totalProvision),tone:'accent',sub:'Balance sheet reserve',icon:TrendingUp},
+        ]}/>
+      </div>}
+      <DataGrid
+        label="Gratuity provision register"
+        loading={gratuity.loading}
+        rows={gratuity.data?.rows||[]}
+        rowKey={r=>r.employeeId}
+        empty="No active employees found."
+        columns={[
+          {id:'emp',label:'Employee',render:r=><div><strong>{r.displayName}</strong><small className="mono" style={{display:'block'}}>{r.employeeNumber}</small></div>},
+          {id:'hire',label:'Hire Date',render:r=><span className="mono">{r.hireDate}</span>},
+          {id:'ten',label:'Tenure / Completed',render:r=><span className="mono">{r.tenureYears}y ({r.completedYears}y)</span>},
+          {id:'elig',label:'5Y Eligibility',render:r=><Pill tone={r.eligible?'ok':'neutral'}>{r.eligible?'Eligible':'Accruing'}</Pill>},
+          {id:'basic',label:'Monthly Basic',render:r=><span className="mono">{inr(r.basicMonthly)}</span>},
+          {id:'prov',label:'Provision (INR)',render:r=><strong className="mono">{inr(r.accruedProvision)}</strong>},
+        ]}
+      />
+    </Panel>}
+
+    {sub==='bonus'&&<Panel
+      title="Statutory Bonus register (Payment of Bonus Act)"
+      sub="Tracks eligible employees within the statutory wage ceiling and computes annual bonus provision (8.33% minimum to 20% maximum)."
+      actions={<div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center'}}>
+        {canEdit&&<>
+          <label style={{display:'inline-flex',alignItems:'center',gap:6,margin:0,fontSize:12}}>Bonus %
+            <input type="number" step="0.01" min="8.33" max="20" value={bonusPct} onChange={e=>setBonusPct(Number(e.target.value))} style={{width:78}}/>
+          </label>
+          <label style={{display:'inline-flex',alignItems:'center',gap:6,margin:0,fontSize:12}}>Ceiling ₹
+            <input type="number" step="500" min="7000" max="100000" value={bonusCap} onChange={e=>setBonusCap(Number(e.target.value))} style={{width:92}}/>
+          </label>
+          <button type="button" className="button primary sm" disabled={saving} onClick={()=>void saveConfig()}>Save</button>
+        </>}
+        <button type="button" className="button sm" disabled={exportingKey==='bonus'} onClick={()=>void downloadStatutoryCsv('bonus',`/payroll/statutory/bonus.csv?fy=${encodeURIComponent(fy)}`,`statutory-bonus-${fy}.csv`)}><Download size={13}/>{exportingKey==='bonus'?'Exporting…':'Bonus CSV'}</button>
+      </div>}
+    >
+      {bonus.data&&<div className="panel-body" style={{paddingBottom:0}}>
+        <Kpis label="Statutory bonus summary" items={[
+          {label:'Financial year',value:bonus.data.financialYear,tone:'neutral',sub:`Rate ${bonus.data.bonusPct}%`,icon:FileSpreadsheet},
+          {label:'Eligible employees',value:bonus.data.totals.eligibleCount,tone:'ok',sub:`Basic ≤ ₹${bonus.data.wageCeiling.toLocaleString('en-IN')}`,icon:Users},
+          {label:'Annual bonus payable',value:inr(bonus.data.totals.totalBonusPayable),tone:'accent',sub:'Capped on ₹7,000 calc wage',icon:Scale},
+        ]}/>
+      </div>}
+      <DataGrid
+        label="Statutory bonus register"
+        loading={bonus.loading}
+        rows={bonus.data?.rows||[]}
+        rowKey={r=>r.employeeId}
+        empty="No active employees found."
+        columns={[
+          {id:'emp',label:'Employee',render:r=><div><strong>{r.displayName}</strong><small className="mono" style={{display:'block'}}>{r.employeeNumber}</small></div>},
+          {id:'basic',label:'Monthly Basic',render:r=><span className="mono">{inr(r.basicMonthly)}</span>},
+          {id:'elig',label:'Eligibility',render:r=><Pill tone={r.eligible?'ok':'neutral'}>{r.eligible?'Eligible':'Above Ceiling'}</Pill>},
+          {id:'wage',label:'Calc Wage/Mo',render:r=><span className="mono">{inr(r.calcWageMonthly)}</span>},
+          {id:'pct',label:'Rate',render:r=><span className="mono">{r.bonusPct}%</span>},
+          {id:'amt',label:'Annual Bonus',render:r=><strong className="mono">{inr(r.annualBonus)}</strong>},
+        ]}
+      />
+    </Panel>}
+  </div>;
+}

@@ -15,6 +15,7 @@ export const time=(iso?:string|null)=>iso?new Intl.DateTimeFormat('en-IN',{hour:
 export const dateTime=(iso?:string|null)=>iso?new Intl.DateTimeFormat('en-IN',{dateStyle:'medium',timeStyle:'short'}).format(new Date(iso)):'—';
 export const longDate=(d:Date)=>new Intl.DateTimeFormat('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(d);
 export const shortDate=(s:string)=>new Intl.DateTimeFormat('en-IN',{day:'numeric',month:'short'}).format(fromYmd(s));
+export const fullDate=(s:string)=>new Intl.DateTimeFormat('en-IN',{day:'2-digit',month:'short',year:'numeric'}).format(fromYmd(s));
 export const monthName=(y:number,m:number)=>new Intl.DateTimeFormat('en-IN',{month:'long',year:'numeric'}).format(new Date(y,m,1));
 export const hm=(minutes:number)=>`${Math.floor(minutes/60)}h ${pad(Math.floor(minutes%60))}m`;
 export const clock=(ms:number)=>{const s=Math.max(0,Math.floor(ms/1000));return `${pad(Math.floor(s/3600))}:${pad(Math.floor(s%3600/60))}:${pad(s%60)}`};

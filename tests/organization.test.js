@@ -21,7 +21,13 @@ test('role separation, multi-company scope, organization masters and employment 
  assert.equal((await req('/api/system/health','GET',undefined,sys)).status,200);
  assert.equal((await req('/api/system/health','GET',undefined,hr)).status,403);
  assert.equal((await req('/api/devices','GET',undefined,hr)).status,403);
- assert.equal((await req('/api/devices','GET',undefined,ops)).status,200);
+ assert.equal((await req('/api/devices','GET',undefined,ops)).status,403,'attendance admin does not manage biometric hardware');
+ assert.equal((await req('/api/devices/directory','GET',undefined,ops)).status,403);
+ assert.equal((await req('/api/kiosk/overview','GET',undefined,ops)).status,403,'attendance admin does not manage site kiosks');
+ assert.equal((await req('/api/kiosk/overview','GET',undefined,hr)).status,403);
+ assert.equal((await req('/api/devices','GET',undefined,sys)).status,200,'system admin manages biometric hardware');
+ assert.equal((await req('/api/kiosk/overview','GET',undefined,sys)).status,200,'system admin manages site kiosks');
+ const devDir=await json(req('/api/devices/directory','GET',undefined,sys));assert.ok(Array.isArray(devDir.sites)&&Array.isArray(devDir.employees));
  assert.equal((await req('/api/employees','POST',{employeeNumber:'X',displayName:'X',email:'x@x.test'},ops)).status,403);
  assert.equal((await req('/api/admin-users','POST',{username:'h2',displayName:'h2',password,roles:['system_admin']},hr)).status,403,'HR cannot create administrators');
  // Role assignment and lockout guard
@@ -68,8 +74,12 @@ test('role separation, multi-company scope, organization masters and employment 
  assert.equal((await json(req('/api/org/sites','GET',undefined,hr,co2))).length,1);
  assert.equal((await req('/api/employees','GET',undefined,ops,co2)).status,403,'no assignment in company two');
  assert.equal((await req('/api/self','GET',undefined,asha,co2)).status,403);
- // Organization display defaults
+ // Organization display defaults & application module governance belong to System Admin (not HR)
  assert.equal((await req('/api/org/settings/appearance','PUT',{palette:'midnight',pageSize:25},hr)).status,403);
  assert.equal((await req('/api/org/settings/appearance','PUT',{palette:'midnight',pageSize:25,numberFormat:'indian'},sys)).status,204);
  assert.equal((await json(req('/api/org/settings','GET',undefined,ops))).appearance.palette,'midnight');
+ assert.equal((await req('/api/org/features','PUT',{setupMode:'advanced',reason:'HR attempt'},hr)).status,403,'HR cannot modify application modules');
+ assert.equal((await req('/api/org/features','PUT',{setupMode:'advanced',reason:'System admin module setup'},sys)).status,204,'System admin owns application modules');
+ assert.equal((await req('/api/helpdesk/tickets','GET',undefined,sys)).status,403,'System admin stays isolated from HR helpdesk');
+ assert.equal((await req('/api/announcements','POST',{title:'Test',body:'Body text'},sys)).status,403,'System admin stays isolated from HR announcements');
 });
