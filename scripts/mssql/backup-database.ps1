@@ -17,7 +17,8 @@ param(
   [string]$Server = 'localhost',
   [string]$Database = 'InAttend',
   [string]$BackupDir = '',
-  [int]$KeepDays = 0
+  [int]$KeepDays = 0,
+  [switch]$CopyOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -26,7 +27,7 @@ if (-not (Get-Command sqlcmd -ErrorAction SilentlyContinue)) { Write-Host 'sqlcm
 
 function Invoke-Admin([string]$query) {
   $ErrorActionPreference = 'Continue'
-  $out = & sqlcmd -S $Server -E -C -b -h -1 -W -Q $query 2>&1 | ForEach-Object { "$_" }
+  $out = & sqlcmd -S $Server -d master -E -C -b -x -h -1 -W -Q $query 2>&1 | ForEach-Object { "$_" }
   return @{ Code = $LASTEXITCODE; Output = ($out | Out-String) }
 }
 
@@ -40,10 +41,11 @@ if (-not $BackupDir) { Write-Host 'Pass -BackupDir (a folder the SQL Server serv
 $BackupDir = $BackupDir.TrimEnd('\')
 if ($BackupDir.Contains("'")) { Write-Host 'The backup folder must not contain an apostrophe.' -ForegroundColor Red; exit 1 }
 
-$file = Join-Path $BackupDir ("{0}_inattend_managed_{1}_{2}.bak" -f $Database, (Get-Date -Format 'yyyyMMdd_HHmmss'), [Guid]::NewGuid().ToString('N'))
+$file = $BackupDir + '\' + ("{0}_inattend_managed_{1}_{2}.bak" -f $Database, (Get-Date -Format 'yyyyMMdd_HHmmss'), [Guid]::NewGuid().ToString('N'))
 # EngineEdition 4 = Express, which does not support backup compression.
 $compression = ''
 if ($values['edition'] -ne '4') { $compression = ', COMPRESSION' }
+if ($CopyOnly) { $compression += ', COPY_ONLY' }
 
 Write-Host "Backing up [$Database] to $file ..."
 $r = Invoke-Admin "BACKUP DATABASE [$Database] TO DISK = N'$file' WITH NOINIT, CHECKSUM$compression, NAME = N'InAttend full backup'; RESTORE VERIFYONLY FROM DISK = N'$file' WITH CHECKSUM;"
