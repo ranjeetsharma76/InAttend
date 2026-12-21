@@ -5,10 +5,11 @@ import {openDatabase} from '../server/database.js';
 import {createApp} from '../server/app.js';
 
 const db=await openDatabase({sqlitePath:':memory:'});
-const server=createApp(db,{setupKey:'0123456789abcdef0123456789abcdef'}).listen(0);
+const server=createApp(db,{setupKey:'0123456789abcdef0123456789abcdef'}).listen(0,'127.0.0.1');
+await new Promise(resolve=>server.once('listening',resolve));
 try {
  const base=`http://127.0.0.1:${server.address().port}`;
- const post=(path,body)=>fetch(base+path,{method:'POST',headers:{origin:'http://localhost:3000','content-type':'application/json'},body:JSON.stringify(body)});
+ const post=(path,body)=>fetch(base+path,{method:'POST',headers:{connection:'close',origin:'http://localhost:3000','content-type':'application/json'},body:JSON.stringify(body)});
  const setup=await post('/api/setup',{setupKey:'0123456789abcdef0123456789abcdef',companyName:'Load Test',username:'load-admin',displayName:'Load Admin',password:'StrongPassword#1'});
  if(!setup.ok)throw Error(`Setup failed: ${setup.status}`);
  const cookie=(await post('/api/login',{username:'load-admin',password:'StrongPassword#1'})).headers.get('set-cookie').split(';')[0];

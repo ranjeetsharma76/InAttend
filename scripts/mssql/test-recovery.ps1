@@ -1,12 +1,13 @@
 # Restore only a verified InAttend backup recorded on this instance.
-param([string]$BackupName,[switch]$CheckDemoPayroll)
+param([string]$BackupName,[switch]$CheckDemoPayroll,[switch]$WithFirstLog)
 $ErrorActionPreference = 'Stop'
 if($BackupName -and $BackupName -notmatch '^InAttend_inattend_managed_\d{8}_\d{6}_[0-9a-f]{32}\.bak$'){throw 'Expected a managed InAttend backup filename.'}
 $scratch='InAttend_Restore_'+[Guid]::NewGuid().ToString('N')
 $sql=@"
 SET NOCOUNT ON;
 DECLARE @file nvarchar(4000), @data nvarchar(4000), @log nvarchar(4000);
-SELECT TOP(1) @file=f.physical_device_name
+DECLARE @lsn numeric(25,0),@fork uniqueidentifier,@trn nvarchar(4000);
+SELECT TOP(1) @file=f.physical_device_name,@lsn=b.last_lsn,@fork=b.last_recovery_fork_guid
 FROM msdb.dbo.backupset b JOIN msdb.dbo.backupmediafamily f ON f.media_set_id=b.media_set_id
 WHERE b.database_name=N'InAttend' AND b.type='D' AND b.has_backup_checksums=1 AND b.is_damaged=0
 AND b.position=1 AND f.physical_device_name LIKE N'%\InAttend[_]inattend[_]managed[_]%.bak'
@@ -17,7 +18,22 @@ SELECT @file AS tested_backup;
 SET @data=CONVERT(nvarchar(1000),SERVERPROPERTY('InstanceDefaultDataPath'))+N'$scratch.mdf';
 SET @log=CONVERT(nvarchar(1000),SERVERPROPERTY('InstanceDefaultLogPath'))+N'${scratch}_log.ldf';
 RESTORE VERIFYONLY FROM DISK=@file WITH CHECKSUM;
-RESTORE DATABASE [$scratch] FROM DISK=@file WITH CHECKSUM, RESTRICTED_USER, RECOVERY,
+IF $([int]$WithFirstLog.IsPresent)=1
+BEGIN
+ SELECT TOP(1) @trn=f.physical_device_name
+ FROM msdb.dbo.backupset b JOIN msdb.dbo.backupmediafamily f ON f.media_set_id=b.media_set_id
+ WHERE b.database_name=N'InAttend' AND b.type='L' AND b.has_backup_checksums=1 AND b.is_damaged=0
+ AND b.first_recovery_fork_guid=@fork AND b.first_lsn<=@lsn AND b.last_lsn>@lsn
+ AND b.position=1 AND f.physical_device_name LIKE N'[A-Z]:\%\InAttend[_]inattend[_]log[_]%.trn'
+ ORDER BY b.last_lsn;
+ IF @trn IS NULL THROW 51000,'No contiguous local InAttend log backup found.',1;
+ RESTORE VERIFYONLY FROM DISK=@trn WITH CHECKSUM;
+ SELECT @trn AS tested_log;
+ RESTORE DATABASE [$scratch] FROM DISK=@file WITH CHECKSUM,NORECOVERY,
+   MOVE 'InAttend' TO @data, MOVE 'InAttend_log' TO @log;
+ RESTORE LOG [$scratch] FROM DISK=@trn WITH CHECKSUM,RESTRICTED_USER,RECOVERY;
+END
+ELSE RESTORE DATABASE [$scratch] FROM DISK=@file WITH CHECKSUM, RESTRICTED_USER, RECOVERY,
   MOVE 'InAttend' TO @data, MOVE 'InAttend_log' TO @log;
 DECLARE @id int=DB_ID(N'$scratch');
 IF @id IS NULL OR @id<5 OR NOT EXISTS(SELECT 1 FROM sys.databases WHERE database_id=@id AND compatibility_level=160 AND user_access_desc='RESTRICTED_USER')
