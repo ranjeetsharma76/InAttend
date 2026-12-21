@@ -1,4 +1,5 @@
 import {requestScopedDb} from './db-scoped-view.js';
+import {loadPayrollStateRules,welfareForSite} from './payroll-state-rules.js';
 import {neutralizeCsvCell as csvCell} from '../shared/imports/csvUtils.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -319,6 +320,7 @@ export function computePayslipValues({
   fyLabel = '',
   ptSlabs = null,
   employeeStateCode = null,
+  ptCategory = null,
   lwfConfig = null,
 }) {
   const calDays = Math.max(1, Number(calendarDays) || 30);
@@ -500,6 +502,7 @@ export function computePayslipValues({
   if (fullStatutory && ptEnabled) {
     ptMeta = resolveProfessionalTax(ptSlabs, {
       stateCode: employeeStateCode,
+      ptCategory,
       monthlyGross: grossEarnings,
       monthNum,
     });
@@ -1268,8 +1271,10 @@ export function registerSalaryPayroll(app, { db, auth, can, wrap, audit }) {
     const now = new Date().toISOString();
 
     await ensureDefaultPtSlabs(q, companyId);
+    const stateRules = await loadPayrollStateRules(q,companyId);
     const employees = await q(
       `SELECT DISTINCT e.id,e.employee_number,e.display_name,e.email,
+              ${stateRules?.ptCategorySlot ? 'e.'+stateRules.ptCategorySlot : 'NULL'} AS pt_category,
               em.start_date AS hire_date,
               s.id AS site_id, s.name AS site_name, s.state AS site_state,
               dp.name AS department_name, dg.name AS designation_name
@@ -1392,7 +1397,8 @@ export function registerSalaryPayroll(app, { db, auth, can, wrap, audit }) {
         fyLabel: taxCtx.fy.fyLabel,
         ptSlabs,
         employeeStateCode,
-        lwfConfig,
+        ptCategory: emp.pt_category,
+        lwfConfig: welfareForSite(lwfConfig,stateRules,emp.site_state),
       });
 
       const snapshot = {
@@ -1403,6 +1409,7 @@ export function registerSalaryPayroll(app, { db, auth, can, wrap, audit }) {
         siteId: emp.site_id || null,
         siteName: emp.site_name || 'Unassigned',
         siteState: emp.site_state || '',
+        ptCategory: emp.pt_category || null,
         departmentName: emp.department_name || '—',
         designationName: emp.designation_name || '—',
         bankName: structure.bank_name || '',
@@ -1680,7 +1687,8 @@ export function registerSalaryPayroll(app, { db, auth, can, wrap, audit }) {
         fyLabel: taxCtx.fy.fyLabel,
         ptSlabs,
         employeeStateCode: snap.siteState || lwfConfig?.state_code || null,
-        lwfConfig,
+        ptCategory: snap.ptCategory,
+        lwfConfig: welfareForSite(lwfConfig,await loadPayrollStateRules(q,c),snap.siteState),
       });
 
       await q(

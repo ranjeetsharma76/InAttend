@@ -1,0 +1,10 @@
+.state-rules fieldset{border:0;padding:0;margin:14px 0;min-width:0}
+.state-rules .sr-fields,.state-rules .sr-months{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr))}
+.state-rules .sr-fields label{display:grid;gap:6px;font-weight:600}
+.state-rules .sr-months{grid-template-columns:repeat(auto-fit,minmax(56px,1fr));gap:5px;margin:6px 0 16px}
+.state-rules .sr-actions{display:flex;gap:8px;flex-wrap:wrap}
+.state-rules p{margin:12px 0;font-size:13px}
+.state-rules table{width:100%;text-align:left}
+.state-rules th,.state-rules td{padding:5px}
+.state-rules td input[type=number]{width:100%;min-width:86px}
+.state-rules [role=alert]{color:#b42318}

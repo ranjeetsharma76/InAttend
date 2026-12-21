@@ -1,5 +1,7 @@
 # InAttend
 
+For a new Windows demo, use the [SQL Server 2022 and 2025 setup, backup and restore guide](docs/LOCAL_SQL_DEMO.md). It uses compatibility level 160 and separate runtime accounts.
+
 Fresh standalone attendance and workforce foundation. The supplied product and dashboard specifications are in `reference/`.
 
 ## Run locally

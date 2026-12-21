@@ -72,6 +72,23 @@ async function createTestHarness(t) {
   return { db, req, json, admin, adminUserId, companyId, site, tpl };
 }
 
+test('state editor keeps the default, rejects invalid months and preserves existing PT bands',async t=>{
+  const {req,json,admin}=await createTestHarness(t);
+  const path='/api/payroll/statutory/lwf-config';
+  await json(req(path,'PUT',{stateCode:'KA',employeeContribution:50,employerContribution:100,frequency:'annual'},admin));
+  const override={stateCode:'MH',stateOnly:true,employeeContribution:25,employerContribution:75,frequency:'half_yearly'};
+  assert.equal((await req(path,'PUT',{...override,applicableMonths:'6,6'},admin)).status,400);
+  const saved=await json(req(path,'PUT',{...override,applicableMonths:'6,12'},admin));
+  assert.equal(saved.stateCode,'KA');
+  assert.equal(saved.employeeContribution,50);
+  assert.equal(saved.overrides.MH.employee_contribution,25);
+  const pt='/api/payroll/statutory/pt-slabs';
+  const before=await json(req(pt,'GET',undefined,admin));
+  const band={minGross:1000,maxGross:2000,taxAmount:50};
+  assert.equal((await req(pt,'PUT',{stateCode:'KA',slabs:[band,band]},admin)).status,400);
+  assert.deepEqual(await json(req(pt,'GET',undefined,admin)),before);
+});
+
 async function hireEmployee({ db, req, json, admin, site }, { employeeNumber, displayName, email, username, hireDate = '2020-01-01', roleCode = 'employee' }) {
   const parts = displayName.split(' ');
   const firstName = parts[0];

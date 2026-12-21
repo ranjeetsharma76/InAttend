@@ -272,7 +272,7 @@ export async function saveAdminModuleChanges(db, req, input, { enforceCutover = 
         await q(
           `INSERT INTO tenant_module_flags(id,tenant_id,company_id,module_key,is_entitled,is_enabled,mode_code,effective_from,disabled_reason,row_version,updated_by,updated_at)
            VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-          [`${ctx.tenantId}:${targetCompanyCol || 'DEFAULT'}:${key}`, ctx.tenantId, targetCompanyCol, key, cur?.isEntitled ? 1 : 0, nextEnabled ? 1 : 0, nextMode, nextEff, nextReason, (cur?.rowVersion || 1) + 1, req.user.id, now]
+          [randomUUID(), ctx.tenantId, targetCompanyCol, key, cur?.isEntitled ? 1 : 0, nextEnabled ? 1 : 0, nextMode, nextEff, nextReason, (cur?.rowVersion || 1) + 1, req.user.id, now]
         );
       }
     }

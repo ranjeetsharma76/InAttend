@@ -106,7 +106,7 @@ export async function ensureDefaultPtSlabs(q, companyId, actorId = null) {
  * Resolves Professional Tax (PT) using configured state slabs.
  * Month-specific slabs (e.g. Maharashtra February Rs 300) take precedence over generic slabs.
  */
-export function resolveProfessionalTax(slabs, { stateCode, monthlyGross, monthNum }) {
+export function resolveProfessionalTax(slabs, { stateCode, monthlyGross, monthNum, ptCategory }) {
   const gross = Math.max(0, decimalToNumberExact(monthlyGross ?? 0));
   if (gross <= 0) return { amount: 0, stateCode: normalizeStateCode(stateCode), matchedSlab: null };
 
@@ -127,15 +127,18 @@ export function resolveProfessionalTax(slabs, { stateCode, monthlyGross, monthNu
       return gross >= minG && gross <= maxG;
     };
 
-    if (monthNum) {
-      const specific = forState.find(
-        (s) => s.specific_month !== null && s.specific_month !== undefined && Number(s.specific_month) === Number(monthNum) && matchesGross(s)
-      );
-      if (specific) return specific;
+    const candidates = forState.filter(s => matchesGross(s) &&
+      (s.specific_month == null || Number(s.specific_month) === Number(monthNum)));
+    if (!['M','F'].includes(ptCategory) && candidates.some(s => ['M','F'].includes(s.gender_filter))) {
+      throw Object.assign(new Error('Set the employee PT category before calculating this pay band.'), {status:409});
     }
-    return forState.find(
-      (s) => (s.specific_month === null || s.specific_month === undefined) && matchesGross(s)
-    ) || null;
+    for (const month of [monthNum,null]) {
+      const rows = candidates.filter(s => month == null ? s.specific_month == null : Number(s.specific_month) === Number(month));
+      const match = rows.find(s => ptCategory && s.gender_filter === ptCategory) ||
+        rows.find(s => !s.gender_filter || s.gender_filter === 'ALL');
+      if (match) return match;
+    }
+    return null;
   };
 
   let matched = findForState(code);

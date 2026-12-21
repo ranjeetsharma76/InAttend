@@ -19,6 +19,7 @@ import {assertCompanyDatabaseStartupClosed} from './mssql-company-startup.js';
 import {assertSingleOrgStartupClosed} from './mssql-single-org-startup.js';
 import {openSingleOrgRuntime} from './mssql-single-org-runtime.js';
 import {readMssqlStartupState} from './mssql-startup-state.js';
+import {configureOrganizationFlags} from './mssql-organization-flags.js';
 
 function readCliArg(flag) {
   const idx = process.argv.indexOf(flag);
@@ -104,7 +105,7 @@ if (!singleOrg) {
   assertMssqlStandaloneConfig({ provider: process.env.DB_PROVIDER || 'sqlite', standalone: mssqlStandalone, trustedTenantRouting: process.env.INATTEND_TRUSTED_TENANT_ROUTING === '1', companyConnections: process.env.INATTEND_COMPANY_DB_URLS });
   assertProductionTenantRouting({ production: process.env.NODE_ENV === 'production', provider: process.env.DB_PROVIDER || 'sqlite', trustedTenantRouting: process.env.INATTEND_TRUSTED_TENANT_ROUTING === '1', standalone: mssqlStandalone });
 }
-const db = singleOrg ? await openSingleOrgRuntime() : await openDatabase({
+let db = singleOrg ? await openSingleOrgRuntime() : await openDatabase({
   provider: process.env.DB_PROVIDER || 'sqlite',
   url: process.env.DATABASE_URL,
   sqlitePath: process.env.SQLITE_PATH || '.data/inattend.db',
@@ -116,6 +117,7 @@ const db = singleOrg ? await openSingleOrgRuntime() : await openDatabase({
 });
 if(db.provider==='mssql'){
   try{await assertMssqlRuntimeIdentity(db.query)}catch(error){await db.close();throw error}
+  try{db=await configureOrganizationFlags(db,process.env.INATTEND_MSSQL_FLAG_STORAGE)}catch(error){await db.close();throw error}
 }
 
 const setupKey = process.env.INATTEND_SETUP_KEY || '';

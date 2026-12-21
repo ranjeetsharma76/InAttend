@@ -3,13 +3,14 @@ import {neutralizeCsvCell as csvCell} from '../shared/imports/csvUtils.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { computeRuleAccrualPlan, executeRuleAccrualRun } from './leave-accrual-service.js';
-import { ensureDefaultPtSlabs } from './statutory-helpers.js';
+import { ensureDefaultPtSlabs, isLwfApplicableMonth } from './statutory-helpers.js';
+import {loadPayrollStateRules,welfareForSite} from './payroll-state-rules.js';
 import { addExact, decimalToNumberExact, mulDivExact, percentOfExact, productDivExact, round2Exact, subExact } from '../shared/finance/exactDecimal.js';
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 
 const LWF_STATE_PRESETS = {
-  KA: { state: 'Karnataka', employee: 20, employer: 40, frequency: 'annual', applicableMonths: '12' },
+  KA: { state: 'Karnataka', employee: 50, employer: 100, frequency: 'annual', applicableMonths: '12' },
   MH: { state: 'Maharashtra', employee: 25, employer: 75, frequency: 'half_yearly', applicableMonths: '6,12' },
   TN: { state: 'Tamil Nadu', employee: 20, employer: 40, frequency: 'annual', applicableMonths: '12' },
   DL: { state: 'Delhi', employee: 0.75, employer: 2.25, frequency: 'half_yearly', applicableMonths: '6,12' },
@@ -286,6 +287,13 @@ export function registerPayrollLeaveAutomation(app, { db, auth, can, wrap, audit
       })).min(1).max(40),
     }).parse(req.body);
     const code = d.stateCode.toUpperCase();
+    for (const [idx,row] of d.slabs.entries()) {
+      if (row.maxGross != null && row.maxGross < row.minGross) throw fail('The upper salary limit must cover the lower limit.',400);
+      if (row.active && d.slabs.slice(0,idx).some(other => other.active &&
+          other.genderFilter === row.genderFilter && (other.specificMonth ?? null) === (row.specificMonth ?? null) &&
+          other.minGross <= (row.maxGross ?? Infinity) && row.minGross <= (other.maxGross ?? Infinity)))
+        throw fail('Active tax bands for the same category and month cannot overlap.',400);
+    }
     const now = new Date().toISOString();
     await requestScopedDb(db,req.user).transaction(async q => {
       await ensureDefaultPtSlabs(q, req.user.company_id, req.user.id);
@@ -304,20 +312,21 @@ export function registerPayrollLeaveAutomation(app, { db, auth, can, wrap, audit
   }));
 
   async function getLwfConfig(q, companyId) {
-    const rows = await q('SELECT * FROM lwf_state_configs WHERE company_id=?', [companyId]).catch(() => []);
+    const rows = await q('SELECT * FROM lwf_state_configs WHERE company_id=?', [companyId]);
     const r = rows[0];
     const st = r?.state_code || 'KA';
     return {
       stateCode: st,
       stateName: LWF_STATE_PRESETS[st]?.state || 'Karnataka',
-      employeeContribution: decimalToNumberExact(r?.employee_contribution ?? 20),
-      employerContribution: decimalToNumberExact(r?.employer_contribution ?? 40),
+      employeeContribution: decimalToNumberExact(r?.employee_contribution ?? 50),
+      employerContribution: decimalToNumberExact(r?.employer_contribution ?? 100),
       frequency: r?.frequency || 'annual',
       applicableMonths: r?.applicable_months || LWF_STATE_PRESETS[st]?.applicableMonths || '12',
       enabled: r ? Number(r.enabled ?? 1) !== 0 : false,
       bonusPct: decimalToNumberExact(r?.bonus_pct ?? 8.33),
       bonusWageCeiling: decimalToNumberExact(r?.bonus_wage_ceiling ?? 21000),
       presets: LWF_STATE_PRESETS,
+      overrides: (await loadPayrollStateRules(q,companyId))?.welfare ?? {},
     };
   }
 
@@ -328,6 +337,7 @@ export function registerPayrollLeaveAutomation(app, { db, auth, can, wrap, audit
   app.put('/api/payroll/statutory/lwf-config', auth, can('payroll.prepare', 'payroll.close'), wrap(async (req, res) => {
     const d = z.object({
       stateCode: z.string().trim().min(2).max(16),
+      stateOnly: z.boolean().default(false),
       employeeContribution: z.coerce.number().min(0).max(500),
       employerContribution: z.coerce.number().min(0).max(1500),
       frequency: z.enum(['monthly', 'half_yearly', 'annual']).default('annual'),
@@ -338,9 +348,32 @@ export function registerPayrollLeaveAutomation(app, { db, auth, can, wrap, audit
     }).parse(req.body);
     const now = new Date().toISOString();
     const stCode = d.stateCode.toUpperCase();
-    const monthsVal = d.applicableMonths || LWF_STATE_PRESETS[stCode]?.applicableMonths || (d.frequency === 'monthly' ? '1,2,3,4,5,6,7,8,9,10,11,12' : d.frequency === 'half_yearly' ? '6,12' : '12');
+    const monthsVal = d.applicableMonths || (d.frequency === 'monthly' ? '1,2,3,4,5,6,7,8,9,10,11,12' : d.frequency === 'half_yearly' ? '6,12' : '12');
+    const months = monthsVal.split(',');
+    if (!months.every(m=>/^(?:[1-9]|1[0-2])$/.test(m)) || new Set(months).size!==months.length ||
+        months.length!==({monthly:12,half_yearly:2,annual:1})[d.frequency]) throw fail('Select contribution months matching the frequency.',400);
     await requestScopedDb(db,req.user).transaction(async q => {
-      const existing = await q('SELECT company_id FROM lwf_state_configs WHERE company_id=?', [req.user.company_id]);
+      const c=req.user.company_id;
+      const existing = await q('SELECT company_id,state_code FROM lwf_state_configs WHERE company_id=?', [c]);
+      if (d.stateOnly) {
+        if (!existing.length || existing[0].state_code===stCode || !/^[A-Z]{2}$/.test(stCode))
+          throw fail('Choose a different state from the company default.',400);
+        const [row]=await q('SELECT data,updated_at FROM company_settings WHERE company_id=?',[c]);
+        const data=JSON.parse(row?.data || '{}');
+        const rules=data.payrollStateRules ??= {welfare:{}};
+        rules.welfare ??= {};
+        rules.welfare[stCode]={employee_contribution:d.employeeContribution,employer_contribution:d.employerContribution,
+          applicable_months:monthsVal,frequency:d.frequency};
+        const json=JSON.stringify(data);
+        if (row) {
+          await q('UPDATE company_settings SET data=?,updated_by=?,updated_at=? WHERE company_id=? AND updated_at=?',[json,req.user.id,now,c,row.updated_at]);
+          const [saved]=await q('SELECT data FROM company_settings WHERE company_id=?',[c]);
+          if(saved?.data!==json)throw fail('Settings changed. Reload and retry.',409);
+        } else await q('INSERT INTO company_settings(company_id,data,updated_by,updated_at) VALUES(?,?,?,?)',[c,json,req.user.id,now]);
+        await loadPayrollStateRules(q,c);
+        await audit(q,req.user,'payroll.welfare_override_updated',stCode);
+        return;
+      }
       if (existing.length) {
         await q(
           'UPDATE lwf_state_configs SET state_code=?, employee_contribution=?, employer_contribution=?, frequency=?, applicable_months=?, enabled=?, bonus_pct=?, bonus_wage_ceiling=?, updated_by=?, updated_at=? WHERE company_id=?',
@@ -359,8 +392,10 @@ export function registerPayrollLeaveAutomation(app, { db, auth, can, wrap, audit
 
   async function buildLwfReport(q, companyId, period) {
     const cfg = await getLwfConfig(q, companyId);
+    const rules = Object.keys(cfg.overrides).length ? {welfare:cfg.overrides} : null;
+    const month = Number((period || new Date().toISOString().slice(0,7)).slice(5,7));
     const emps = await q(
-      `SELECT e.id, e.employee_number, e.display_name, s.name AS site_name,
+      `SELECT e.id, e.employee_number, e.display_name, s.name AS site_name, s.state AS site_state,
         COALESCE(sal.monthly_gross, 0) AS monthly_gross
        FROM employees e
        LEFT JOIN employee_assignments a ON a.employee_id=e.id AND a.company_id=e.company_id AND a.effective_to IS NULL
@@ -370,16 +405,23 @@ export function registerPayrollLeaveAutomation(app, { db, auth, can, wrap, audit
        ORDER BY e.display_name`,
       [companyId]
     );
-    const rows = emps.map(e => ({
+    const rows = emps.map(e => {
+      const fund = welfareForSite({...cfg,state_code:cfg.stateCode,employee_contribution:cfg.employeeContribution,
+        employer_contribution:cfg.employerContribution},rules,e.site_state);
+      const due = isLwfApplicableMonth(fund,month) && Number(e.monthly_gross)>0;
+      const employeeShare = due ? fund.employee_contribution : 0;
+      const employerShare = due ? fund.employer_contribution : 0;
+      return {
       employeeId: e.id,
       employeeNumber: e.employee_number,
       displayName: e.display_name,
       siteName: e.site_name || 'Main site',
       monthlyGross: round2(e.monthly_gross),
-      employeeShare: cfg.employeeContribution,
-      employerShare: cfg.employerContribution,
-      totalContribution: addExact([cfg.employeeContribution, cfg.employerContribution]),
-    }));
+      stateName: LWF_STATE_PRESETS[fund.state_code]?.state || fund.state_code,
+      frequency: fund.frequency, employeeShare, employerShare,
+      totalContribution: addExact([employeeShare, employerShare]),
+      };
+    });
     return {
       period: period || new Date().toISOString().slice(0, 7),
       config: cfg,
@@ -401,7 +443,7 @@ export function registerPayrollLeaveAutomation(app, { db, auth, can, wrap, audit
     const rep = await buildLwfReport(requestScopedDb(db,req.user).query, req.user.company_id, String(req.query.period || ''));
     const lines = [['Employee Code', 'Employee Name', 'Site', 'State', 'Frequency', 'Monthly Gross', 'Employee LWF', 'Employer LWF', 'Total LWF'].map(csvCell).join(',')];
     for (const r of rep.rows) {
-      lines.push([r.employeeNumber, r.displayName, r.siteName, rep.config.stateName, rep.config.frequency, r.monthlyGross, r.employeeShare, r.employerShare, r.totalContribution].map(csvCell).join(','));
+      lines.push([r.employeeNumber, r.displayName, r.siteName, r.stateName, r.frequency, r.monthlyGross, r.employeeShare, r.employerShare, r.totalContribution].map(csvCell).join(','));
     }
     res.set('Content-Type', 'text/csv; charset=utf-8');
     res.set('Content-Disposition', `attachment; filename="lwf-register-${rep.config.stateCode}-${rep.period}.csv"`);

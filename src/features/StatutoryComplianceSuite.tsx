@@ -5,12 +5,13 @@ import {notifyToast} from '../components/Toast';
 import {DataGrid,ErrorState,Kpis,Panel,Pill,Tabs,useData} from '../components/ui';
 import {useApp} from '../lib/context';
 import {triggerFileDownload} from '../lib/money';
+import {StateRules} from './StateRules';
 
 type RunItem={id:string;period:string;status:string};
 type VarianceRow={employeeId:string;employeeNumber:string;displayName:string;category:string;prevGross:number;currGross:number;grossDelta:number;prevNet:number;currNet:number;netDelta:number;netDeltaPct:number;flags:string[]};
 type VarianceResp={currentRun:{id:string;period:string;status:string};previousRun:{id:string;period:string;status:string}|null;summary:{currHeadcount:number;prevHeadcount:number;totalCurrGross:number;totalPrevGross:number;grossDelta:number;totalCurrNet:number;totalPrevNet:number;netDelta:number;newJoiners:number;exits:number;largeSpikes:number;complianceWarnings:number};rows:VarianceRow[]};
 
-type LwfConfig={stateCode:string;stateName:string;employeeContribution:number;employerContribution:number;frequency:'monthly'|'half_yearly'|'annual';bonusPct:number;bonusWageCeiling:number;presets:Record<string,{state:string;employee:number;employer:number;frequency:'monthly'|'half_yearly'|'annual'}>};
+export type LwfConfig={stateCode:string;stateName:string;enabled:boolean;applicableMonths:string;employeeContribution:number;employerContribution:number;frequency:'monthly'|'half_yearly'|'annual';bonusPct:number;bonusWageCeiling:number;presets:Record<string,{state:string;employee:number;employer:number;frequency:'monthly'|'half_yearly'|'annual';applicableMonths:string}>;overrides:Record<string,{employee_contribution:number;employer_contribution:number;frequency:'monthly'|'half_yearly'|'annual';applicable_months:string}>};
 type LwfResp={period:string;config:LwfConfig;totals:{employees:number;employeeTotal:number;employerTotal:number;grandTotal:number};rows:{employeeId:string;employeeNumber:string;displayName:string;siteName:string;monthlyGross:number;employeeShare:number;employerShare:number;totalContribution:number}[]};
 type Form24QResp={financialYear:string;quarter:string;periods:string[];totals:{deductees:number;grossPaid:number;tdsDeducted:number;missingPanCount:number};rows:{employeeId:string;employeeNumber:string;displayName:string;panNumber:string;taxRegime:string;monthsIncluded:number;grossPaid:number;tdsDeducted:number;cessEstimate:number}[]};
 type GratuityResp={formula:string;totals:{employees:number;eligibleCount:number;eligibleLiability:number;totalProvision:number};rows:{employeeId:string;employeeNumber:string;displayName:string;hireDate:string;tenureYears:number;completedYears:number;eligible:boolean;basicMonthly:number;accruedProvision:number}[]};
@@ -110,36 +111,22 @@ export function ExtendedStatutoryPanel(){
   const gratuity=useData(()=>api<GratuityResp>('/payroll/statutory/gratuity'),[]);
   const bonus=useData(()=>api<BonusResp>(`/payroll/statutory/bonus?fy=${encodeURIComponent(fy)}`),[fy]);
 
-  const [stateCode,setStateCode]=useState('KA');
-  const [empShare,setEmpShare]=useState(20);
-  const [emprShare,setEmprShare]=useState(40);
-  const [freq,setFreq]=useState<'monthly'|'half_yearly'|'annual'>('annual');
   const [bonusPct,setBonusPct]=useState(8.33);
   const [bonusCap,setBonusCap]=useState(21000);
 
   useEffect(()=>{
     const c=lwf.data?.config;
     if(!c)return;
-    setStateCode(c.stateCode);
-    setEmpShare(c.employeeContribution);
-    setEmprShare(c.employerContribution);
-    setFreq(c.frequency);
     setBonusPct(c.bonusPct);
     setBonusCap(c.bonusWageCeiling);
   },[lwf.data]);
 
-  function applyStatePreset(code:string){
-    setStateCode(code);
-    const p=lwf.data?.config?.presets?.[code];
-    if(p){setEmpShare(p.employee);setEmprShare(p.employer);setFreq(p.frequency)}
-  }
-
   async function saveConfig(){
+    if(!lwf.data)return;
     setSaving(true);
     try{
       await api('/payroll/statutory/lwf-config',{method:'PUT',body:JSON.stringify({
-        stateCode,employeeContribution:empShare,employerContribution:emprShare,
-        frequency:freq,bonusPct,bonusWageCeiling:bonusCap
+        ...lwf.data.config,bonusPct,bonusWageCeiling:bonusCap
       })});
       notifyToast('LWF & Statutory Bonus configuration updated.','ok');
       await Promise.all([lwf.reload(),bonus.reload()]);
@@ -154,14 +141,11 @@ export function ExtendedStatutoryPanel(){
       {id:'bonus',label:'Statutory Bonus Act'},
     ]}/>
 
+    {sub==='lwf'&&lwf.data&&<StateRules config={lwf.data.config} editable={canEdit} reload={lwf.reload}/>}
     {sub==='lwf'&&<Panel
       title="Labour Welfare Fund (LWF) register"
       sub="State-wise employee and employer LWF contribution schedule."
       actions={<div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center'}}>
-        <select disabled={!canEdit} value={stateCode} onChange={e=>applyStatePreset(e.target.value)} aria-label="LWF state" style={{width:150}}>
-          {Object.entries(lwf.data?.config?.presets||{KA:{state:'Karnataka'}}).map(([k,v])=><option key={k} value={k}>{k} · {v.state}</option>)}
-        </select>
-        {canEdit&&<button type="button" className="button primary sm" disabled={saving} onClick={()=>void saveConfig()}>{saving?'Saving…':'Save State Rule'}</button>}
         <button type="button" className="button sm" disabled={exportingKey==='lwf'} onClick={()=>void downloadStatutoryCsv('lwf','/payroll/statutory/lwf.csv','lwf-register.csv')}><Download size={13}/>{exportingKey==='lwf'?'Exporting…':'LWF CSV'}</button>
       </div>}
     >

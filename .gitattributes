@@ -1,4 +1,7 @@
-# SQL Server verifies exact OBJECT_DEFINITION hashes from this migration.
+# SQL Server verifies exact OBJECT_DEFINITION hashes from these migrations.
+/migrations/mssql/0103_flag_maint_boundary_hardening.sql text eol=lf
+/migrations/mssql/0107_flag_rollback_snapshot_guard.sql text eol=lf
+/migrations/mssql/0108_flag_rollback_v6.sql text eol=lf
 /migrations/mssql/0109_flag_cutover_v7.sql text eol=lf
 /scripts/lib/mssql-flag-checkpoint-candidate.sql text eol=lf
 /scripts/lib/mssql-flag-cutover-event-candidate.sql text eol=lf
