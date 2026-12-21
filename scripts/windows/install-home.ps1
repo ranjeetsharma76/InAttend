@@ -11,8 +11,13 @@ foreach($item in 'node.exe','sqlcmd.exe'){Get-Command $item -ErrorAction Stop | 
 foreach($file in 'node_modules\express\package.json','dist\index.html','scripts\mssql\demo-grants.sql'){
   if(!(Test-Path -LiteralPath $file)){throw "Missing $file. Extract the package and run npm ci --omit=dev."}
 }
-& node.exe scripts/mssql/install-demo.mjs --rehearse --require-2022
+$result=& node.exe scripts/mssql/install-demo.mjs --rehearse --require-2022
 Assert-InAttendStep 'SQL Server 2022 rehearsal'
+$result
+$report=Join-Path $root ('home-rehearsal-'+[guid]::NewGuid().ToString('N')+'.json')
+@{utc=[DateTime]::UtcNow.ToString('o');test='Native SQL Server 2022 rehearsal';passed=$true;checks=$result} |
+  ConvertTo-Json | Set-Content -LiteralPath $report -Encoding UTF8
+Write-Host "Rehearsal only. Results saved to $report"
 if(!$Install){return}
 if(!([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Install from elevated Windows PowerShell.'}
 if((Get-Service SQLSERVERAGENT).Status -ne 'Running'){throw 'Start SQL Server Agent on the local default instance first.'}
@@ -20,7 +25,7 @@ if((Test-Path "$env:ProgramFiles\InAttend") -or (Get-Service InAttend -ErrorActi
    (Get-NetTCPConnection -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue)){throw 'Existing installation, folder or listener. No upgrade attempted.'}
 & sqlcmd.exe -S localhost -d master -E -C -b -x -Q "IF CONVERT(int,SERVERPROPERTY('ProductMajorVersion'))<>16 OR DB_ID(N'InAttend') IS NOT NULL OR EXISTS(SELECT 1 FROM msdb.dbo.sysjobs WHERE name LIKE 'InAttend - %') THROW 51000,'Expected a fresh local 2022 target.',1;"
 Assert-InAttendStep 'fresh instance check'
-& node.exe scripts/mssql/install-demo.mjs --install
+& node.exe scripts/mssql/install-demo.mjs --install --require-2022
 Assert-InAttendStep 'fresh database setup'
 & sqlcmd.exe -S localhost -d InAttend -E -C -b -x -Q "IF DB_NAME()<>N'InAttend' THROW 51000,'Unexpected target.',1; ALTER DATABASE [InAttend] SET RECOVERY FULL;"
 Assert-InAttendStep 'full recovery setup'
