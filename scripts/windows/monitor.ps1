@@ -10,6 +10,12 @@ try {
 } catch {$issues+='InAttend API or UI unavailable'}
 $ms=$timer.ElapsedMilliseconds
 if($ms -gt 5000){$issues+='Slow health response'}
+if(Test-Path "$env:ProgramFiles\InAttend\lan-private"){
+  try{
+    & node.exe "$PSScriptRoot\check-lan.mjs" *> $null
+    if($LASTEXITCODE){throw 'LAN check failed'}
+  }catch{$issues+='HTTPS unavailable or certificate expires within 30 days'}
+}
 if($RequireService -and (Get-Service InAttend -ErrorAction SilentlyContinue).Status -ne 'Running'){$issues+='InAttend service stopped'}
 if((Get-Service SQLSERVERAGENT -ErrorAction SilentlyContinue).Status -ne 'Running'){$issues+='SQL Agent unavailable'}
 if((Get-PSDrive C).Free -lt 10GB){$issues+='Less than 10 GiB free on C'}

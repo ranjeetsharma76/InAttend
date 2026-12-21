@@ -1,7 +1,17 @@
 // Read-only business checks against the local P8/P9 fixture. Only session lifecycle writes.
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-const origin='http://127.0.0.1:3000'
+import {X509Certificate} from 'node:crypto'
+import {networkInterfaces} from 'node:os'
+import {join} from 'node:path'
+const lan=process.argv.includes('--lan')
+let origin='http://127.0.0.1:3000'
+if(lan){
+  const cert=new X509Certificate(readFileSync(join(process.env.ProgramFiles,'InAttend','InAttend-LAN.cer')))
+  const ip=cert.subjectAltName.match(/IP Address:([0-9.]+)/)?.[1]
+  assert.ok(ip && Object.values(networkInterfaces()).flat().some(x=>x.address===ip))
+  origin='https://'+ip
+}
 const accounts=JSON.parse(readFileSync('.data/p8-accounts.json','utf8'))
 
 async function check(username,verify) {
@@ -12,7 +22,13 @@ async function check(username,verify) {
       headers:{origin,cookie,'Content-Type':'application/json'},body:JSON.stringify(body)
     })
     assert.ok(response.ok,path+' failed with HTTP '+response.status)
-    if(path==='login') cookie=response.headers.get('set-cookie').split(';')[0]
+    if(path==='login'){
+      const header=response.headers.get('set-cookie')
+      if(lan)for(const flag of ['secure','httponly','samesite=lax']){
+        assert.ok(header.toLowerCase().split(';').map(x=>x.trim()).includes(flag),'Expected '+flag+' cookie')
+      }
+      cookie=header.split(';')[0]
+    }
     if(response.status!==204)return response.json()
   }
   const password=username==='localadmin'?readFileSync('.data/localadmin.txt','utf8').trim():accounts[username].password

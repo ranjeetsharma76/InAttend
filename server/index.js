@@ -1,4 +1,5 @@
 import express from 'express';
+import {startLan} from './lan-https.js';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { brotliCompressSync, constants as zlibConstants, gzipSync } from 'node:zlib';
@@ -206,6 +207,9 @@ if (process.env.NODE_ENV === 'production' && existsSync(resolve(distDir, 'index.
 const cliPort = Number(readCliArg('--port'));
 const port = (Number.isFinite(cliPort) && cliPort > 0 ? cliPort : Number(process.env.PORT)) || 3000;
 const host = readCliArg('--host') || process.env.HOST || '0.0.0.0';
+const lanFolder = process.env.INATTEND_SERVICE_HOST==='1' && port===3000 && process.env.INATTEND_TLS_DIRECTORY;
+if(lanFolder && (!production || host!=='127.0.0.1'))throw Error('LAN TLS requires production and loopback HTTP');
+const lanServer=lanFolder ? startLan(rootApp,lanFolder) : null;
 const server = rootApp.listen(port, host, () => {
   console.log(`InAttend server listening at http://${host}:${port}`);
   if (db.provider === 'mssql') console.log(`InAttend database: SQL Server (${mssqlStandalone ? 'standalone mode' : db.trustedTenantRouting ? 'trusted tenant routing' : 'default mode'}, schema v${db.schemaVersion}).`);
@@ -222,6 +226,8 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
     if (shuttingDown) return;
     shuttingDown = true;
+    lanServer?.close();
+    lanServer?.closeAllConnections();
     const forceExit = setTimeout(() => process.exit(0), 2500);
     forceExit.unref();
     server.close(async () => {

@@ -14,6 +14,9 @@ $files=@('dist','package.json','package-lock.json','docs/DEPLOY.md','scripts/sta
   'scripts/verify-mssql-schema-health.mjs','scripts/rest-gateway.mjs',
   'scripts/windows/install-service.ps1','scripts/windows/InAttendService.cs',
   'scripts/windows/deploy-service.ps1','scripts/windows/monitor.ps1','scripts/windows/register-monitor.ps1',
+  'scripts/windows/enable-lan.ps1','scripts/windows/check-lan.mjs',
+  'scripts/windows/install-home.ps1','scripts/mssql/install-demo.mjs','scripts/mssql/demo-grants.sql',
+  'scripts/mssql/backup-database.ps1','docs/HOME.md',
   'scripts/mssql/retain-local.sql','scripts/mssql/configure-retention.ps1')
 $files+=git ls-files -- server shared migrations
 if($LASTEXITCODE){throw 'Unable to enumerate source'}
@@ -24,7 +27,7 @@ foreach($file in $files){
   Copy-Item -LiteralPath $file -Destination $target -Recurse
 }
 $unsafe=Get-ChildItem -LiteralPath $dir.FullName -File -Recurse -Force |
-  Where-Object { $_.Name -match '^\.env|\.(bak|trn|pem|key|db|sqlite|map)$' }
+  Where-Object { $_.Name -match '^\.env|\.(bak|trn|pem|cer|crt|pfx|p12|key|db|sqlite|map)$' }
 if($unsafe){throw 'Check release contents before packaging'}
 $archive=Join-Path $dir.Parent.FullName ($dir.Name+'.zip')
 [System.IO.Compression.ZipFile]::CreateFromDirectory($dir.FullName,$archive)

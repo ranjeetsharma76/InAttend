@@ -1,5 +1,20 @@
 # InAttend SQL application deployment
 
+For a fresh home PC installation follow [HOME.md](HOME.md). For an existing installation, do not run the fresh database installer.
+
+## Private HTTPS
+
+Use an approved private IPv4 address and subnet with a stable address reservation. Verify the Windows private network profile and firewall, and arrange a short service maintenance window. From the extracted release invoke the following in elevated Windows PowerShell with your approved values.
+
+```powershell
+.\scripts\windows\enable-lan.ps1 -Address $approvedIP -ExpectedSubnet $approvedCIDR
+node scripts/windows/check-lan.mjs
+```
+
+First activation creates a self-signed server certificate for the machine name and IPv4 address. InAttend binds HTTPS to that address on 443 with a private-profile interface-specific firewall rule. HTTP stays on loopback for local use. For clients, distribute only the public InAttend-LAN.cer from Program Files\InAttend. Verify its SHA-256 fingerprint independently before trusting that certificate on approved clients. A browser without that trust may reject the site. Never distribute lan-private, the PFX, its password or the SQL environment file. Keep the installation path protected.
+
+The scheduled monitor checks both certificate names and warns when fewer than 30 days remain. Plan manual renewal and client trust updates before expiry or an address change. The first-time installer refuses to overwrite a prior TLS configuration. Verify connectivity from a separate authorized device before relying on LAN access. The office role checks can run with NODE_EXTRA_CA_CERTS pointing to the public certificate in PEM format and `node scripts/mssql/accept-demo.mjs --lan` in the original seeded checkout.
+
 This archive targets an already provisioned InAttend database at schema 115, SQL compatibility 160. Use SQL Server 2022 or 2025 with separate runtime, bootstrap and company accounts. Validate a backup before rollout. Never point this package at an unrelated database. The archive contains compiled UI assets, server sources and locked dependencies for installation. It excludes credentials, data, demo provisioning and node_modules.
 
 1. Compare the ZIP SHA-256 with the supplied digest. Extract to a fresh restricted directory on the application host. Use Node 26 with npm and run `npm ci --omit=dev` in that directory.
