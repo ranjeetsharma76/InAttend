@@ -209,7 +209,7 @@ export function registerDashboards(app,{db,auth,can,wrap,audit}) {
   // System Administrator maintenance: download a consistent SQLite database snapshot (VACUUM INTO) with full audit logging.
   app.get('/api/system/maintenance/backup',auth,can('system.read'),can('access.admins'),wrap(async(req,res)=>{
     if(db.provider!=='sqlite'||typeof db.backupTo!=='function'||db.sqlitePath===':memory:'){
-      throw fail('Direct snapshot download is supported only for file-backed SQLite databases.',400);
+      throw fail(db.provider==='mssql'?'Direct snapshot download is supported only for file-backed SQLite databases. On SQL Server run scripts\\mssql\\backup-database.ps1 or a SQL Server backup job.':'Direct snapshot download is supported only for file-backed SQLite databases.',400);
     }
     const stamp=new Date().toISOString().slice(0,10);
     const tmpFile=join(tmpdir(),`inattend-snap-${randomUUID()}.sqlite`);

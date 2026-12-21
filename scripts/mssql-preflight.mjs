@@ -2,6 +2,7 @@
 import net from 'node:net';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const mssql = require('mssql');
@@ -29,12 +30,16 @@ function parseTarget(rawUrl) {
     kv.set(part.slice(0, eq).trim().toLowerCase(), part.slice(eq + 1).trim());
   }
   const serverRaw = kv.get('server') || kv.get('data source') || '';
-  const cleaned = serverRaw.replace(/^tcp:/i, '').split('\\')[0];
-  const [host, portStr] = cleaned.split(',');
+  // "host\\INSTANCE" (e.g. localhost\\SQLEXPRESS) or "host,port" or "host\\INSTANCE,port".
+  const [hostPart, portPart] = serverRaw.replace(/^tcp:/i, '').split(',');
+  const [host, instanceName = ''] = hostPart.split('\\');
+  const portStr = portPart;
   const encRaw = (kv.get('encrypt') ?? 'true').toLowerCase();
   const trustRaw = (kv.get('trustservercertificate') ?? 'false').toLowerCase();
   return {
     host: (host || '').trim(),
+    instanceName: instanceName.trim(),
+    explicitPort: Boolean(portStr && portStr.trim()),
     port: Number(portStr || 1433),
     database: kv.get('database') || kv.get('initial catalog') || '',
     encrypt: !['false', 'no', '0'].includes(encRaw),
@@ -98,9 +103,15 @@ export async function runMssqlPreflight(rawUrl) {
   const tlsDetail = `Encrypt=${target.encrypt};TrustServerCertificate=${target.trustServerCertificate}`;
   record('tls_mode', tlsStrict, tlsStrict ? tlsDetail : `${tlsDetail} (use CA-trusted cert for production)`, true);
 
-  const tcp = await checkTcp(target.host, target.port);
-  record('tcp_reachability', tcp.ok, `${tcp.detail} [${tcp.latencyMs}ms]`);
-  if (!tcp.ok) return { ok: false, checks, warnings, failures };
+  if (target.instanceName && !target.explicitPort) {
+    // Named instances usually listen on a dynamic port resolved by the SQL Server Browser
+    // service (UDP 1434). Skip the fixed-port probe and let the driver connect below.
+    record('tcp_reachability', true, `named instance ${target.host}\\${target.instanceName}: port resolved through SQL Server Browser (UDP 1434); if the connection fails, start SQL Server Browser or set a fixed port as Server=${target.host},<port>`, true);
+  } else {
+    const tcp = await checkTcp(target.host, target.port);
+    record('tcp_reachability', tcp.ok, `${tcp.detail} [${tcp.latencyMs}ms]${tcp.ok ? '' : ' - check that TCP/IP is enabled in SQL Server Configuration Manager and the port is open'}`);
+    if (!tcp.ok) return { ok: false, checks, warnings, failures };
+  }
 
   let pool;
   try {
@@ -115,7 +126,14 @@ export async function runMssqlPreflight(rawUrl) {
       CASE WHEN OBJECT_ID(N'dbo.schema_migrations', N'U') IS NOT NULL THEN 1 ELSE 0 END AS has_migrations`)).recordset[0];
 
     const major = Number(meta.major_version || 0);
-    record('sql_version', major >= 16, `${meta.product_version} (${meta.edition}; major=${major}, requires >=16 / SQL Server 2022)`);
+    // SQL Server 2022 (16.x) is the verified target. 2017/2019 (14.x/15.x) support every
+    // construct the migrations use (CREATE OR ALTER, OPENJSON, signed modules, filtered
+    // indexes) but have not been exercised end to end, so they pass with a warning.
+    if (major >= 16) record('sql_version', true, `${meta.product_version} (${meta.edition}; major=${major})`);
+    else if (major >= 14) record('sql_version', false, `${meta.product_version} (${meta.edition}; major=${major}). SQL Server 2017/2019 should work but only SQL Server 2022 has been verified end to end.`, true);
+    else record('sql_version', false, `${meta.product_version} (${meta.edition}; major=${major}); SQL Server 2017 (14.x) or newer is required, 2022 recommended.`);
+    const compat = Number((await pool.request().query('SELECT compatibility_level AS c FROM sys.databases WHERE database_id = DB_ID()')).recordset[0]?.c || 0);
+    record('compatibility_level', compat >= 130, `database compatibility level ${compat} (OPENJSON needs 130 or higher)`);
     record('quoted_identifier', Number(meta.quoted_identifier) === 1, `QUOTED_IDENTIFIER=${meta.quoted_identifier}`);
     record('ansi_nulls', Number(meta.ansi_nulls) === 1, `ANSI_NULLS=${meta.ansi_nulls}`);
 
@@ -139,7 +157,7 @@ export async function runMssqlPreflight(rawUrl) {
   return { ok: failures.length === 0, checks, warnings, failures };
 }
 
-if (import.meta.url === `file:///${process.argv[1]?.replace(/\\/g, '/')}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const envName = process.argv[2] || 'DATABASE_URL';
   const rawUrl = process.env[envName] || process.env.INATTEND_MIGRATION_DATABASE_URL || '';
   if (!rawUrl) {

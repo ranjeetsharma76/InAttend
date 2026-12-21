@@ -275,7 +275,7 @@ export function registerPlantShiftContractors(app, { db, auth, can, canAtSite, w
        JOIN contractor_vendors v ON v.id=w.vendor_id AND v.company_id=w.company_id
        LEFT JOIN sites s ON s.id=w.site_id AND s.company_id=w.company_id
        WHERE ${where.join(' AND ')}
-       ORDER BY w.status='Active' DESC, w.display_name`,
+       ORDER BY CASE WHEN w.status='Active' THEN 1 ELSE 0 END DESC, w.display_name`,
       args
     );
     res.json(rows.map(r => ({ ...r, daily_rate: Number(r.daily_rate || 0) })));

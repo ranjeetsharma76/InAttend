@@ -100,9 +100,23 @@ export function createExternalAnchorAdapter({
         source: source.trim().toLowerCase(),
         provenance: provenance || idempotencyKey,
       };
-      const written = await writeSignedRecord({ target, record, idempotencyKey, expectedVersion: current.versionToken });
+      const written = await writeSignedRecord({ target: { ...target }, record: structuredClone(record), idempotencyKey, expectedVersion: current.versionToken });
       if (written?.ok !== true || written.conditional !== true) throw new Error(written?.reason || 'External anchor store did not confirm a conditional write.');
-      return { ok: true, idempotent: Boolean(written.idempotent), record };
+      // A successful transport response alone does not prove what the store
+      // persisted. Re-read and authenticate the new head before reporting it.
+      let confirmed;
+      try { confirmed = await this.fetchVerifiedAnchor({ target }); }
+      catch { throw new Error('External anchor write may have committed, but authenticated read-back failed.'); }
+      const saved = confirmed.record;
+      if (confirmed.authenticated !== true || !validVersion(confirmed.versionToken) ||
+          confirmed.versionToken === current.versionToken || !saved ||
+          saved.version !== record.version || saved.entryHash !== record.entryHash ||
+          saved.sequenceNo !== record.sequenceNo || saved.companyCount !== record.companyCount ||
+          saved.changeVersion !== record.changeVersion || saved.updatedAt !== record.updatedAt ||
+          saved.source !== record.source || saved.provenance !== record.provenance || !sameTarget(saved.target, record.target)) {
+        throw new Error('External anchor write may have committed, but authenticated read-back did not confirm the expected new head.');
+      }
+      return { ok: true, idempotent: Boolean(written.idempotent), record: saved };
     },
   });
 }

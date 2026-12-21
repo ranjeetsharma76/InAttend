@@ -1,8 +1,9 @@
 // Only server-provisioned tenant IDs may be checked through the scoped DB connection.
 // This is a necessary startup condition, not proof that RLS or grants are safe.
-export function assertProductionTenantRouting({ production, provider, trustedTenantRouting }) {
-  if (production && provider === 'mssql' && trustedTenantRouting !== true) {
-    throw new Error('Production SQL Server requires trusted tenant routing and separately provisioned company and bootstrap identities.');
+// Standalone mode remains experimental and cannot bypass the production gate.
+export function assertProductionTenantRouting({ provider, trustedTenantRouting }) {
+  if (provider === 'mssql' && trustedTenantRouting !== true) {
+    throw new Error('SQL Server requires trusted tenant routing and separately provisioned company and bootstrap identities in every environment.');
   }
 }
 

@@ -49,6 +49,13 @@ import {flagMaintRollbackV4Migration} from './modules/attendance/flagMaintRollba
 import {flagRollbackSafetyPauseMigration} from './modules/attendance/flagRollbackSafetyPauseMigration.js';
 import {flagMaintRollbackV5Migration} from './modules/attendance/flagMaintRollbackV5Migration.js';
 import {flagMaintRollbackV6Migration} from './modules/attendance/flagMaintRollbackV6Migration.js';
+import {flagMaintCutoverV7Migration} from './modules/attendance/flagMaintCutoverV7Migration.js';
+import {flagOperatorV8Migration} from './modules/attendance/flagOperatorV8Migration.js';
+import {flagCutoverV9Migration} from './modules/attendance/flagCutoverV9Migration.js';
+import {leaveRequestSealedGuardsMigration} from './modules/attendance/leaveRequestSealedGuardsMigration.js';
+import {scopedPasswordResetMigration} from './modules/attendance/scopedPasswordResetMigration.js';
+import {scopedOffboardingCleanupMigration} from './modules/attendance/scopedOffboardingCleanupMigration.js';
+import {singleOrgModuleFlagsMigration} from './modules/flags/singleOrgModuleFlagsMigration.js';
 
 const statements = [
   'CREATE TABLE IF NOT EXISTS setup_lock (id VARCHAR(16) PRIMARY KEY)',
@@ -711,7 +718,14 @@ export const migrations = [
   flagMaintRollbackV4Migration,
   flagRollbackSafetyPauseMigration,
   flagMaintRollbackV5Migration,
-  flagMaintRollbackV6Migration
+  flagMaintRollbackV6Migration,
+  flagMaintCutoverV7Migration,
+  flagOperatorV8Migration,
+  flagCutoverV9Migration,
+  leaveRequestSealedGuardsMigration,
+  scopedPasswordResetMigration,
+  scopedOffboardingCleanupMigration,
+  singleOrgModuleFlagsMigration
 ];
 export const baselineStatements = statements;
 // Default time zone for sites created automatically. Each site's time zone can be changed in Organization.

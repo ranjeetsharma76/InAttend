@@ -13,9 +13,12 @@ import { scopedSessionRevocationMigration } from '../../server/modules/attendanc
 import { inspectMssqlCompanyBindings } from './mssql-company-bindings.mjs';
 import {reconcileMssqlCompanyCounter} from './mssql-company-counter-reconcile.mjs';
 import {runScheduledMaintenanceTick} from '../../server/scheduler.js';
+import {verifyP0SelfHolidayRequests} from './mssql-p0-self-holidays.mjs';
+import {verifyP0LeaveSourceGuards} from './mssql-p0-leave-source-guards.mjs';
+import {verifyP0LeaveHandlers} from './mssql-p0-leave-handlers.mjs';
 
 // Executes review SQL only inside the marker-guarded disposable fixture.
-export async function verifyP0GeneratedRls({q,intent,companyA,companyB,userA,userB,scopedDb,syntheticPassword}) {
+export async function verifyP0GeneratedRls({q,intent,companyA,companyB,userA,userB,employeeB,siteB,scopedDb,syntheticPassword}) {
  for(const name of ['p0_filter_probe','p0_sessions_scope','p0_sites_scope','p0_companies_scope'])await q(0,`DROP SECURITY POLICY dbo.[${name}]`);
  const tables=await q(0,"SELECT t.name AS table_name FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id AND s.name='dbo' WHERE t.is_ms_shipped=0 ORDER BY t.name");
  const columns=await q(0,"SELECT t.name AS table_name,c.name AS col_name,c.is_nullable,ty.name AS type_name FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id AND s.name='dbo' JOIN sys.columns c ON c.object_id=t.object_id JOIN sys.types ty ON ty.user_type_id=c.user_type_id WHERE t.is_ms_shipped=0 AND c.name IN ('company_id','tenant_id') ORDER BY t.name,c.name");
@@ -36,6 +39,12 @@ export async function verifyP0GeneratedRls({q,intent,companyA,companyB,userA,use
   await q(0,`GRANT SELECT ON OBJECT::dbo.schema_migrations TO [${intent.names[key]}]`);
   for(const proc of RUN_SESSION_PROCS)await q(0,`GRANT EXECUTE ON OBJECT::dbo.[${proc}] TO [${intent.names[key]}]`);
  }
+ // Fixture-only grant: the generator does not yet provide reviewed view grants.
+ // Require the pinned view definition and verified FILTER+BLOCK on its base.
+ assert.ok(coverage.verifiedTables.includes('shift_rosters'),'roster base must have complete RLS');
+ const view=await q(0,"SELECT LOWER(CONVERT(varchar(64),HASHBYTES('SHA2_256',OBJECT_DEFINITION(OBJECT_ID(N'dbo.active_shift_rosters',N'V'))),2)) AS hash");
+ assert.equal(view[0]?.hash,'ba078a15267a8546f7a473a9f65826456fd1658acae7051f5f18425941f343ee','roster view definition must be reviewed');
+ for(const key of ['runtime','bootstrap'])await q(0,`GRANT SELECT ON OBJECT::dbo.active_shift_rosters TO [${intent.names[key]}]`);
  for(const [index,own,other] of [[1,companyA,companyB],[2,companyB,companyA]]){
   assert.deepEqual((await q(index,'SELECT id FROM dbo.companies')).map(row=>row.id),[own]);
   assert.equal((await q(index,'SELECT id FROM dbo.companies WHERE id=?',[other])).length,0);
@@ -76,7 +85,7 @@ export async function verifyP0GeneratedRls({q,intent,companyA,companyB,userA,use
   assert.equal(Number(rows[0].n),1);
  }
  await verifyP0SessionProcs({q,companyA,companyB,userA,userB});
- let logoutReplayStatus;
+ let logoutReplayStatus,selfHolidays,leaveSourceGuards,leaveHandlers;
  const server=createApp(scopedDb).listen(0,'127.0.0.1');
  try{
   await new Promise(resolve=>server.once('listening',resolve));
@@ -85,6 +94,9 @@ export async function verifyP0GeneratedRls({q,intent,companyA,companyB,userA,use
   assert.equal(login.status,200,'generated RLS HTTP login');
   const cookie=login.headers.get('set-cookie')?.split(';')[0];assert.ok(cookie);
   assert.equal((await fetch(`${base}/api/session/bootstrap`,{headers:{cookie}})).status,200,'generated RLS HTTP session');
+  selfHolidays=await verifyP0SelfHolidayRequests({q,base,cookie,companyA,companyB,employeeB,siteB});
+  leaveSourceGuards=await verifyP0LeaveSourceGuards({q,companyA,companyB,employeeB});
+  leaveHandlers=await verifyP0LeaveHandlers({q,scopedDb,companyA,companyB,employeeB,loginBase:base,employeeCookie:cookie,syntheticPassword});
   const recovery=await fetch(`${base}/api/forgot-password`,{method:'POST',headers:{origin:'http://localhost:3000','content-type':'application/json'},body:JSON.stringify({identifier:'b@example.invalid'})});
   assert.equal(recovery.status,200,'generated RLS HTTP recovery');
   assert.equal(Number((await q(2,"SELECT COUNT(*) AS n FROM password_reset_tokens WHERE company_id=? AND used_at IS NULL",[companyB]))[0].n),1);
@@ -103,5 +115,5 @@ export async function verifyP0GeneratedRls({q,intent,companyA,companyB,userA,use
  await q(0,'DROP SIGNATURE FROM OBJECT::dbo.inattend_revoke_session BY CERTIFICATE inattend_session_zdel_cert');
  await assert.rejects(scopedSessionRevocationMigration.run(sql=>q(0,sql),'mssql'),error=>(error.number??error.originalError?.info?.number)===51000);
  assert.equal(await signed(),4,'tampered replay does not rewrite signatures');
- return {generatedPolicies:5,scopedTablesVerified:coverage.tableCount,filteredInventoryBlocked:true,scopedCompanyDiscovery:true,scopedCompanyBindings:bindingResult,permissions,sessionProcMatrix:true,httpLoginSessionAndRecovery:true,logoutReplayStatus,signatureReplayAndTamperChecked:true,scopedSchedulerAndIdempotency:true};
+ return {generatedPolicies:5,scopedTablesVerified:coverage.tableCount,filteredInventoryBlocked:true,scopedCompanyDiscovery:true,scopedCompanyBindings:bindingResult,permissions,sessionProcMatrix:true,httpLoginSessionAndRecovery:true,selfHolidays,leaveSourceGuards,leaveHandlers,logoutReplayStatus,signatureReplayAndTamperChecked:true,scopedSchedulerAndIdempotency:true};
 }

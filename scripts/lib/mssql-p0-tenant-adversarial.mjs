@@ -22,7 +22,7 @@ export async function runP0TenantAdversarial({ intent, observed, passwords, driv
   const keys = ['migration', 'runtime', 'bootstrap'];
   const pools = keys.map(key => new driver.ConnectionPool({ server: '127.0.0.1', database: intent.names.database,
     user: intent.names[key], password: passwords[key], options: { encrypt: true, trustServerCertificate: true },
-    pool: { min: 1, max: 1 } }));
+    pool: { min: 1, max: 3 } }));
   const companyA = randomUUID(), companyB = randomUUID(), siteA = randomUUID(), siteB = randomUUID();
   const tenantA = randomUUID(), tenantB = randomUUID(), empA = randomUUID(), empB = randomUUID();
   const userB = randomUUID(), deviceB = randomUUID(), sessionHash = 'a'.repeat(64), resetHash = 'b'.repeat(64), deviceHash = 'e'.repeat(64);
@@ -203,7 +203,7 @@ IF NOT EXISTS(SELECT 1 FROM sys.extended_properties WHERE class=0 AND name=N'ina
       await rejected(()=>q(1,`SELECT * FROM dbo.[${table}]`),[229]);
     await q(1,'SELECT id FROM dbo.sites');
     await q(1,'SELECT token_hash FROM dbo.sessions');
-    const generatedRls=await verifyP0GeneratedRls({q,intent,companyA,companyB,userA:scopedUsers.get(companyA),userB:scopedUsers.get(companyB),scopedDb,syntheticPassword});
+    const generatedRls=await verifyP0GeneratedRls({q,intent,companyA,companyB,userA:scopedUsers.get(companyA),userB:scopedUsers.get(companyB),employeeB:empB,siteB,scopedDb,syntheticPassword});
     return { unscopedReadsEmpty: true, crossCompanyReadsHidden: true, crossTenantChecksDenied: true,
       crossCompanyWritesBlocked: true, runtimeDeleteDenied: true, ddlDenied: true, registryReadDenied: true, scopeSpoofDenied: true,
       filteredDiscoveryIncompatibilityConfirmed: true, scopedCounterChangesVerified: true, crossCompanySessionsHidden: true,

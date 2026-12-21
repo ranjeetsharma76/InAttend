@@ -12,7 +12,7 @@ import {
 import { PREAUTH_DISCOVERY_TABLES } from '../scripts/generate-mssql-rls-policy.mjs';
 
 const cleanSnapshot = () => ({
-  maxVersion: 108,
+  maxVersion: 115,
   appliedVersions: [...REQUIRED_MIGRATION_VERSIONS],
   has0068: false,
   deniedPublicTables: [...DENIED_PUBLIC_TABLES],
@@ -26,22 +26,104 @@ const cleanSnapshot = () => ({
   flagMaintV3SignerSafe: true,
   flagMaintV4SignerSafe: true,
   flagMaintV6SignerSafe: true,
+  flagCutoverV7SignerSafe: true,
+  flagOperatorV8SignerSafe: true,
+  flagCutoverV9SignerSafe: true,
+  bindingFoundationSafe: true,
   rlsPolicies: EXPECTED_RLS_POLICIES.map(name => ({ name, is_enabled: true })),
   filteredPreauthTables: [...PREAUTH_DISCOVERY_TABLES],
   scopeCoverage: { tableCount: 1, problems: [] },
   effectivePermissions: { ok: true, tablesChecked: 1 },
-  companyInventory: { ok: true, observed: 1 },
+  companyInventory: { ok: true, configured: 1, observed: 1, missing: 0, extra: 0 },
   companyConnections: { ok: true, companies: 1 },
   companyAttestation: { ok: true, companyCount: 1, sequenceNo: 1, anchorVerified: true, reconciledAt: new Date().toISOString() },
   anchorCheck: { ok: true, mode: 'authenticated_adapter', provenanceVerified: true, source: 'test-adapter' },
   companyBindings: { ok: true, checked: 1, failed: 0 },
-  configuredRuntimePermissions: { ok: true, checked: 1 },
+  configuredRuntimePermissions: { ok: true, checked: 1, failed: 0 },
   fkTmfTarget: 'inattend_tenants',
-  fkTmfMeta: { catalogVisible: true, count: 1, colCount: 1, targetSchema: 'dbo', targetTable: 'inattend_tenants', targetColumn: 'id', isDisabled: 0, isNotTrusted: 0 },
+  fkTmfMeta: { catalogVisible: true, count: 1, colCount: 1, targetSchema: 'dbo', targetTable: 'inattend_tenants', targetColumn: 'id', isDisabled: 0, isNotTrusted: 0, deleteAction: 0, updateAction: 0, isNotForReplication: 0 },
   runtimePrincipalFound: true,
   runtimeIsDbOwner: false,
   runtimeHasSchemaDelete: false,
   runtimeEffectiveDeleteGrants: 0,
+});
+
+test('production gate blocks missing or unsafe 0109 signer evidence',()=>{
+ for(const value of [undefined,false,0,'1']){
+  const snapshot=cleanSnapshot();snapshot.flagCutoverV7SignerSafe=value;
+  assert.ok(evaluateGoLiveGate(snapshot,{runtimePrincipal:'runtime'}).blockers.some(c=>c.id==='procs.flag_cutover_v7_signer'));
+ }
+});
+
+test('production gate blocks missing or unsafe 0110 signer evidence',()=>{
+ for(const value of [undefined,false,0,'1']){
+  const snapshot=cleanSnapshot();snapshot.flagOperatorV8SignerSafe=value;
+  assert.ok(evaluateGoLiveGate(snapshot,{runtimePrincipal:'runtime'}).blockers.some(c=>c.id==='procs.flag_operator_v8_signer'));
+ }
+});
+
+test('production gate blocks missing or unsafe 0111 signer evidence',()=>{
+ for(const value of [undefined,false,0,'1']){
+  const snapshot=cleanSnapshot();snapshot.flagCutoverV9SignerSafe=value;
+  assert.ok(evaluateGoLiveGate(snapshot,{runtimePrincipal:'runtime'}).blockers.some(c=>c.id==='procs.flag_cutover_v9_signer'));
+ }
+});
+
+test('company bindings cannot pass without the checked principal key and scope functions',()=>{
+ for(const value of [undefined,null,false,0,'1']){
+  const snapshot=cleanSnapshot();snapshot.bindingFoundationSafe=value;
+  const blockers=evaluateGoLiveGate(snapshot,{runtimePrincipal:'runtime'}).blockers;
+  assert.ok(blockers.some(c=>c.id==='tenant.binding_foundation'));
+  assert.ok(blockers.some(c=>c.id==='tenant.company_principal_bindings'));
+ }
+});
+
+test('company configuration requires matching, complete evidence counts',()=>{
+ for(const patch of [{companies:0},{companies:'1'},{companies:2},{companies:null}]){
+  const s=cleanSnapshot();s.companyConnections={...s.companyConnections,...patch};
+  const result=evaluateGoLiveGate(s,{runtimePrincipal:'runtime'});
+  for(const id of ['tenant.company_configuration','tenant.company_principal_bindings','runtime.company_principal_permissions'])
+   assert.ok(result.blockers.some(c=>c.id===id),id);
+ }
+ for(const patch of [{checked:0},{checked:2},{checked:'1'},{failed:1},{failed:null}]){
+  const s=cleanSnapshot();s.configuredRuntimePermissions={...s.configuredRuntimePermissions,...patch};
+  assert.ok(evaluateGoLiveGate(s,{runtimePrincipal:'runtime'}).blockers.some(c=>c.id==='runtime.company_principal_permissions'));
+ }
+ for(const patch of [{companyCount:0},{companyCount:2},{companyCount:'1'},{companyCount:null}]){
+  const s=cleanSnapshot();s.companyInventory={ok:false};s.companyAttestation={...s.companyAttestation,...patch};
+  const result=evaluateGoLiveGate(s,{runtimePrincipal:'runtime'});
+  for(const id of ['tenant.company_configuration','tenant.company_inventory_attestation','tenant.company_inventory_anchor'])
+   assert.ok(result.blockers.some(c=>c.id===id),id);
+ }
+ for(const patch of [{configured:0},{observed:2},{missing:1},{extra:1},{missing:null}]){
+  const s=cleanSnapshot();s.companyAttestation={ok:false};s.companyInventory={...s.companyInventory,...patch};
+  assert.ok(evaluateGoLiveGate(s,{runtimePrincipal:'runtime'}).blockers.some(c=>c.id==='tenant.company_configuration'));
+ }
+});
+
+test('migration ledger rejects coercion, duplicates, and applied or unverified 0068',()=>{
+ for(const value of [null,'115',true,115.5,116,Number.NaN]){
+  const s=cleanSnapshot();s.maxVersion=value;
+  assert.ok(evaluateGoLiveGate(s,{runtimePrincipal:'runtime'}).blockers.some(c=>c.id==='migrations.version'));
+ }
+ for(const value of [null,'68',true,68,109]){
+  const s=cleanSnapshot();s.appliedVersions=[...s.appliedVersions,value];
+  assert.ok(evaluateGoLiveGate(s,{runtimePrincipal:'runtime'}).blockers.some(c=>['migrations.required_set','migrations.0068_deferred'].includes(c.id)));
+ }
+ for(const value of [undefined,null,0,'false',true]){
+  const s=cleanSnapshot();s.has0068=value;
+  assert.ok(evaluateGoLiveGate(s,{runtimePrincipal:'runtime'}).blockers.some(c=>c.id==='migrations.0068_deferred'));
+ }
+});
+
+test('snapshot collection preserves invalid migration metadata as unverified',async()=>{
+ for(const versions of [[{version:109},{version:'68'}],[{version:109},{version:null}],[{version:109},{version:109}]]){
+  const snap=await collectGoLiveSnapshot(async sql=>sql.includes('FROM schema_migrations')?versions:[],{runtimePrincipal:'missing'});
+  assert.equal(snap.appliedVersions,null);assert.equal(snap.has0068,null);assert.equal(snap.maxVersion,0);
+  const blockers=evaluateGoLiveGate(snap,{runtimePrincipal:'missing'}).blockers;
+  assert.ok(blockers.some(c=>c.id==='migrations.required_set'));
+  assert.ok(blockers.some(c=>c.id==='migrations.0068_deferred'));
+ }
 });
 
 test('production gate blocks missing, legacy, disabled, untrusted, invisible, or ambiguous fk_tmf_tenant metadata', () => {
@@ -53,7 +135,7 @@ test('production gate blocks missing, legacy, disabled, untrusted, invisible, or
   assert.ok(omittedRes.blockers.some(c => c.id === 'flags.fk_tmf_tenant_target'));
   assert.equal(evaluateGoLiveGate(omitted, { allowSetupMode: true }).ok, true);
 
-  const goodMeta = { catalogVisible: true, count: 1, colCount: 1, targetSchema: 'dbo', targetTable: 'inattend_tenants', targetColumn: 'id', isDisabled: 0, isNotTrusted: 0 };
+  const goodMeta = { catalogVisible: true, count: 1, colCount: 1, targetSchema: 'dbo', targetTable: 'inattend_tenants', targetColumn: 'id', isDisabled: 0, isNotTrusted: 0, deleteAction: 0, updateAction: 0, isNotForReplication: 0 };
   const okSnap = cleanSnapshot();
   okSnap.fkTmfMeta = goodMeta;
   assert.equal(evaluateGoLiveGate(okSnap, { runtimePrincipal: 'runLogin' }).checks.find(c => c.id === 'flags.fk_tmf_tenant_target').pass, true);
@@ -77,7 +159,10 @@ test('production gate blocks missing, legacy, disabled, untrusted, invisible, or
     { ...goodMeta, isDisabled: 1 },
     { ...goodMeta, isNotTrusted: 1 },
     { ...goodMeta, isDisabled: null },
+    { ...goodMeta, isDisabled: '0' },
+    { ...goodMeta, isNotTrusted: '0' },
     { ...goodMeta, isNotTrusted: null },
+    ...['deleteAction','updateAction','isNotForReplication'].flatMap(key=>[1,2,3,null,undefined,'0'].map(value=>({...goodMeta,[key]:value}))),
   ];
   for (const fkTmfMeta of badMetas) {
     const snap = cleanSnapshot();
@@ -159,6 +244,10 @@ test('production gate requires verified external inventory anchor hash', () => {
   const sdRes = evaluateGoLiveGate(selfDeclared, { runtimePrincipal: 'runLogin' });
   assert.equal(sdRes.ok, false);
   assert.ok(sdRes.blockers.some(c => c.id === 'tenant.company_inventory_anchor'));
+  for(const mode of ['env_hash_only','self_declared_record','unknown',undefined]){
+    const forged=cleanSnapshot();forged.anchorCheck={ok:true,mode,provenanceVerified:true};
+    assert.ok(evaluateGoLiveGate(forged,{runtimePrincipal:'runLogin'}).blockers.some(c=>c.id==='tenant.company_inventory_anchor'));
+  }
   // Missing anchorCheck MUST fail closed even if companyAttestation.anchorVerified is true
   const missingAnchorCheck = cleanSnapshot();
   delete missingAnchorCheck.anchorCheck;
@@ -291,7 +380,7 @@ test('snapshot queries require four object-level dbo denials and exact signature
   assert.match(deny, /p\.minor_id = 0/);
   assert.match(deny, /OBJECT_SCHEMA_NAME\(p\.major_id\) = N'dbo'/);
   const signed = queries.filter(s => s.includes('sys.crypt_properties'));
-  assert.equal(signed.length, 8);
+  assert.equal(signed.length, 11);
   for (const sql of signed) assert.match(sql, /cp\.crypt_type = N'SPVC'/);
   assert.match(signed[2], /HASHBYTES\('SHA2_256', OBJECT_DEFINITION/);
   assert.match(signed[0], /OBJECT_SCHEMA_NAME\(t\.parent_id\) = N'dbo'/);

@@ -28,6 +28,7 @@ test('F-05 fk_tmf_tenant forward cutover SQL is transactional, guarded, locked, 
   assert.match(sql, /IF ISNULL\(@fkCount, 0\) <> 1/);
   assert.match(sql, /@existingFk IS NULL OR ISNULL\(@fkColCount, 0\) <> 1/);
   assert.match(sql, /ISNULL\(@fkDisabled, 1\) <> 0 OR ISNULL\(@fkNotTrusted, 1\) <> 0/);
+  assert.match(sql, /ISNULL\(@fkDeleteAction, -1\) <> 0 OR ISNULL\(@fkUpdateAction, -1\) <> 0 OR ISNULL\(@fkNotForReplication, 1\) <> 0/);
   assert.match(sql, /ISNULL\(@fkTable, N''\) NOT IN/);
   assert.match(sql, /ISNULL\(t\.status, N''\) <> N'Active'/);
   assert.match(sql, /WITH CHECK/);
@@ -43,6 +44,10 @@ test('F-05 fk_tmf_tenant rollback SQL verifies visibility, RLS, unique FK, and l
   assert.match(sql, /THROW 51003/);
   assert.match(sql, /THROW 51004/);
   assert.match(sql, /THROW 51005/);
+  assert.match(sql, /THROW 51006/);
+  assert.match(sql, /DATALENGTH\(m\.company_id\)=DATALENGTH\(f\.tenant_id\)/);
+  assert.match(sql, /DATALENGTH\(m\.tenant_id\)=DATALENGTH\(f\.tenant_id\)/);
+  assert.match(sql, /t\.status COLLATE Latin1_General_100_BIN2=N'Active'/);
   assert.match(sql, /TABLOCKX, HOLDLOCK/);
   assert.match(sql, /ISNULL\(HAS_PERMS_BY_NAME\(DB_NAME\(\), N'DATABASE', N'VIEW DEFINITION'\), 0\) <> 1/);
   assert.ok(sql.indexOf('HAS_PERMS_BY_NAME(DB_NAME()') < sql.indexOf('TABLOCKX, HOLDLOCK'));

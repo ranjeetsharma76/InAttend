@@ -170,6 +170,8 @@ test('Phase 1.1: Offboarding access revocation disables account, clears RBAC/ses
   // Audit event assertion
   const audits = await db.query("SELECT action FROM audit_events WHERE company_id=? AND action='OFFBOARDING_ACCESS_REVOKED'", [companyId]);
   assert.equal(audits.length, 1);
+  const auditedUser = await db.query("SELECT target_id FROM audit_events WHERE company_id=? AND action='OFFBOARDING_ACCESS_REVOKED_USER'", [companyId]);
+  assert.equal(auditedUser[0]?.target_id, user.id);
 
   // Existing cookie is rejected with 401
   assert.equal((await req('/api/me', 'GET', undefined, authCookie)).status, 401);

@@ -1,0 +1,14 @@
+import {discoveredCompanyIdentity,requestScopedDb} from './db-scoped-view.js';
+import {sessionAuthSql} from './auth-session-scope.js';
+import {discover} from './bootstrap-discovery.js';
+import {tokenHash} from './security.js';
+import {resolveAccess} from './access.js';
+import {checkCompanyIpAllowlist} from './security-governance.js';
+import {loadMergedModuleFlags,toLegacyFeatures} from './modules/flags/flagsCache.js';
+import {evaluateRouteModuleGate} from './modules/flags/requireModule.js';
+
+const cookieValue=req=>{const pair=(req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('inattend_session='));return pair?.slice('inattend_session='.length)||''};
+
+export function createSessionAuth(db) {
+  return async(req,res,next)=>{try{const token=cookieValue(req);if(!token)return res.status(401).json({error:'Sign in required.'});const hash=tokenHash(token),nowIso=new Date().toISOString();const candidates=await discover(db,'session',[hash,nowIso]);if(!candidates.length)return res.status(401).json({error:'Session expired. Sign in again.'});const homeDb=requestScopedDb(db,await discoveredCompanyIdentity(db,candidates[0].company_id));const rows=await homeDb.query(sessionAuthSql(db.provider),[hash,nowIso,candidates[0].id,candidates[0].company_id]);if(!rows.length)return res.status(401).json({error:'Session expired. Sign in again.'});if((rows[0].status||'Active')!=='Active'){const revoke=db.provider==='mssql'?homeDb.query('EXEC dbo.inattend_revoke_user_sessions ?, ?',[rows[0].id,rows[0].company_id]):homeDb.query('DELETE FROM sessions WHERE user_id=?',[rows[0].id]);await revoke.catch(()=>{});return res.status(401).json({error:'Account has been disabled. Contact an administrator.'})}req.sessionId=rows[0].session_id||null;req.sessionTokenHash=hash;req.user={...rows[0],...await resolveAccess(db,req,rows[0])};const companyDb=requestScopedDb(db,req.user);const lastSeen=rows[0].last_seen_at?Date.parse(rows[0].last_seen_at):0;if(!lastSeen||Date.now()-lastSeen>5*60*1000){const homeDb=requestScopedDb(db,{company_id:req.user.home_company_id,companies:req.user.companies,...(req.user.tenant_id?{tenant_id:req.user.tenant_id}:{})});homeDb.query('UPDATE sessions SET last_seen_at=? WHERE token_hash=? AND user_id=?',[nowIso,hash,req.user.id]).catch(()=>{});}if(!(await checkCompanyIpAllowlist(companyDb,req.user.company_id,req.ip)))return res.status(403).json({error:'Access from this IP address is blocked by organization IP allowlist policy.'});const modState=await loadMergedModuleFlags(companyDb.query,req.user.tenant_id||req.user.home_company_id||req.user.company_id,req.user.company_id);req.moduleState=modState;req.features=toLegacyFeatures(modState);const modGuard=evaluateRouteModuleGate(modState,req.path);if(modGuard.blocked)return res.status(403).json({error:modGuard.message,code:modGuard.code,module:modGuard.module});next()}catch(error){next(error)}};
+}

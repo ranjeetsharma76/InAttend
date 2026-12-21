@@ -167,7 +167,7 @@ export async function saveAdminModuleChanges(db, req, input, { enforceCutover = 
 
   let responseBody;
   await db.transaction(async q => {
-    invalidateFlagsCache(ctx.tenantId, ctx.activeCompanyId);
+    invalidateFlagsCache(ctx.tenantId, ctx.scope === 'tenant' ? null : ctx.activeCompanyId);
     const current = await loadMergedModuleFlags(q, ctx.tenantId, ctx.activeCompanyId);
 
     // 1. Validate core modules cannot be disabled
@@ -278,7 +278,7 @@ export async function saveAdminModuleChanges(db, req, input, { enforceCutover = 
     }
 
     // 7. Recompute & sync setupMode + legacy company_settings + audit trail
-    invalidateFlagsCache(ctx.tenantId, ctx.activeCompanyId);
+    invalidateFlagsCache(ctx.tenantId, ctx.scope === 'tenant' ? null : ctx.activeCompanyId);
     const updatedState = await loadMergedModuleFlags(q, ctx.tenantId, ctx.activeCompanyId);
     if (input.setupMode) updatedState.setupMode = input.setupMode;
     const afterSnap = summarizeSnapshot(updatedState);
@@ -319,7 +319,7 @@ export async function saveAdminModuleChanges(db, req, input, { enforceCutover = 
     }
   });
 
-  invalidateFlagsCache(ctx.tenantId, ctx.activeCompanyId);
+  invalidateFlagsCache(ctx.tenantId, ctx.scope === 'tenant' ? null : ctx.activeCompanyId);
   return { status: 200, body: responseBody, replayed: false };
 }
 

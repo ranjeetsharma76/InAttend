@@ -14,7 +14,7 @@ export function runLocalP0Sqlcmd(batch,{spawnProcess=spawn,timeoutMs=30000,maxOu
   // Never forward SQL Server error text: it can contain SQL literals or secrets.
   child.stderr.on('data',()=>{});
   child.on('error',()=>finish(new Error('Local SQL Server transport failed.')));
-  child.on('close',code=>code===0?finish(null,stdout):finish(new Error('Local SQL Server batch failed; details suppressed.')));
+  child.on('close',code=>code===0?finish(null,stdout):finish(new Error(`Local SQL Server batch failed (${stdout.match(/\bMsg\s+\d+\b/)?.[0] || 'error unavailable'}); details suppressed.`)));
   child.stdin.on('error',()=>finish(new Error('Local SQL Server transport failed.')));
   child.stdin.end(`${batch}\nGO\n`);
  });

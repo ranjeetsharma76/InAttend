@@ -7,6 +7,7 @@ import { computeEmployeeGratuity } from './payroll-leave-automation.js';
 import { getPendingEmployeeAssets } from './enterprise-ops.js';
 import { isModuleActive } from './modules/flags/flagsCache.js';
 import { triggerTransactionalEvent } from './analytics-alerts.js';
+import {addExact,subExact,mulDivExact,round2Exact,decimalToNumberExact} from '../shared/finance/exactDecimal.js';
 
 const fail = (message, status) => Object.assign(new Error(message), { status });
 const text = (min, max) => z.string().trim().min(min).max(max);
@@ -536,7 +537,7 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
         [d.status, noteVal, waiverVal, formJson, d.status === 'Pending' ? null : req.user.id, d.status === 'Pending' ? null : now, taskId, c]
       );
       await q('UPDATE offboarding_cases SET updated_at=? WHERE id=? AND company_id=?', [now, caseId, c]);
-      await audit(q, req.user, `offboarding.task_${d.status.toLowerCase()}`, `${caseId}:${taskId}`);
+      await audit(q, req.user, `offboarding.task_${d.status.toLowerCase()}`, taskId);
     });
     res.status(204).end();
   }));
@@ -599,7 +600,7 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
         [taskNote, req.user.id, now, c, caseId]
       );
       await q('UPDATE offboarding_cases SET updated_at=? WHERE id=? AND company_id=?', [now, caseId, c]);
-      await audit(q, req.user, 'offboarding.exit_interview_completed', `${caseId}:${d.attritionType}:${d.eligibleForRehire}`);
+      await audit(q, req.user, 'offboarding.exit_interview_completed', caseId);
     });
     res.json(result);
   }));
@@ -806,7 +807,8 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
       }
 
       await q('UPDATE offboarding_cases SET relieving_doc_id=?, updated_at=? WHERE id=? AND company_id=?', [docId, now, caseId, c]);
-      await audit(q, req.user, 'offboarding.letter_published', `${caseId}:${docId}:${d.letterFormat}`);
+      await audit(q, req.user, 'offboarding.letter_published', caseId);
+      await audit(q, req.user, 'offboarding.letter_published_document', docId);
     });
 
     const payload = await buildSeparationLetterPayload(requestScopedDb(db,req.user).query, req.user.company_id, caseId);
@@ -855,10 +857,10 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
         resetTokensInvalidated = Number(rtCount[0]?.count || 0);
 
         if (db.provider === 'mssql') {
-          await q('EXEC dbo.inattend_revoke_role_assignment ?, ?, NULL', [targetUserId, c]);
-          await q('EXEC dbo.inattend_revoke_user_role_grant ?, ?, NULL', [targetUserId, c]);
+          await q('EXEC dbo.inattend_scoped_revoke_role_assignment ?, ?, NULL', [targetUserId, c]);
+          await q('EXEC dbo.inattend_scoped_revoke_user_role_grant ?, ?, NULL', [targetUserId, c]);
           await q('EXEC dbo.inattend_revoke_user_sessions ?, ?', [targetUserId, c]);
-          await q('EXEC dbo.inattend_invalidate_password_resets ?, ?, 0', [targetUserId, c]);
+          await q('EXEC dbo.inattend_scoped_invalidate_password_resets ?, ?, 0', [targetUserId, c]);
         } else {
           await q('DELETE FROM role_assignments WHERE user_id=?', [targetUserId]);
           await q('DELETE FROM user_role_grants WHERE user_id=?', [targetUserId]);
@@ -880,7 +882,7 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
         const mCount = await q('SELECT COUNT(*) AS count FROM device_employee_mappings WHERE company_id=? AND employee_id=?', [c, oc.employee_id]);
         mappingsRemoved = Number(mCount[0]?.count || 0);
         if (mappingsRemoved > 0) {
-          if (db.provider === 'mssql') await q('EXEC dbo.inattend_delete_device_employee_mappings ?, ?', [oc.employee_id, c]);
+          if (db.provider === 'mssql') await q('EXEC dbo.inattend_scoped_delete_device_employee_mappings ?, ?', [oc.employee_id, c]);
           else await q('DELETE FROM device_employee_mappings WHERE company_id=? AND employee_id=?', [c, oc.employee_id]);
         }
       }
@@ -900,8 +902,9 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
         q,
         req.user,
         'OFFBOARDING_ACCESS_REVOKED',
-        `${caseId}:user=${targetUserId || 'none'}:roles=${rolesRevoked}:sessions=${sessionsRevoked}:mappings=${mappingsRemoved}:resets=${resetTokensInvalidated}`
+        caseId
       );
+      if (targetUserId) await audit(q, req.user, 'OFFBOARDING_ACCESS_REVOKED_USER', targetUserId);
       result = {
         userDisabled,
         rolesRevoked,
@@ -932,7 +935,7 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
         "SELECT id, remaining_balance FROM employee_loans WHERE company_id=? AND employee_id=? AND status IN ('Active','Paused')",
         [c, oc.employee_id]
       );
-      const recoveredBalance = round2(activeLoans.reduce((s, l) => s + Number(l.remaining_balance || 0), 0));
+      const recoveredBalance = addExact(activeLoans.map(l => l.remaining_balance ?? 0));
       for (const ln of activeLoans) {
         await q(
           "UPDATE employee_loans SET status='Closed', remaining_balance=0, foreclosed_at=?, foreclosure_note=? WHERE id=? AND company_id=?",
@@ -944,7 +947,7 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
         "UPDATE offboarding_tasks SET status='Cleared', note=?, cleared_by=?, cleared_at=? WHERE company_id=? AND case_id=? AND auto_check_key='loans'",
         [d.note || `Foreclosed ${activeLoans.length} loan(s); recovery amount: ${recoveredBalance.toFixed(2)}.`, req.user.id, now, c, caseId]
       );
-      await audit(q, req.user, 'offboarding.loans_foreclosed', `${caseId}:count=${activeLoans.length}:bal=${recoveredBalance}`);
+      await audit(q, req.user, 'offboarding.loans_foreclosed', caseId);
       result = { foreclosedCount: activeLoans.length, recoveredBalance };
     });
     res.json(result);
@@ -990,7 +993,7 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
       );
       const leaveDays = d.leaveEncashmentDays !== undefined
         ? d.leaveEncashmentDays
-        : round2(Math.max(0, Number(encashRows[0]?.encashable_days || 0)));
+        : Math.max(0, round2Exact(encashRows[0]?.encashable_days ?? 0));
 
       const loanRows = await q(
         "SELECT COALESCE(SUM(remaining_balance), 0) AS bal FROM employee_loans WHERE company_id=? AND employee_id=? AND status IN ('Active','Paused')",
@@ -1001,21 +1004,20 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
         [c, caseId]
       );
       const gratuityCalc = await computeEmployeeGratuity(q, c, oc.employee_id, oc.last_working_day);
-      const activeLoanBal = round2(Number(loanRows[0]?.bal || 0));
+      const activeLoanBal = round2Exact(loanRows[0]?.bal ?? 0);
       const foreclosedMatch = String(loansTaskRows[0]?.note || '').match(/recovery amount:\s*([0-9]+(?:\.[0-9]+)?)/i);
-      const foreclosedRecovery = foreclosedMatch ? round2(Number(foreclosedMatch[1])) : 0;
+      const foreclosedRecovery = foreclosedMatch ? round2Exact(foreclosedMatch[1]) : 0;
       const defaultLoanRecovery = activeLoanBal > 0 ? activeLoanBal : foreclosedRecovery;
-      const otherDeductions = d.otherDeductions !== undefined ? round2(d.otherDeductions) : defaultLoanRecovery;
+      const otherDeductions = d.otherDeductions !== undefined ? round2Exact(d.otherDeductions) : defaultLoanRecovery;
 
-      const gratuityAmount = d.gratuityAmount !== undefined ? round2(d.gratuityAmount) : round2(gratuityCalc.gratuityPayable);
+      const gratuityAmount = d.gratuityAmount !== undefined ? round2Exact(d.gratuityAmount) : round2Exact(gratuityCalc.gratuityPayable);
 
-      const monthlyGross = Number(structs[0].monthly_gross || 0);
+      const monthlyGross = decimalToNumberExact(structs[0].monthly_gross ?? 0);
       const currency = structs[0].currency || 'INR';
-      const dailyRate = monthlyGross / calDays;
-      const proratedSalary = round2(dailyRate * workedDays);
-      const leaveEncashmentAmount = round2(dailyRate * leaveDays);
-      const noticeRecoveryAmount = round2(dailyRate * d.noticeRecoveryDays);
-      const netPayable = round2(proratedSalary + leaveEncashmentAmount + gratuityAmount + d.bonusAmount - noticeRecoveryAmount - otherDeductions);
+      const proratedSalary = mulDivExact(monthlyGross, workedDays, calDays);
+      const leaveEncashmentAmount = mulDivExact(monthlyGross, leaveDays, calDays);
+      const noticeRecoveryAmount = mulDivExact(monthlyGross, d.noticeRecoveryDays, calDays);
+      const netPayable = subExact(subExact(addExact([proratedSalary,leaveEncashmentAmount,gratuityAmount,d.bonusAmount]),noticeRecoveryAmount),otherDeductions);
 
       const fnfId = randomUUID();
       await q(
@@ -1023,7 +1025,7 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         [
           fnfId, c, oc.employee_id, oc.last_working_day, workedDays, calDays,
-          proratedSalary, leaveDays, leaveEncashmentAmount, gratuityAmount, round2(d.bonusAmount),
+          proratedSalary, leaveDays, leaveEncashmentAmount, gratuityAmount, round2Exact(d.bonusAmount),
           d.noticeRecoveryDays, noticeRecoveryAmount, otherDeductions, netPayable, currency,
           'Draft', d.notes || `Auto-generated from Offboarding Case (${oc.exit_type})${gratuityCalc.eligible ? ` · Statutory Gratuity (${gratuityCalc.completedYears}y)` : ''}`, req.user.id, now,
         ]
@@ -1033,7 +1035,8 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
         "UPDATE offboarding_cases SET fnf_settlement_id=?, status='Ready for F&F', updated_at=? WHERE id=? AND company_id=?",
         [fnfId, now, caseId, c]
       );
-      await audit(q, req.user, 'offboarding.fnf_generated', `${caseId}:${fnfId}:gratuity=${gratuityAmount}`);
+      await audit(q, req.user, 'offboarding.fnf_generated', caseId);
+      await audit(q, req.user, 'offboarding.fnf_created', fnfId);
       created = { fnfId, proratedSalary, leaveEncashmentDays: leaveDays, leaveEncashmentAmount, gratuityAmount, gratuityDetails: gratuityCalc, otherDeductions, netPayable, currency, status: 'Draft' };
     });
 

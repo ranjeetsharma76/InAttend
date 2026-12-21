@@ -23,9 +23,13 @@ export function validateMssqlCompanyConnections({rawConfig,baseUrl,bootstrapUrl,
   for(const value of values){
    if(typeof value!=='string'||!value.trim())throw Error();
    const parsed=parseMssql(value), options=parsed.options||{};
-   if(!parsed.server||!parsed.database||!parsed.user||!parsed.password||options.encrypt!==true||options.trustServerCertificate!==false)throw Error();
-   const current=JSON.stringify([parsed.server.toLowerCase(),parsed.port||1433,parsed.database.toLowerCase(),String(options.instanceName||'').toLowerCase()]);
-   const principal=String(parsed.user).toLowerCase();
+   const canonical=v=>typeof v==='string'&&v.length>0&&v.trim()===v;
+   const port=parsed.port===undefined||parsed.port===null?1433:parsed.port;
+   if(!canonical(parsed.server)||!canonical(parsed.database)||!canonical(parsed.user)||typeof parsed.password!=='string'||!parsed.password.length||
+      !Number.isInteger(port)||port<1||port>65535||(options.instanceName!==undefined&&!canonical(options.instanceName))||
+      options.encrypt!==true||options.trustServerCertificate!==false)throw Error();
+   const current=JSON.stringify([parsed.server.toLowerCase(),port,parsed.database.toLowerCase(),(options.instanceName||'').toLowerCase()]);
+   const principal=parsed.user.toLowerCase();
    if((target&&target!==current)||principals.has(principal))throw Error();
    target=current;principals.add(principal);
   }

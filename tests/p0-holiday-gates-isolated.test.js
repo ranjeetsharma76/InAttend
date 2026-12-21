@@ -12,6 +12,7 @@ async function serve(app,fn){
 test('optional holiday requests enforce the assigned site on the holiday date',async()=>{
  let holiday,assignments=[],writes=0;
  const q=async(sql,args)=>{
+  if(sql.startsWith('UPDATE companies SET name=name')){assert.deepEqual(args,['company']);return []}
   if(sql.includes('FROM employee_accounts'))return [{id:'employee'}];
   if(sql.includes('FROM optional_holidays'))return holiday?[holiday]:[];
   if(sql.includes('FROM employee_assignments')){assert.deepEqual(args,['company','employee','2026-12-25','2026-12-25']);return assignments}
@@ -43,10 +44,12 @@ test('optional holiday requests enforce the assigned site on the holiday date',a
 test('SQL Server adjacent leave writes fail closed before route execution',async()=>{
  const app=createApp({provider:'mssql'},{allowedOrigins:['http://localhost:3000']});
  await serve(app,async base=>{
-  for(const path of ['/api/self/comp-off','/api/team/comp-off/example/decision','/api/self/encashment','/api/leave/encashment/example/decision','/api/self/holidays/example/request']){
+  for(const path of ['/api/self/comp-off','/api/team/comp-off/example/decision','/api/self/encashment','/api/leave/encashment/example/decision']){
    const response=await fetch(base+path,{method:'POST',headers:{origin:'http://localhost:3000'}});
    assert.equal(response.status,409,path);
   }
+  const holiday=await fetch(base+'/api/self/holidays/example/request',{method:'POST',headers:{origin:'http://localhost:3000'}});
+  assert.equal(holiday.status,401,'verified SQL Server holiday requests reach authentication');
   const unrelated=await fetch(base+'/api/self/comp-off-extra',{method:'POST',headers:{origin:'http://localhost:3000'}});
   assert.notEqual(unrelated.status,409);
  });

@@ -362,7 +362,7 @@ export async function issuePasswordResetToken(db, { user, email, originUrl = '',
   const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
   await db.transaction(async q => {
     if (db.provider === 'mssql') {
-      await q('EXEC dbo.inattend_invalidate_password_resets ?, ?, 1', [user.id, user.company_id]);
+      await q('EXEC dbo.inattend_scoped_invalidate_password_resets ?, ?, 1', [user.id, user.company_id]);
     } else {
       await q('DELETE FROM password_reset_tokens WHERE user_id=? AND company_id=? AND used_at IS NULL', [user.id,user.company_id]);
     }

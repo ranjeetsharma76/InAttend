@@ -4,14 +4,13 @@
 //   DB_PROVIDER=mssql INATTEND_MIGRATION_DATABASE_URL=... node scripts/mssql-go-live-gate.mjs --check-runtime-grants <principal>
 //   DB_PROVIDER=mssql INATTEND_MIGRATION_DATABASE_URL=... node scripts/mssql-go-live-gate.mjs --allow-rls-off-setup
 import { pathToFileURL } from 'node:url';
-import { RUN_SIGNED_ZDEL_PROCS, RUN_SIGNED_TIER4_PROCS, RUN_SESSION_PROCS } from './generate-mssql-grants.mjs';
+import { RUN_SIGNED_ZDEL_PROCS, RUN_SIGNED_TIER4_PROCS, RUN_SESSION_PROCS, RUN_SCOPED_RESET_PROCS, RUN_SCOPED_OFFBOARDING_PROCS } from './generate-mssql-grants.mjs';
 import { PREAUTH_DISCOVERY_TABLES } from './generate-mssql-rls-policy.mjs';
 import { collectMssqlRlsCoverage } from './lib/mssql-rls-coverage.mjs';
 import { inspectMssqlEffectivePermissions, inspectMssqlConfiguredPrincipals } from './lib/mssql-effective-permissions.mjs';
 import { inspectMssqlCompanyInventory, validateMssqlCompanyConnections } from './lib/mssql-company-inventory.mjs';
 import { inspectMssqlCompanyBindings } from './lib/mssql-company-bindings.mjs';
-import { verifyMssqlCompanyAttestationSnapshot } from './lib/mssql-company-attestation.mjs';
-import { parseAnchorEvidence, verifyAnchorAgainstAttestation, verifyAnchorWithAdapter } from './lib/mssql-inventory-anchor.mjs';
+import { collectAnchorGateEvidence } from './lib/mssql-anchor-gate-integration.mjs';
 import { parseCompanyConnectionConfig } from '../shared/companyConnectionConfig.js';
 import { EXPECTED_FLAG_MAINT_PROC_SHA256 } from '../server/modules/attendance/flagMaintLockProcMigration.js';
 import { FLAG_MAINT_RW_PROCS, EXPECTED_FLAG_MAINT_RW_PROC_SHA256 } from '../server/modules/attendance/flagMaintRwProcsMigration.js';
@@ -19,12 +18,17 @@ import { FLAG_MAINT_V2_PROCS, DENIED_LEGACY_0102_WRITE_PROCS, EXPECTED_FLAG_MAIN
 import { FLAG_MAINT_V3_ROLLBACK_PROC, DENIED_LEGACY_0103_ROLLBACK_PROC, EXPECTED_FLAG_MAINT_V3_PROC_SHA256 } from '../server/modules/attendance/flagMaintRollbackV3Migration.js';
 import { FLAG_MAINT_V4_ROLLBACK_PROC, DENIED_LEGACY_0104_ROLLBACK_PROC, EXPECTED_FLAG_MAINT_V4_PROC_SHA256 } from '../server/modules/attendance/flagMaintRollbackV4Migration.js';
 import {inspectFlagV6Signer} from './lib/mssql-flag-v6-health.mjs';
+import {inspectFlagV7Signer} from './lib/mssql-flag-v7-health.mjs';
+import {inspectMssqlBindingFoundation} from './lib/mssql-binding-foundation.mjs';
+import {inspectFlagV8Signer} from './lib/mssql-flag-v8-health.mjs';
+import {inspectFlagV9Signer} from './lib/mssql-flag-v9-health.mjs';
 
 export const REQUIRED_MIGRATION_VERSIONS = Object.freeze(
-  Array.from({ length: 108 }, (_, i) => i + 1).filter(v => v !== 68),
+  Array.from({ length: 115 }, (_, i) => i + 1).filter(v => v !== 68),
 );
 
 export const DENIED_PUBLIC_TABLES = Object.freeze([
+  'inattend_company_principal_grants',
   'inattend_company_tenants',
   'tenant_module_flags_v2',
   'module_flag_cutover_checkpoints',
@@ -52,6 +56,8 @@ export const EXPECTED_COUNTER_TRIGGERS = Object.freeze([
 
 export const SIGNED_RUNTIME_PROCS = Object.freeze([
   ...RUN_SIGNED_ZDEL_PROCS.map(name => ({ name, cert: 'inattend_zdel_cert' })),
+  ...RUN_SCOPED_RESET_PROCS.map(name => ({ name, cert: 'inattend_scoped_reset_cert' })),
+  ...RUN_SCOPED_OFFBOARDING_PROCS.map(name => ({ name, cert: 'inattend_scoped_offboarding_cert' })),
   ...RUN_SIGNED_TIER4_PROCS.map(name => ({ name, cert: 'inattend_cfgdel_cert' })),
   ...RUN_SESSION_PROCS.map(name => ({ name, cert: 'inattend_session_zdel_cert' })),
 ]);
@@ -71,27 +77,29 @@ export function evaluateGoLiveGate(snapshot, { runtimePrincipal = '', allowSetup
   const checks = [];
   const add = (id, pass, detail, blocking = true) => checks.push({ id, pass: Boolean(pass), blocking, detail });
 
+  const validVersions = Array.isArray(snapshot.appliedVersions) && snapshot.appliedVersions.every(v=>Number.isSafeInteger(v)&&v>0)
+    && new Set(snapshot.appliedVersions).size===snapshot.appliedVersions.length;
+  const ledgerMax=validVersions?snapshot.appliedVersions.reduce((max,v)=>Math.max(max,v),0):null;
   add(
     'migrations.version',
-    snapshot.maxVersion >= 108,
-    `maxVersion=${snapshot.maxVersion} (require >= 108)`,
+    Number.isSafeInteger(snapshot.maxVersion) && snapshot.maxVersion >= 115 && snapshot.maxVersion===ledgerMax,
+    `maxVersion=${snapshot.maxVersion} ledgerMax=${ledgerMax} (require >= 115 and exact agreement)`,
   );
-  const appliedSet = new Set(Array.isArray(snapshot.appliedVersions) ? snapshot.appliedVersions.map(Number) : []);
+  const appliedSet = new Set(validVersions ? snapshot.appliedVersions : []);
   const missingMigrations = REQUIRED_MIGRATION_VERSIONS.filter(v => !appliedSet.has(v));
   add(
     'migrations.required_set',
-    Array.isArray(snapshot.appliedVersions) && missingMigrations.length === 0,
-    !Array.isArray(snapshot.appliedVersions)
-      ? 'appliedVersions missing (cannot prove intermediate migrations are present)'
+    validVersions && missingMigrations.length === 0,
+    !validVersions
+      ? 'appliedVersions missing or invalid (cannot prove intermediate migrations are present)'
       : missingMigrations.length
         ? `missing required migrations: ${missingMigrations.slice(0, 10).join(', ')}${missingMigrations.length > 10 ? ` (+${missingMigrations.length - 10} more)` : ''}`
         : `${REQUIRED_MIGRATION_VERSIONS.length}/${REQUIRED_MIGRATION_VERSIONS.length} required migrations applied (0068 excluded)`,
   );
   add(
     'migrations.0068_deferred',
-    true,
-    snapshot.has0068 ? '0068 is applied (verify replacement-roster design)' : '0068 deferred (expected post-v1)',
-    false,
+    validVersions && snapshot.has0068 === false && !appliedSet.has(68),
+    validVersions && snapshot.has0068 === false && !appliedSet.has(68) ? '0068 deferred' : '0068 is applied or its status is unverified',
   );
 
   const missingDenies = DENIED_PUBLIC_TABLES.filter(t => !snapshot.deniedPublicTables.includes(t));
@@ -130,6 +138,12 @@ export function evaluateGoLiveGate(snapshot, { runtimePrincipal = '', allowSetup
     snapshot.flagMaintV4SignerSafe===true?'0105 exact-comparison rollback signer is SID-bound, NA key, exact grants, valid SPVC, and superseded 0104 rollback proc DENIED to public':'0105 exact-comparison rollback signer or legacy 0104 DENY EXECUTE guard is missing, unsafe, or unverified');
   add('procs.flag_maint_v6_signer',snapshot.flagMaintV6SignerSafe===true,
     snapshot.flagMaintV6SignerSafe===true?'0108 v6 signer, definitions, signatures, grants and public guards verified':'0108 v6 signer, definitions, signatures, grants or public guards are missing, unsafe or unverified');
+  add('procs.flag_cutover_v7_signer',snapshot.flagCutoverV7SignerSafe===true,
+    snapshot.flagCutoverV7SignerSafe===true?'0109 signer, definitions, signatures, grants and public guards verified':'0109 signer, definitions, signatures, grants or public guards are missing, unsafe or unverified');
+  add('procs.flag_operator_v8_signer',snapshot.flagOperatorV8SignerSafe===true,
+    snapshot.flagOperatorV8SignerSafe===true?'0110 signer, definitions, signatures, grants and superseded entry-point denials verified':'0110 signer, definitions, signatures, grants or denials are missing, unsafe or unverified');
+  add('procs.flag_cutover_v9_signer',snapshot.flagCutoverV9SignerSafe===true,
+    snapshot.flagCutoverV9SignerSafe===true?'0111 signer and guarded cutover verified':'0111 signer, guarded procedure or superseded denial is unsafe or unverified');
   add('flags.rollback_snapshot_integrity', false,
     'Rollback remains disabled: legacy v4 accepts ambiguous JSON and v5 accepts row-version regression; v6 requires independent deployment validation.', !allowSetupMode);
 
@@ -169,30 +183,40 @@ export function evaluateGoLiveGate(snapshot, { runtimePrincipal = '', allowSetup
   add('runtime.effective_permissions', snapshot.effectivePermissions?.ok === true,
     snapshot.effectivePermissions?.ok === true ? `checked ${snapshot.effectivePermissions.tablesChecked} tables under the runtime identity` : 'runtime effective permissions are unsafe or unverified',
     !allowSetupMode);
-  add('runtime.company_principal_permissions', snapshot.configuredRuntimePermissions?.ok === true,
-    snapshot.configuredRuntimePermissions?.ok === true ? `checked ${snapshot.configuredRuntimePermissions.checked} configured company identities` : 'one or more configured company identities are unsafe or unverified',
+  const connections=snapshot.companyConnections;
+  const connectionsValid=connections?.ok===true&&Number.isSafeInteger(connections.companies)&&connections.companies>0;
+  const configuredPerms=snapshot.configuredRuntimePermissions;
+  const configuredPermsValid=connectionsValid&&configuredPerms?.ok===true&&configuredPerms.failed===0&&configuredPerms.checked===connections.companies;
+  add('runtime.company_principal_permissions', configuredPermsValid,
+    configuredPermsValid ? `checked ${configuredPerms.checked} configured company identities` : 'one or more configured company identities are unsafe or unverified',
     !allowSetupMode);
   const bindings=snapshot.companyBindings;
-  const bindingsValid=bindings?.ok===true&&bindings.failed===0&&Number.isSafeInteger(bindings.checked)&&bindings.checked>0&&bindings.checked===snapshot.companyConnections?.companies;
+  add('tenant.binding_foundation',snapshot.bindingFoundationSafe===true,
+    snapshot.bindingFoundationSafe===true?'scope function definitions and principal key verified':'scope function definitions or principal key missing, changed, or unverified',!allowSetupMode);
+  const bindingsValid=connectionsValid&&snapshot.bindingFoundationSafe===true&&bindings?.ok===true&&bindings.failed===0&&Number.isSafeInteger(bindings.checked)&&bindings.checked>0&&bindings.checked===connections.companies;
   add('tenant.company_principal_bindings',bindingsValid,
     bindingsValid?`verified ${bindings.checked} scoped company and tenant bindings`:'company principal binding or isolation was not verified',!allowSetupMode);
-  const invVerified = snapshot.companyInventory?.ok === true || snapshot.companyAttestation?.ok === true;
-  const invDetail = snapshot.companyConnections?.ok !== true
+  const inventory=snapshot.companyInventory,attestation=snapshot.companyAttestation;
+  const inventoryValid=connectionsValid&&inventory?.ok===true&&inventory.configured===connections.companies&&inventory.observed===connections.companies&&inventory.missing===0&&inventory.extra===0;
+  const attestationValid=connectionsValid&&attestation?.ok===true&&Number.isSafeInteger(attestation.companyCount)&&attestation.companyCount===connections.companies;
+  const invVerified = inventoryValid || attestationValid;
+  const invDetail = !connectionsValid
     ? 'company connection identities are unsafe or unverified'
-    : snapshot.companyInventory?.ok === true
+    : inventoryValid
       ? `unfiltered inventory matched ${snapshot.companyInventory.observed} companies`
-      : snapshot.companyAttestation?.ok === true
+      : attestationValid
         ? `v2 epoch+hash-chained attestation verified ${snapshot.companyAttestation.companyCount} companies under active RLS`
         : 'company inventory and v2 attestation are both unsafe or unverified';
-  add('tenant.company_configuration', snapshot.companyConnections?.ok === true && invVerified, invDetail, !allowSetupMode);
-  add('tenant.company_inventory_attestation', snapshot.companyAttestation?.ok === true,
-    snapshot.companyAttestation?.ok === true
+  add('tenant.company_configuration', connectionsValid && invVerified, invDetail, !allowSetupMode);
+  add('tenant.company_inventory_attestation', attestationValid,
+    attestationValid
       ? `v2 attested ${snapshot.companyAttestation.companyCount} companies (seq=${snapshot.companyAttestation.sequenceNo}, anchorVerified=${snapshot.companyAttestation.anchorVerified === true}) at ${snapshot.companyAttestation.reconciledAt}`
       : (snapshot.companyAttestation?.reason || 'durable v2 company inventory attestation is missing or unverified'),
     !allowSetupMode);
   const anchorCheck = snapshot.anchorCheck;
-  const anchorPassed = snapshot.companyAttestation?.ok === true
+  const anchorPassed = attestationValid
     && anchorCheck?.ok === true
+    && anchorCheck?.mode === 'authenticated_adapter'
     && anchorCheck?.provenanceVerified === true;
   add('tenant.company_inventory_anchor',
     anchorPassed,
@@ -203,19 +227,21 @@ export function evaluateGoLiveGate(snapshot, { runtimePrincipal = '', allowSetup
 
   const fkMeta = snapshot.fkTmfMeta;
   const isStrictInt = v => typeof v === 'number' && Number.isSafeInteger(v);
-  const isBitFalse = v => v === false || v === 0 || v === '0';
+  const isBitFalse = v => v === false || v === 0;
   let fkCutoverComplete = false;
   let fkDetail = 'fkTmfMeta is missing or invalid (complete FK catalog metadata required)';
   if (fkMeta && typeof fkMeta === 'object' && !Array.isArray(fkMeta)) {
     const visible = fkMeta.catalogVisible === true;
     const disabled = isBitFalse(fkMeta.isDisabled);
     const trusted = isBitFalse(fkMeta.isNotTrusted);
+    const noCascade = isStrictInt(fkMeta.deleteAction) && fkMeta.deleteAction === 0 && isStrictInt(fkMeta.updateAction) && fkMeta.updateAction === 0;
+    const enforcedForReplication = isBitFalse(fkMeta.isNotForReplication);
     const unique = isStrictInt(fkMeta.count) && fkMeta.count === 1 && isStrictInt(fkMeta.colCount) && fkMeta.colCount === 1;
     const exactRef = fkMeta.targetSchema === 'dbo' && fkMeta.targetTable === 'inattend_tenants' && fkMeta.targetColumn === 'id';
-    fkCutoverComplete = visible && unique && exactRef && disabled && trusted;
+    fkCutoverComplete = visible && unique && exactRef && disabled && trusted && noCascade && enforcedForReplication;
     fkDetail = fkCutoverComplete
-      ? 'target=dbo.inattend_tenants(id) unique=true enabled=true trusted=true'
-      : `target=${fkMeta.targetSchema || '?'}.${fkMeta.targetTable || 'missing'}(${fkMeta.targetColumn || '?'}) visible=${visible} count=${String(fkMeta.count)} colCount=${String(fkMeta.colCount)} enabled=${disabled} trusted=${trusted}`;
+      ? 'target=dbo.inattend_tenants(id) unique=true enabled=true trusted=true noCascade=true enforcedForReplication=true'
+      : `target=${fkMeta.targetSchema || '?'}.${fkMeta.targetTable || 'missing'}(${fkMeta.targetColumn || '?'}) visible=${visible} count=${String(fkMeta.count)} colCount=${String(fkMeta.colCount)} enabled=${disabled} trusted=${trusted} noCascade=${noCascade} enforcedForReplication=${enforcedForReplication}`;
   }
   add(
     'flags.fk_tmf_tenant_target',
@@ -256,11 +282,11 @@ export function evaluateGoLiveGate(snapshot, { runtimePrincipal = '', allowSetup
 
 export async function collectGoLiveSnapshot(q, { runtimePrincipal = '' } = {}) {
   const verRows = await q('SELECT version FROM schema_migrations ORDER BY version');
-  const appliedVersions = verRows
-    .map(r => Number(r.version))
-    .filter(v => Number.isSafeInteger(v) && v > 0);
-  const maxVersion = appliedVersions.length ? Math.max(...appliedVersions) : 0;
-  const has0068 = appliedVersions.includes(68);
+  const validVersionRows=Array.isArray(verRows)&&verRows.every(r=>Number.isSafeInteger(r?.version)&&r.version>0)
+    && new Set(verRows.map(r=>r.version)).size===verRows.length;
+  const appliedVersions = validVersionRows ? verRows.map(r=>r.version) : null;
+  const maxVersion = appliedVersions?.reduce((max,v)=>Math.max(max,v),0) ?? 0;
+  const has0068 = appliedVersions ? appliedVersions.includes(68) : null;
 
   const denyIn = DENIED_PUBLIC_TABLES.map(() => '?').join(',');
   const denyRows = await q(
@@ -469,6 +495,10 @@ WHERE c.name=N'inattend_flag_maint_v4_cert' AND c.pvt_key_encryption_type=N'NA'
     && String(v4ProcRows[0].def_sha256 || '').toLowerCase() === EXPECTED_FLAG_MAINT_V4_PROC_SHA256
     && v4DenyRows.length === 1;
   const flagMaintV6SignerSafe=await inspectFlagV6Signer(q);
+  const flagCutoverV7SignerSafe=await inspectFlagV7Signer(q);
+  const bindingFoundationSafe=await inspectMssqlBindingFoundation(q);
+  const flagOperatorV8SignerSafe=await inspectFlagV8Signer(q);
+  const flagCutoverV9SignerSafe=await inspectFlagV9Signer(q);
   const polIn = EXPECTED_RLS_POLICIES.map(() => '?').join(',');
   const polRows = await q(
     `SELECT name, is_enabled FROM sys.security_policies WHERE name IN (${polIn})`,
@@ -500,6 +530,9 @@ WHERE c.name=N'inattend_flag_maint_v4_cert' AND c.pvt_key_encryption_type=N'NA'
        rc.name AS target_col,
        fk.is_disabled,
        fk.is_not_trusted,
+       fk.delete_referential_action,
+       fk.update_referential_action,
+       fk.is_not_for_replication,
        (SELECT COUNT(*) FROM sys.foreign_key_columns x WHERE x.constraint_object_id = fk.object_id) AS col_count
      FROM sys.foreign_keys fk
      INNER JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id
@@ -512,12 +545,15 @@ WHERE c.name=N'inattend_flag_maint_v4_cert' AND c.pvt_key_encryption_type=N'NA'
   const fkTmfMeta = {
     catalogVisible: fkCatalogVisible,
     count: fkRows.length,
-    colCount: fkFirst ? Number(fkFirst.col_count) : 0,
+    colCount: fkFirst ? fkFirst.col_count : 0,
     targetSchema: fkFirst?.target_schema || null,
     targetTable: fkFirst?.target_tbl || null,
     targetColumn: fkFirst?.target_col || null,
     isDisabled: fkFirst ? fkFirst.is_disabled : null,
     isNotTrusted: fkFirst ? fkFirst.is_not_trusted : null,
+    deleteAction: fkFirst ? fkFirst.delete_referential_action : null,
+    updateAction: fkFirst ? fkFirst.update_referential_action : null,
+    isNotForReplication: fkFirst ? fkFirst.is_not_for_replication : null,
   };
 
   let runtimeIsDbOwner = false;
@@ -588,6 +624,10 @@ WHERE c.name=N'inattend_flag_maint_v4_cert' AND c.pvt_key_encryption_type=N'NA'
     flagMaintV3SignerSafe,
     flagMaintV4SignerSafe,
     flagMaintV6SignerSafe,
+    flagCutoverV7SignerSafe,
+    bindingFoundationSafe,
+    flagOperatorV8SignerSafe,
+    flagCutoverV9SignerSafe,
     rlsPolicies: polRows,
     filteredPreauthTables: preauthRows.filter(r => isExpectedCompanyFilter(r.predicate_definition)).map(r => r.table_name),
     scopeCoverage,
@@ -600,7 +640,7 @@ WHERE c.name=N'inattend_flag_maint_v4_cert' AND c.pvt_key_encryption_type=N'NA'
   };
 }
 
-async function main() {
+export async function main({ anchorAdapter = null } = {}) {
   const args = process.argv.slice(2);
   const allowSetupMode = args.includes('--allow-rls-off-setup');
   const idx = args.indexOf('--check-runtime-grants');
@@ -623,15 +663,11 @@ async function main() {
         const mapping=parseCompanyConnectionConfig(process.env.INATTEND_COMPANY_DB_URLS);
         const targetRows=await db.query('SELECT @@SERVERNAME AS server_name, DB_NAME() AS database_name');
         const expectedTarget={serverName:targetRows[0]?.server_name||'',databaseName:targetRows[0]?.database_name||''};
-        const anchor = parseAnchorEvidence({ rawJson: process.env.INATTEND_INVENTORY_ANCHOR_JSON || '', envHash: process.env.INATTEND_INVENTORY_ANCHOR_HASH || '' });
-        snap.companyAttestation = await verifyMssqlCompanyAttestationSnapshot({
-          transaction: db.transaction,
-          configuredCompanyIds: Object.keys(mapping),
-          expectedAnchorHash: anchor.ok ? anchor.entryHash : '',
-        });
-        snap.anchorCheck = anchor.ok
-          ? verifyAnchorAgainstAttestation(anchor, snap.companyAttestation, { expectedTarget })
-          : await verifyAnchorWithAdapter({ adapter: null, att: snap.companyAttestation, expectedTarget });
+        const evidence = await collectAnchorGateEvidence({ transaction: db.transaction, configuredCompanyIds: Object.keys(mapping),
+          expectedTarget, adapter: anchorAdapter, rawJson: process.env.INATTEND_INVENTORY_ANCHOR_JSON || '',
+          envHash: process.env.INATTEND_INVENTORY_ANCHOR_HASH || '' });
+        snap.companyAttestation = evidence.companyAttestation;
+        snap.anchorCheck = evidence.anchorCheck;
       }catch{snap.companyAttestation={ok:false,reason:'Company inventory attestation snapshot verification failed.'}}
     }
     if(snap.companyConnections.ok&&!allowSetupMode){

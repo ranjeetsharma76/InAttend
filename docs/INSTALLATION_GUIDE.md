@@ -20,7 +20,7 @@ The guided first-run screen creates an organization and its first administrator 
 
 ## SQL Server and PostgreSQL
 
-Neither engine can yet be installed through the guided wizard (`Continue` stays disabled for both `mssql` and `postgres`).
+**SQL Server for a single organization:** the proposed [standalone installer](SQL_SERVER_LOCAL_INSTALL.md) is paused pending least-privilege and tenant-isolation verification. The notes below describe the multi-tenant SQL Server model; production gates remain closed.
 
 - **SQL Server (`mssql`)**: Migrations `0079` (`dbo.inattend_bootstrap_setup_state`), `0080` (`DENY ... TO public` on flag staging tables), and hardened `0081` (filtered unique indexes on `leave_ledger` and `device_event_log`) are staged in the repository. All sensitive SQL Server workflow gates (leave/holiday writes, manager on-behalf, payroll workflows, attendance policy, weekly-off resolution, and device site/mapping mutations) are closed with HTTP `409` pending live restricted-identity verification. Migration `0079` intentionally fails closed if enabled RLS policies target bootstrap tables. See [SQL Server production checklist](SQL_SERVER_PRODUCTION_CHECKLIST.md).
 - **PostgreSQL (`postgres`)**: Network startup remains deliberately blocked pending an authoritative bootstrap count and live PostgreSQL verification.

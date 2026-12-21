@@ -26,13 +26,11 @@ export const RUN_SESSION_PROCS = Object.freeze([
 
 export const RUN_SIGNED_ZDEL_PROCS = Object.freeze([
   'inattend_revoke_device_credential',
-  'inattend_invalidate_password_resets',
   'inattend_delete_user_mfa',
-  'inattend_revoke_role_assignment',
-  'inattend_revoke_user_role_grant',
   'inattend_delete_alert_deliveries',
   'inattend_delete_asset_events',
 ]);
+export const RUN_SCOPED_RESET_PROCS = Object.freeze(['inattend_scoped_invalidate_password_resets']);
 
 export const RUN_SIGNED_TIER4_PROCS = Object.freeze([
   'inattend_delete_alert_rules_by_channel',
@@ -41,7 +39,6 @@ export const RUN_SIGNED_TIER4_PROCS = Object.freeze([
   'inattend_delete_leave_holiday',
   'inattend_delete_company_asset',
   'inattend_delete_leave_type',
-  'inattend_delete_device_employee_mappings',
   'inattend_delete_site_time_zones',
   'inattend_delete_site',
   'inattend_delete_org_master',
@@ -57,6 +54,7 @@ export const RUN_SIGNED_TIER4_PROCS = Object.freeze([
   'inattend_delete_external_code_mapping',
   'inattend_delete_integration_connection',
 ]);
+export const RUN_SCOPED_OFFBOARDING_PROCS = Object.freeze(['inattend_scoped_revoke_role_assignment','inattend_scoped_revoke_user_role_grant','inattend_scoped_delete_device_employee_mappings']);
 
 export const AUDIT_PROCS = Object.freeze([
   'inattend_audit_tenant_registry_summary',
@@ -121,8 +119,12 @@ export function buildMssqlGrantsSql({
   lines.push(
     '-- Session lifecycle procs (0096 certificate-signed caller scope):',
     ...RUN_SESSION_PROCS.map(p => `GRANT EXECUTE ON OBJECT::dbo.${p} TO ${run};`),
-    '-- Cert-signed RLS-safe Tier 1 / RBAC / Tier 5 procs (0092, 7/7 SPVC-signed):',
+    '-- Cert-signed Tier 1 / RBAC / Tier 5 procs (0092; excludes legacy reset):',
     ...RUN_SIGNED_ZDEL_PROCS.map(p => `GRANT EXECUTE ON OBJECT::dbo.${p} TO ${run};`),
+    '-- Scoped reset replacement (0113):',
+    ...RUN_SCOPED_RESET_PROCS.map(p => `GRANT EXECUTE ON OBJECT::dbo.${p} TO ${run};`),
+    '-- Scoped offboarding cleanup (0114):',
+    ...RUN_SCOPED_OFFBOARDING_PROCS.map(p => `GRANT EXECUTE ON OBJECT::dbo.${p} TO ${run};`),
     '-- Cert-signed RLS-safe Tier 4 config/master/integration procs (0094, 21/21 SPVC-signed):',
     ...RUN_SIGNED_TIER4_PROCS.map(p => `GRANT EXECUTE ON OBJECT::dbo.${p} TO ${run};`),
   );

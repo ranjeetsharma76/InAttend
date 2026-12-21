@@ -60,13 +60,13 @@ test('all baseline statements and all 46 migrations translate cleanly for Postgr
   assert.match(sessIdx, /WHERE session_id IS NOT NULL/i);
 });
 
-test('openDatabase validates DATABASE_URL for postgres and mssql and initializes SQLite to v108', async () => {
+test('openDatabase validates DATABASE_URL for postgres and mssql and initializes SQLite to v112', async () => {
   await assert.rejects(() => openDatabase({ provider: 'postgres' }), /DATABASE_URL is required/);
   await assert.rejects(() => openDatabase({ provider: 'mssql' }), /DATABASE_URL is required/);
 
   const db = await openDatabase({ provider: 'sqlite', sqlitePath: ':memory:' });
   try {
-    assert.equal(db.schemaVersion, 108);
+    assert.equal(db.schemaVersion, 115);
     assert.deepEqual(db.supportedProviders, ['sqlite', 'postgres', 'mssql', 'mysql']);
     const tables = await db.query("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('fnf_settlements','tax_declarations','alert_channels','alert_rules','alert_deliveries','user_mfa','company_security_policies','company_ip_allowlist','approval_delegations','company_announcements','employee_documents','expense_claims','expense_claim_items','employee_loans','helpdesk_tickets','helpdesk_comments','shift_rotation_rules','overtime_approvals','approval_workflow_rules','company_assets','asset_events','compensation_revisions','compensation_arrears_queue','offboarding_cases','offboarding_tasks','company_policies','policy_acknowledgements','preboarding_items','kiosk_heartbeats','alert_scheduler_config','pt_state_slabs','scheduler_runs','tenant_module_flags','module_flag_audit','bulk_shift_change_batches','employee_shift_assignments','qr_kiosk_nonces','custom_field_definitions','person_relationships','import_mapping_profiles','integration_sync_runs','integration_dlq','attendance_daily','ot_od_records','historical_payroll_summaries','external_code_mappings','integration_connections','sealed_export_runs')");
     assert.equal(tables.length, 48);

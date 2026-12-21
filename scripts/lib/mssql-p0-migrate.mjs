@@ -7,7 +7,7 @@ import {inspectMssqlSchemaHealth} from '../verify-mssql-schema-health.mjs';
 export async function migrateP0Fixture({intent,observed,passwords,driver,baseline=baselineStatements,steps=migrations,inspect=inspectMssqlSchemaHealth}){
  assertPartialP0Identity(intent,observed);
  if(!driver?.ConnectionPool||!driver?.Transaction||!driver?.Request||typeof passwords?.migration!=='string'||!/^T[a-f0-9]{40}!a9$/.test(passwords.migration))throw new Error('Invalid fixture migration connection.');
- if(!Array.isArray(baseline)||!Array.isArray(steps)||steps.some(x=>x.version===68)||Math.max(...steps.map(x=>x.version))!==108)throw new Error('Fixture migration set is invalid or includes deferred 0068.');
+ if(!Array.isArray(baseline)||!Array.isArray(steps)||steps.some(x=>x.version===68)||Math.max(...steps.map(x=>x.version))!==115)throw new Error('Fixture migration set is invalid or includes deferred 0068.');
  const pool=new driver.ConnectionPool({server:'127.0.0.1',database:intent.names.database,user:intent.names.migration,password:passwords.migration,options:{encrypt:true,trustServerCertificate:true},pool:{min:0,max:1}});
  const guard=`IF CONVERT(nvarchar(128),SERVERPROPERTY('ServerName'))<>N'${intent.server}' OR DB_NAME()<>N'${intent.names.database}' OR DB_ID()<>${observed.databaseId} OR SUSER_SID()<>${intent.loginSids.migration} THROW 51000,'Fixture identity mismatch',1;
 IF NOT EXISTS(SELECT 1 FROM sys.extended_properties WHERE class=0 AND name=N'inattend_p0_marker' AND CONVERT(nvarchar(128),value)=N'${intent.marker}') THROW 51000,'Fixture marker mismatch',1;`;
@@ -30,6 +30,6 @@ IF NOT EXISTS(SELECT 1 FROM sys.extended_properties WHERE class=0 AND name=N'ina
   }
   const health=await inspect((text,args=[])=>transaction(q=>q(text,args)));
   if(!health.ok||health.checks?.length!==45)throw new Error('Fixture schema health verification did not pass all 45 checks.');
-  return {schemaVersion:108,schemaHealthChecks:45};
+  return {schemaVersion:115,schemaHealthChecks:45};
  }finally{await pool.close()}
 }

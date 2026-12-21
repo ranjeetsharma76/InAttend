@@ -94,3 +94,20 @@ test('simultaneous anchor advances require one conditional-write winner',async()
  assert.match(results.find(r=>r.status==='rejected').reason.message,/conflict/);
  assert.equal(version,2);
 });
+
+test('anchor advance requires authenticated read-back of the exact new head',async()=>{
+ for(const failure of ['missing','bad-signature','wrong-record','unchanged-version','fetch-error','mutated-input']){
+  let writes=0,stored=null;
+  const adapter=createExternalAnchorAdapter({source:'test-store',provenance:'test-ref',supportsConditionalWrites:true,
+   fetchSignedRecord:async()=>{
+    if(!writes)return {authenticated:true,notFound:true,versionToken:'v0',target:TARGET};
+    if(failure==='fetch-error')throw new Error('transport unavailable');
+    if(failure==='missing')return {authenticated:true,notFound:true,versionToken:'v1',target:TARGET};
+    return {record:failure==='wrong-record'?{...stored,companyCount:99}:stored,signature:failure==='bad-signature'?'bad':'ok',versionToken:failure==='unchanged-version'?'v0':'v1'};
+   },
+   verifySignature:async({signature})=>signature==='ok',
+   writeSignedRecord:async({record})=>{writes++;if(failure==='mutated-input')record.companyCount=99;stored=record;return {ok:true,conditional:true}}});
+  await assert.rejects(adapter.advanceAnchor({target:TARGET,attestation:{entryHash:H1,sequenceNo:1,companyCount:2,changeVersion:2},idempotencyKey:'k',allowInitialize:true}),/may have committed/);
+  assert.equal(writes,1);
+ }
+});

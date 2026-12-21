@@ -6,11 +6,16 @@ import {employeeWeeklyOffMatrix} from './modules/onboarding/siteWeeklyOff.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { balanceOf } from './leave-balances.js';
+import {round2Exact, subExact} from '../shared/finance/exactDecimal.js';
+import {runLeaveWrite} from './modules/attendance/leaveWriteIdempotency.js';
 
 const fail = (message, status) => Object.assign(new Error(message), { status });
 const text = (min, max) => z.string().trim().min(min).max(max);
-const round2 = n => Math.round(n * 100) / 100;
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const round2 = round2Exact;
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value=>{
+  const date=new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(date.getTime())&&date.toISOString().slice(0,10)===value;
+},'Invalid date.');
 const periodRe = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
 
 
@@ -48,13 +53,14 @@ export function registerLeaveAndPayrollEnhancements(app, { db, auth, can, wrap, 
       reason: text(1, 500),
     }).parse(req.body);
     const id = randomUUID();
-    await requestScopedDb(db,req.user).transaction(async q => {
+    const result = await runLeaveWrite({db, req, action:'comp-off:submit', payload:d, status:201}, async q => {
       const c = req.user.company_id, emp = await linked(q, req.user);
       const mgr = await q('SELECT manager_employee_id FROM reporting_lines WHERE company_id=? AND employee_id=?', [c, emp]);
       if (!mgr.length) throw fail('No reporting manager is assigned.', 400);
       if (d.rosterId) {
         const r = await q('SELECT id, shift_date FROM active_shift_rosters WHERE id=? AND company_id=? AND employee_id=?', [d.rosterId, c, emp]);
         if (!r.length) throw fail('Assigned shift not found.', 404);
+        if (r[0].shift_date !== d.workDate) throw fail('Work date must match the assigned shift date.', 400);
         const ot = await q("SELECT id FROM overtime_requests WHERE company_id=? AND roster_id=? AND status IN ('Pending','Approved')", [c, d.rosterId]);
         if (ot.length) throw fail('Overtime was already requested or approved for this shift. The same shift cannot be both paid as overtime and credited as comp-off.', 409);
         const otAppr = await q("SELECT id FROM overtime_approvals WHERE company_id=? AND employee_id=? AND work_date IN (?,?) AND status IN ('Pending','Approved')", [c, emp, d.workDate, r[0].shift_date]);
@@ -75,8 +81,9 @@ export function registerLeaveAndPayrollEnhancements(app, { db, auth, can, wrap, 
         [id, c, emp, d.rosterId || null, d.workDate, d.hoursWorked, d.creditDays, d.reason, 'Pending', exp, req.user.id, new Date().toISOString()]
       );
       await audit(q, req.user, 'comp_off.requested', id);
+      return {id};
     });
-    res.status(201).json({ id });
+    res.status(result.status).json(result.body);
   }));
 
   app.get('/api/team/comp-off/paged', auth, wrap(async (req, res) => {
@@ -105,8 +112,7 @@ export function registerLeaveAndPayrollEnhancements(app, { db, auth, can, wrap, 
   app.post('/api/team/comp-off/:id/decision', auth, wrap(async (req, res) => {
     if (!req.user.roles.includes('manager') && !req.user.permissions.includes('leave.admin')) throw fail('Not authorized to decide comp-off requests.', 403);
     const d = z.object({ decision: z.enum(['Approved', 'Rejected']), reason: text(1, 500) }).parse(req.body);
-    await requestScopedDb(db,req.user).transaction(async q => {
-      await q('UPDATE companies SET name=name WHERE id=?', [req.user.company_id]);
+    await runLeaveWrite({db, req, action:`comp-off:decision:${req.params.id}`, payload:d, status:204}, async q => {
       const c = req.user.company_id;
       const rows = await q('SELECT * FROM comp_off_requests WHERE id=? AND company_id=?', [req.params.id, c]);
       if (!rows.length) throw fail('Comp-off request not found.', 404);
@@ -166,7 +172,7 @@ export function registerLeaveAndPayrollEnhancements(app, { db, auth, can, wrap, 
       reason: text(1, 500),
     }).parse(req.body);
     const id = randomUUID();
-    await requestScopedDb(db,req.user).transaction(async q => {
+    const result = await runLeaveWrite({db, req, action:'encashment:submit', payload:d, status:201}, async q => {
       const c = req.user.company_id, emp = await linked(q, req.user);
       const t = await q('SELECT * FROM leave_types WHERE id=? AND company_id=? AND status=?', [d.leaveTypeId, c, 'Active']);
       if (!t.length) throw fail('Leave type not found.', 404);
@@ -175,9 +181,9 @@ export function registerLeaveAndPayrollEnhancements(app, { db, auth, can, wrap, 
         throw fail(`Encashment cannot exceed ${t[0].encashment_max} day(s) for ${t[0].name}.`, 400);
       }
       const bal = await balanceOf(q, c, emp, d.leaveTypeId);
-      const pendLeave = Number((await q("SELECT COALESCE(SUM(leave_days),0) AS n FROM leave_requests WHERE company_id=? AND employee_id=? AND leave_type_id=? AND status='Pending'", [c, emp, d.leaveTypeId]))[0].n);
-      const pendEncash = Number((await q("SELECT COALESCE(SUM(days),0) AS n FROM leave_encashment_requests WHERE company_id=? AND employee_id=? AND leave_type_id=? AND status='Pending'", [c, emp, d.leaveTypeId]))[0].n);
-      const avail = round2(bal.days - pendLeave - pendEncash);
+      const pendLeave = (await q("SELECT COALESCE(SUM(leave_days),0) AS n FROM leave_requests WHERE company_id=? AND employee_id=? AND leave_type_id=? AND status='Pending'", [c, emp, d.leaveTypeId]))[0].n;
+      const pendEncash = (await q("SELECT COALESCE(SUM(days),0) AS n FROM leave_encashment_requests WHERE company_id=? AND employee_id=? AND leave_type_id=? AND status='Pending'", [c, emp, d.leaveTypeId]))[0].n;
+      const avail = subExact(subExact(bal.days, pendLeave), pendEncash);
       if (avail < d.days) throw fail(`Insufficient balance: ${avail} day(s) available after pending leave and encashment requests.`, 409);
       const period = d.period || new Date().toISOString().slice(0, 7);
       await q(
@@ -185,8 +191,9 @@ export function registerLeaveAndPayrollEnhancements(app, { db, auth, can, wrap, 
         [id, c, emp, d.leaveTypeId, d.days, period, d.reason, 'Pending', req.user.id, new Date().toISOString()]
       );
       await audit(q, req.user, 'leave_encashment.requested', id);
+      return {id};
     });
-    res.status(201).json({ id });
+    res.status(result.status).json(result.body);
   }));
 
   app.get('/api/leave/encashment', auth, can('leave.read'), wrap(async (req, res) => {
@@ -198,8 +205,7 @@ export function registerLeaveAndPayrollEnhancements(app, { db, auth, can, wrap, 
 
   app.post('/api/leave/encashment/:id/decision', auth, can('leave.admin'), wrap(async (req, res) => {
     const d = z.object({ decision: z.enum(['Approved', 'Rejected']), reason: text(1, 500) }).parse(req.body);
-    await requestScopedDb(db,req.user).transaction(async q => {
-      await q('UPDATE companies SET name=name WHERE id=?', [req.user.company_id]);
+    await runLeaveWrite({db, req, action:`encashment:decision:${req.params.id}`, payload:d, status:204}, async q => {
       const c = req.user.company_id;
       const rows = await q('SELECT * FROM leave_encashment_requests WHERE id=? AND company_id=?', [req.params.id, c]);
       if (!rows.length) throw fail('Encashment request not found.', 404);

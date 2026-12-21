@@ -5,6 +5,7 @@
 // No production external anchor provider is configured in this repository yet.
 const HEX64_RE = /^[0-9a-f]{64}$/i;
 const DISALLOWED_SOURCES = new Set(['mssql', 'database', 'db', 'local-db', 'inattend', 'app-db', 'sqlserver']);
+const authenticatedEvidence = Symbol('authenticated anchor evidence');
 export const DEFAULT_MAX_ANCHOR_AGE_MS = 24 * 60 * 60 * 1000;
 
 export function parseAnchorEvidence({ rawJson = '', envHash = '', nowMs = Date.now(), maxAgeMs = DEFAULT_MAX_ANCHOR_AGE_MS } = {}) {
@@ -57,6 +58,7 @@ export function parseAnchorEvidence({ rawJson = '', envHash = '', nowMs = Date.n
 export function verifyAnchorAgainstAttestation(anchor, att, { expectedTarget = null } = {}) {
   if (!anchor?.ok) return { ok: false, provenanceVerified: false, reason: anchor?.reason || 'Anchor evidence invalid.' };
   if (!att?.ok) return { ok: false, provenanceVerified: false, reason: att?.reason || 'Attestation invalid.' };
+  if (!['self_declared_record','env_hash_only','authenticated_adapter'].includes(anchor.mode)) return { ok: false, provenanceVerified: false, reason: 'Unknown anchor evidence mode.' };
   if (typeof att.entryHash !== 'string' || !HEX64_RE.test(att.entryHash) || typeof anchor.entryHash !== 'string' || !HEX64_RE.test(anchor.entryHash) || att.entryHash.toLowerCase() !== anchor.entryHash.toLowerCase()) {
     return { ok: false, provenanceVerified: false, reason: 'External anchor entryHash mismatch (possible privileged rewrite or unanchored head).' };
   }
@@ -71,7 +73,7 @@ export function verifyAnchorAgainstAttestation(anchor, att, { expectedTarget = n
       if (expectedTarget.databaseName && anchor.target.databaseName !== expectedTarget.databaseName) return { ok: false, provenanceVerified: false, reason: 'Anchor databaseName does not match target database.' };
     }
   }
-  if (anchor.provenanceVerified !== true) {
+  if (anchor.mode !== 'authenticated_adapter' || anchor.provenanceVerified !== true || anchor[authenticatedEvidence] !== true) {
     return {
       ok: true,
       mode: anchor.mode,
@@ -101,7 +103,7 @@ export async function verifyAnchorWithAdapter({ adapter, att, expectedTarget = n
     const parsed = parseAnchorEvidence({ rawJson: JSON.stringify(res.record), nowMs, maxAgeMs });
     if (!parsed.ok) return parsed;
     if (expectedTarget && !parsed.target) return { ok: false, provenanceVerified: false, reason: 'Authenticated anchor is missing installation target binding.' };
-    return verifyAnchorAgainstAttestation({ ...parsed, mode: 'authenticated_adapter', provenanceVerified: true }, att, { expectedTarget });
+    return verifyAnchorAgainstAttestation({ ...parsed, mode: 'authenticated_adapter', provenanceVerified: true, [authenticatedEvidence]: true }, att, { expectedTarget });
   } catch (err) {
     return { ok: false, provenanceVerified: false, reason: `External anchor store error: ${err.message}` };
   }

@@ -82,7 +82,7 @@ type NotificationSummary={notices:Notice[];badges:Record<string,number>};
 
 function App(){
  const [identity,setIdentity]=useState<Identity|null>(null);
- const [status,setStatus]=useState<{setupRequired:boolean;setupRecoveryRequired?:boolean;setupEnabled:boolean;dbProvider?:string;previewData?:boolean;previewLoginEnabled?:boolean;activeCompany?:{id:string;name:string;branding?:CompanyBranding}|null}|null>(null);
+ const [status,setStatus]=useState<{setupRequired:boolean;setupRecoveryRequired?:boolean;setupEnabled:boolean;dbProvider?:string;setupProviderReady?:boolean;previewData?:boolean;previewLoginEnabled?:boolean;activeCompany?:{id:string;name:string;branding?:CompanyBranding}|null}|null>(null);
  const [error,setError]=useState('');
  const [authNotice,setAuthNotice]=useState('');
  const [loading,setLoading]=useState(true);
@@ -101,7 +101,7 @@ function App(){
   setError('');
   setActiveCompany(storedCompany());
   try{
-   const s=await api<{setupRequired:boolean;setupRecoveryRequired?:boolean;setupEnabled:boolean;dbProvider?:string;previewData?:boolean;previewLoginEnabled?:boolean;activeCompany?:{id:string;name:string;branding?:CompanyBranding}|null}>('/status');
+   const s=await api<{setupRequired:boolean;setupRecoveryRequired?:boolean;setupEnabled:boolean;dbProvider?:string;setupProviderReady?:boolean;previewData?:boolean;previewLoginEnabled?:boolean;activeCompany?:{id:string;name:string;branding?:CompanyBranding}|null}>('/status');
    setStatus(s);
    if(!s.setupRequired&&!s.setupRecoveryRequired){
     const readMe=async()=>{const me=await api<Identity>('/session/bootstrap');return me&&me.user&&me.company?me:null};
@@ -247,7 +247,7 @@ function App(){
 
  if(loading)return <><div className="center" role="status">Connecting to InAttend…</div><ToastViewport/></>;
  if(error)return <><div className="center"><div className="alert error" role="alert">API unavailable: {error}</div><button className="button" onClick={()=>void loadIdentity()}>Retry</button></div><ToastViewport/></>;
- if(!identity)return <><Auth setupRequired={!!status?.setupRequired} setupRecoveryRequired={!!status?.setupRecoveryRequired} setupEnabled={!!status?.setupEnabled} dbProvider={status?.dbProvider} previewData={!!status?.previewLoginEnabled} activeCompany={status?.activeCompany} notice={authNotice} onLogin={()=>{try{for(let i=sessionStorage.length-1;i>=0;i--){const k=sessionStorage.key(i);if(k&&(k.startsWith('inattend.attention.dismissed.')||k.startsWith('inattend.attention.shown.')))sessionStorage.removeItem(k)}}catch{}void loadIdentity(true)}}/><ToastViewport/></>;
+ if(!identity)return <><Auth setupRequired={!!status?.setupRequired} setupRecoveryRequired={!!status?.setupRecoveryRequired} setupEnabled={!!status?.setupEnabled} dbProvider={status?.dbProvider} setupProviderReady={status?.setupProviderReady} previewData={!!status?.previewLoginEnabled} activeCompany={status?.activeCompany} notice={authNotice} onLogin={()=>{try{for(let i=sessionStorage.length-1;i>=0;i--){const k=sessionStorage.key(i);if(k&&(k.startsWith('inattend.attention.dismissed.')||k.startsWith('inattend.attention.shown.')))sessionStorage.removeItem(k)}}catch{}void loadIdentity(true)}}/><ToastViewport/></>;
  if(identity.user.mfaEnforcementRequired){
   return <><div className="center" style={{padding:24}}>
    <div style={{width:'min(560px, 100%)',display:'flex',flexDirection:'column',gap:14}}>

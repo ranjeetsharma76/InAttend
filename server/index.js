@@ -11,8 +11,14 @@ import { startBackgroundMaintenanceScheduler } from './scheduler.js';
 import { startDigestScheduler } from './modules/digest/configRoutes.js';
 import { assertProductionVaultKey } from './crypto-vault.js';
 import { startIntegrationScheduler } from './modules/integrations/sftpSyncEngine.js';
-import {bootstrapCount,discover,readSetupState} from './bootstrap-discovery.js';
+import {bootstrapCount,discover} from './bootstrap-discovery.js';
 import {assertProductionTenantRouting} from './db-trusted-tenant.js';
+import {assertMssqlStandaloneConfig,mssqlStandaloneMode} from './deployment-mode.js';
+import {assertMssqlRuntimeIdentity} from './db-runtime-security.js';
+import {assertCompanyDatabaseStartupClosed} from './mssql-company-startup.js';
+import {assertSingleOrgStartupClosed} from './mssql-single-org-startup.js';
+import {openSingleOrgRuntime} from './mssql-single-org-runtime.js';
+import {readMssqlStartupState} from './mssql-startup-state.js';
 
 function readCliArg(flag) {
   const idx = process.argv.indexOf(flag);
@@ -89,9 +95,16 @@ function responseCompression(req, res, next) {
   next();
 }
 
+assertCompanyDatabaseStartupClosed();
+assertSingleOrgStartupClosed();
 assertProductionVaultKey();
-assertProductionTenantRouting({ production: process.env.NODE_ENV === 'production', provider: process.env.DB_PROVIDER || 'sqlite', trustedTenantRouting: process.env.INATTEND_TRUSTED_TENANT_ROUTING === '1' });
-const db = await openDatabase({
+const mssqlStandalone = mssqlStandaloneMode();
+const singleOrg = process.env.INATTEND_MSSQL_SINGLE_ORG === '1';
+if (!singleOrg) {
+  assertMssqlStandaloneConfig({ provider: process.env.DB_PROVIDER || 'sqlite', standalone: mssqlStandalone, trustedTenantRouting: process.env.INATTEND_TRUSTED_TENANT_ROUTING === '1', companyConnections: process.env.INATTEND_COMPANY_DB_URLS });
+  assertProductionTenantRouting({ production: process.env.NODE_ENV === 'production', provider: process.env.DB_PROVIDER || 'sqlite', trustedTenantRouting: process.env.INATTEND_TRUSTED_TENANT_ROUTING === '1', standalone: mssqlStandalone });
+}
+const db = singleOrg ? await openSingleOrgRuntime() : await openDatabase({
   provider: process.env.DB_PROVIDER || 'sqlite',
   url: process.env.DATABASE_URL,
   sqlitePath: process.env.SQLITE_PATH || '.data/inattend.db',
@@ -101,21 +114,16 @@ const db = await openDatabase({
   // Network database runtime identities verify schema only; migrations use a separate command.
   schemaMode: startupSchemaMode({provider:process.env.DB_PROVIDER||'sqlite',production:process.env.NODE_ENV==='production',requested:process.env.INATTEND_SCHEMA_MODE}),
 });
+if(db.provider==='mssql'){
+  try{await assertMssqlRuntimeIdentity(db.query)}catch(error){await db.close();throw error}
+}
 
 const setupKey = process.env.INATTEND_SETUP_KEY || '';
 const production = process.env.NODE_ENV === 'production';
 let userCount;
 if (db.provider === 'mssql') {
-  const setupState = await readSetupState(db);
+  const setupState = await readMssqlStartupState(db,{production,setupKey});
   userCount = setupState.userCount;
-  if (production && setupState.setupRecoveryRequired) {
-    await db.close();
-    throw new Error('Existing organization or tenant data requires administrator recovery before setup.');
-  }
-  if (production && !setupState.activeSystemAdminCount && (userCount > 0 || setupKey.length < 32)) {
-    await db.close();
-    throw new Error('Production requires an active company-wide System Administrator, or an empty database and INATTEND_SETUP_KEY of at least 32 characters for initial setup.');
-  }
 } else {
   userCount = await bootstrapCount(db,'userCount');
   if (production) {
@@ -143,7 +151,7 @@ const devOrigins = !production
       `http://[::1]:${p}`,
     ])
   : undefined;
-const app = createApp(db, { setupKey, previewData, ...(devOrigins ? { allowedOrigins: devOrigins } : {}) });
+const app = createApp(db, { setupKey, previewData, mssqlStandalone, ...(devOrigins ? { allowedOrigins: devOrigins } : {}) });
 const stopAlertScheduler = startBackgroundAlertScheduler(db);
 const stopMaintenanceScheduler = startBackgroundMaintenanceScheduler(db);
 const stopIntegrationScheduler = startIntegrationScheduler(db);
@@ -198,6 +206,7 @@ const port = (Number.isFinite(cliPort) && cliPort > 0 ? cliPort : Number(process
 const host = readCliArg('--host') || process.env.HOST || '0.0.0.0';
 const server = rootApp.listen(port, host, () => {
   console.log(`InAttend server listening at http://${host}:${port}`);
+  if (db.provider === 'mssql') console.log(`InAttend database: SQL Server (${mssqlStandalone ? 'standalone mode' : db.trustedTenantRouting ? 'trusted tenant routing' : 'default mode'}, schema v${db.schemaVersion}).`);
 });
 
 let shuttingDown = false;

@@ -30,7 +30,7 @@ const result=await runP0Attempt({names,server,intentPath,minFreeBytes:192*1024*1
    INSERT dbo.inattend_company_tenants(company_id,tenant_id,approved_by,approved_at) VALUES(N'ca',N'ca',N'fixture',N'2026-01-01T00:00:00Z'),(N'cb',N'cb',N'fixture',N'2026-01-01T00:00:00Z');
    INSERT dbo.tenant_module_flags(id,tenant_id,company_id,module_key,is_entitled,is_enabled,row_version,updated_at) VALUES(N'fa',N'ca',NULL,N'MOD_A',1,1,1,N'2026-01-01T00:00:00.123456Z'),(N'fb',N'cb',NULL,N'MOD_B',1,1,1,N'2026-01-01T00:00:00.654321Z');
    GRANT EXECUTE ON dbo.inattend_fm_v2_backfill_copy TO [${names.bootstrap}];
-   GRANT EXECUTE ON dbo.inattend_fm_v6_operator_rollback TO [${names.bootstrap}];`);
+   GRANT EXECUTE ON dbo.inattend_fm_v8_operator_rollback TO [${names.bootstrap}];`);
   await pool.connect();
   const db={provider:'mssql',transaction:async fn=>{
    const tx=new mssql.Transaction(pool);await tx.begin();
@@ -52,14 +52,22 @@ const result=await runP0Attempt({names,server,intentPath,minFreeBytes:192*1024*1
   const generator=mode=>buildMssqlFkCutoverSql({mode}).replace(/^\s*GO\s*$/gim,'');
   const cutover=await testCutoverCandidate({admin,pool,db,guard,operator:names.bootstrap,checkpoint:checkpoint.checkpointId});
   await admin(`UPDATE dbo.tenant_module_flags_v2 SET is_enabled=0,row_version=2,updated_at=N'2026-01-02T00:00:00.123456Z' WHERE id=N'fa';`);
-  const out=await db.transaction(q=>q('EXEC dbo.inattend_fm_v6_operator_rollback ?,?,?',[randomUUID(),checkpoint.checkpointId,'fixture']));
+  const invalid=[randomUUID()+'x',randomUUID()+' ', '{'+randomUUID()+'}',randomUUID().slice(0,35),'not-a-uuid'];
+  for(const id of invalid){
+   await assert.rejects(db.transaction(q=>q('EXEC dbo.inattend_fm_v8_operator_rollback ?,?,?',[id,checkpoint.checkpointId,'fixture'])),e=>e.number===51300);
+   await assert.rejects(db.transaction(q=>q('EXEC dbo.inattend_fm_v8_operator_rollback ?,?,?',[randomUUID(),id,'fixture'])),e=>e.number===51300);
+  }
+  await admin("CREATE CERTIFICATE p0_rollback_delegate_cert ENCRYPTION BY PASSWORD='P0-Delegate-Only-42!' WITH SUBJECT='fixture signature'; ADD SIGNATURE TO OBJECT::dbo.inattend_fm_v6_operator_rollback BY CERTIFICATE p0_rollback_delegate_cert WITH PASSWORD='P0-Delegate-Only-42!'");
+  try{await assert.rejects(db.transaction(q=>q('EXEC dbo.inattend_fm_v8_operator_rollback ?,?,?',[randomUUID(),checkpoint.checkpointId,'fixture'])),e=>e.number===51301)}
+  finally{await admin('DROP SIGNATURE FROM OBJECT::dbo.inattend_fm_v6_operator_rollback BY CERTIFICATE p0_rollback_delegate_cert; DROP CERTIFICATE p0_rollback_delegate_cert')}
+  const out=await db.transaction(q=>q('EXEC dbo.inattend_fm_v8_operator_rollback ?,?,?',[randomUUID(),checkpoint.checkpointId,'fixture']));
   assert.equal(out[0].flags_restored,1);
-  await assert.rejects(db.transaction(q=>q('EXEC dbo.inattend_fm_v6_operator_rollback ?,?,?',[randomUUID(),checkpoint.checkpointId,'fixture'])),e=>e.number===51056);
+  await assert.rejects(db.transaction(q=>q('EXEC dbo.inattend_fm_v8_operator_rollback ?,?,?',[randomUUID(),checkpoint.checkpointId,'fixture'])),e=>e.number===51056);
   await assert.rejects(rollbackNetworkFlags(db,{actorId:'fixture',reason:'fixture',maintenanceConfirmed:true,checkpointId:checkpoint.checkpointId}),/disabled/);
   await admin(generator('rollback'));
   const state=await admin(`SET NOCOUNT ON; SELECT 'A='+CONVERT(VARCHAR(5),COUNT(*)) FROM dbo.tenant_module_flags WHERE id=N'fa' AND is_enabled=0 AND row_version=2; SELECT 'B='+CONVERT(VARCHAR(5),COUNT(*)) FROM dbo.tenant_module_flags WHERE id=N'fb' AND is_enabled=1 AND row_version=1 AND updated_at=N'2026-01-01T00:00:00.654321Z'; SELECT 'EVENTS='+CONVERT(VARCHAR(5),COUNT(*)) FROM dbo.module_flag_cutover_events WHERE checkpoint_id=N'${checkpoint.checkpointId}' AND event_type=N'ROLLBACK' AND actor_id=N'${names.bootstrap}';`);
   assert.ok(state.includes('A=1')&&state.includes('B=1')&&state.includes('EVENTS=1'));
-  return {restrictedOperator:true,backfilled:2,idempotentRetry:true,checkpointRows:2,fkForwardAndRollback:true,cutover,restored:1,otherCompanyUnchanged:true,duplicateRejected:true,applicationRollbackGateClosed:true};
+  return {restrictedOperator:true,backfilled:2,idempotentRetry:true,checkpointRows:2,fkForwardAndRollback:true,cutover,malformedRollbackIdsRejected:invalid.length*2,unexpectedRollbackDelegateSignatureRejected:true,restored:1,otherCompanyUnchanged:true,duplicateRejected:true,applicationRollbackGateClosed:true};
  }finally{await pool.close()}
 }});
 await unlink(intentPath);console.log(JSON.stringify(result));

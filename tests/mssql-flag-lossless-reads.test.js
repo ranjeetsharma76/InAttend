@@ -47,7 +47,7 @@ test('SQL Server backfill dry-run projects only verified DATE columns and writes
  await assert.rejects(rollbackNetworkFlags(v2db,opts),/rollback is disabled/);
  assert.deepEqual(seen,[
   'EXEC dbo.inattend_fm_v2_backfill_copy ?',
-  'EXEC dbo.inattend_fm_v2_record_checkpoint ?, ?',
+  'EXEC dbo.inattend_fm_v8_record_checkpoint ?, ?',
  ]);
 });
 

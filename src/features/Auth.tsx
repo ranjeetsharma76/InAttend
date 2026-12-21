@@ -46,7 +46,7 @@ function readRememberedUsername(){
   try{return localStorage.getItem(REMEMBER_KEY)||''}catch{return ''}
 }
 
-export function Auth({setupRequired,setupRecoveryRequired=false,setupEnabled,dbProvider,previewData,activeCompany,notice,onLogin}:{setupRequired:boolean;setupRecoveryRequired?:boolean;setupEnabled:boolean;dbProvider?:string;previewData?:boolean;activeCompany?:{id:string;name:string;branding?:CompanyBranding}|null;notice?:string;onLogin:()=>void}){
+export function Auth({setupRequired,setupRecoveryRequired=false,setupEnabled,dbProvider,setupProviderReady,previewData,activeCompany,notice,onLogin}:{setupRequired:boolean;setupRecoveryRequired?:boolean;setupEnabled:boolean;dbProvider?:string;setupProviderReady?:boolean;previewData?:boolean;activeCompany?:{id:string;name:string;branding?:CompanyBranding}|null;notice?:string;onLogin:()=>void}){
   const initialRemembered=readRememberedUsername();
   const [username,setUsername]=useState(initialRemembered);
   const [password,setPassword]=useState('');
@@ -296,7 +296,7 @@ export function Auth({setupRequired,setupRecoveryRequired=false,setupEnabled,dbP
             </button>
           </div>
         </form>
-        :setupRequired?<SetupWizard setupEnabled={setupEnabled} dbProvider={dbProvider} onComplete={onLogin}/>
+        :setupRequired?<SetupWizard setupEnabled={setupEnabled} dbProvider={dbProvider} setupProviderReady={setupProviderReady} onComplete={onLogin}/>
         :<form onSubmit={submit} className="auth-fields">
           {setupRequired&&<>
             <label>Setup key<input name="setupKey" type="password" required autoComplete="off"/></label>

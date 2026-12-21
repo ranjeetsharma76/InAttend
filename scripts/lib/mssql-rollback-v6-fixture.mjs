@@ -14,12 +14,12 @@ export async function verifyV6Candidate({run,change,operator,operatorGuard,opera
   LOWER(CONVERT(VARCHAR(64),HASHBYTES('SHA2_256',OBJECT_DEFINITION(OBJECT_ID(N'dbo.inattend_fm_v6_execute_rollback'))),2)) body_hash,
   LOWER(CONVERT(VARCHAR(64),HASHBYTES('SHA2_256',OBJECT_DEFINITION(OBJECT_ID(N'dbo.inattend_fm_v6_operator_rollback'))),2)) operator_hash`);
  assert.deepEqual(signer,{signatures:1,operator_signature:1,binding:1,body_hash:EXPECTED_FLAG_MAINT_V6_PROC_SHA256,operator_hash:EXPECTED_FLAG_MAINT_V6_OPERATOR_SHA256});
- await change(`GRANT EXECUTE ON OBJECT::dbo.inattend_fm_v6_operator_rollback TO [${operatorName}];`);
+ await change(`GRANT EXECUTE ON OBJECT::dbo.inattend_fm_v8_operator_rollback TO [${operatorName}];`);
  await assert.rejects(operator.request().query(`${operatorGuard}\nEXEC dbo.inattend_fm_v6_execute_rollback N'66666666-6666-4666-8666-666666666666',N'44444444-4444-4444-8444-444444444444',N'fixture'`),error=>error.number===229);
  const attempt=async checkpoint=>{
   const tx=new mssql.Transaction(operator);await tx.begin();
   try{const req=new mssql.Request(tx).input('event',randomUUID()).input('checkpoint',checkpoint);
-   const rows=(await req.query(`${operatorGuard}\nEXEC dbo.inattend_fm_v6_operator_rollback @event,@checkpoint,N'fixture'`)).recordset;
+   const rows=(await req.query(`${operatorGuard}\nEXEC dbo.inattend_fm_v8_operator_rollback @event,@checkpoint,N'fixture'`)).recordset;
    await tx.rollback();return rows;
   }catch(error){try{await tx.rollback()}catch{}throw error;}
  };
@@ -39,12 +39,17 @@ export async function verifyV6Candidate({run,change,operator,operatorGuard,opera
   UPDATE dbo.tenant_module_flags_v2 SET row_version=1 WHERE id=N'synthetic-flag';`);
  await assert.rejects(attempt(checkpoint),error=>error.number===51058);
  await change("UPDATE dbo.tenant_module_flags_v2 SET row_version=2 WHERE id=N'synthetic-flag';");
+ await change("EXEC(N'CREATE TRIGGER dbo.p0_rollback_event_failure ON dbo.module_flag_cutover_events AFTER INSERT AS THROW 51230, ''fixture failure'', 1');");
+ try{
+  const failed=await change(`SET NOCOUNT ON; SET XACT_ABORT OFF; DECLARE @code int=0,@state int=0; BEGIN TRY BEGIN TRANSACTION; EXECUTE AS USER=N'${operatorName}'; EXEC dbo.inattend_fm_v8_operator_rollback N'${randomUUID()}',N'${checkpoint}',N'fixture'; REVERT; COMMIT; END TRY BEGIN CATCH SET @code=ERROR_NUMBER(); SET @state=XACT_STATE(); IF @@TRANCOUNT>0 ROLLBACK; IF USER_NAME()=N'${operatorName}' REVERT; END CATCH; SELECT 'CODE='+CONVERT(varchar(10),@code); SELECT 'STATE='+CONVERT(varchar(10),@state); SELECT 'ORIGINAL='+CONVERT(varchar(10),COUNT(*)) FROM dbo.tenant_module_flags WHERE id=N'synthetic-flag' AND is_enabled=1 AND row_version=1; SELECT 'EVENTS='+CONVERT(varchar(10),COUNT(*)) FROM dbo.module_flag_cutover_events WHERE checkpoint_id=N'${checkpoint}' AND event_type=N'ROLLBACK';`);
+  assert.ok(failed.includes('CODE=51230') && (failed.includes('STATE=-1') || failed.includes('STATE=0')) && failed.includes('ORIGINAL=1') && failed.includes('EVENTS=0'),'failed rollback audit insert must leave no committable partial transaction');
+ }finally{await change('DROP TRIGGER dbo.p0_rollback_event_failure');}
  assert.equal((await attempt(checkpoint))[0].flags_restored,1);
  await change(`INSERT dbo.tenant_module_flags_v2(id,tenant_id,company_id,module_key,is_entitled,is_enabled,mode_code,effective_from,disabled_reason,row_version,updated_by,updated_at)
   VALUES(REPLICATE(N'x',64)+N' ',N'synthetic-t',NULL,N'LONG_FIXTURE',1,1,NULL,NULL,NULL,1,NULL,N'2026-01-01T00:00:00Z');`);
  try{await assert.rejects(attempt(checkpoint),error=>error.number===51058);}
  finally{await change("DELETE FROM dbo.tenant_module_flags_v2 WHERE module_key=N'LONG_FIXTURE';");}
- return {deniedByDefault:true,operatorGrantedOnlyInFixture:true,directV6StillDenied:true,signature:true,missingDatabaseMetadataRejected:true,malformedCheckpointsRejected:4,crossSchemaRlsRejected:true,versionRegressionRejected:true,oversizedTrailingSpaceIdRejected:true,validRollbackAccepted:true};
+ return {deniedByDefault:true,operatorGrantedOnlyInFixture:true,directV6StillDenied:true,signature:true,missingDatabaseMetadataRejected:true,malformedCheckpointsRejected:4,crossSchemaRlsRejected:true,versionRegressionRejected:true,failedAuditCannotCommitPartialRollback:true,oversizedTrailingSpaceIdRejected:true,validRollbackAccepted:true};
 }
 
 export async function verifyV6Race({change,operator,operatorGuard}){
@@ -55,7 +60,7 @@ export async function verifyV6Race({change,operator,operatorGuard}){
  const attempt=async()=>{
   const tx=new mssql.Transaction(operator);await tx.begin();
   try{const req=new mssql.Request(tx).input('event',randomUUID()).input('checkpoint',checkpoint);
-   const rows=(await req.query(`${operatorGuard}\nEXEC dbo.inattend_fm_v6_operator_rollback @event,@checkpoint,N'fixture'`)).recordset;
+   const rows=(await req.query(`${operatorGuard}\nEXEC dbo.inattend_fm_v8_operator_rollback @event,@checkpoint,N'fixture'`)).recordset;
    await tx.commit();return rows;
   }catch(error){try{await tx.rollback()}catch{}throw error;}
  };

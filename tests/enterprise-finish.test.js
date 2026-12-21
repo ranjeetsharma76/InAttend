@@ -212,6 +212,8 @@ test('leave proration, comp-off vs overtime exclusion, encashment, payroll overv
   await db.query('INSERT INTO punches(id,company_id,employee_id,occurred_at,direction,source,work_mode,created_at) VALUES(?,?,?,?,?,?,?,?)', [randomUUID(), companyId, vetId, punchIn, 'IN', 'device', 'office', now]);
   await db.query('INSERT INTO punches(id,company_id,employee_id,occurred_at,direction,source,work_mode,created_at) VALUES(?,?,?,?,?,?,?,?)', [randomUUID(), companyId, vetId, punchOut, 'OUT', 'device', 'office', now]);
 
+  assert.equal((await req('/api/self/comp-off', 'POST', { workDate: '2026-01-19', rosterId: rId, hoursWorked: 8, creditDays: 1, reason: 'Wrong date' }, emp)).status, 400);
+  assert.equal((await req('/api/self/comp-off', 'POST', { workDate: '2026-02-30', hoursWorked: 8, creditDays: 1, reason: 'Invalid date' }, emp)).status, 400);
   const coRes = await req('/api/self/comp-off', 'POST', { workDate: '2026-01-18', rosterId: rId, hoursWorked: 8, creditDays: 1, reason: 'Sunday release' }, emp);
   assert.equal(coRes.status, 201);
   const coId = (await coRes.json()).id;

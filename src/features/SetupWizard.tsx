@@ -3,7 +3,7 @@ import {api} from '../api';
 
 const steps=['Database','Organization','Administrator','Review'] as const;
 
-export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:boolean;dbProvider?:string;onComplete:()=>void}){
+export function SetupWizard({setupEnabled,dbProvider,setupProviderReady,onComplete}:{setupEnabled:boolean;dbProvider?:string;setupProviderReady?:boolean;onComplete:()=>void}){
   const [step,setStep]=useState(0);
   const [database,setDatabase]=useState(dbProvider==='mssql'?'mssql':'sqlite');
   const [companyName,setCompanyName]=useState('');
@@ -15,8 +15,11 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
 
+  // Guided setup remains SQLite-only even if an older server advertises readiness.
+  const mssqlReady=false;
   const serverReady=dbProvider==='sqlite';
-  const selectedReady=database==='sqlite'&&serverReady;
+  const selectedReady=database===dbProvider&&serverReady;
+  const databaseLabel=dbProvider==='mssql'?'Microsoft SQL Server (server configured)':'SQLite (server configured)';
   async function submit(event:FormEvent<HTMLFormElement>){
     event.preventDefault();
     setError('');
@@ -46,10 +49,10 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
       <p>Database connections are configured on the server before setup. Choosing an option here does not change that configuration or migrate data.</p>
       <label>Database option<select value={database} onChange={e=>setDatabase(e.target.value)}>
         <option value="sqlite">SQLite — local setup</option>
-        <option value="mssql">Microsoft SQL Server — not yet available</option>
+        <option value="mssql">{mssqlReady?'Microsoft SQL Server — server configured':'Microsoft SQL Server — not yet available'}</option>
         <option value="postgres">PostgreSQL — not yet available</option>
       </select></label>
-      {database==='sqlite'&&dbProvider==='sqlite'?<p className="setup-note">The server is connected to SQLite. Use a new, empty database, configure its location and a setup key on the server, and keep backups in a protected location.</p>:<div className="setup-note" role="status">
+      {database==='mssql'&&mssqlReady?<p className="setup-note">The server is connected to Microsoft SQL Server in standalone mode and the database schema is in place. Use a new, empty database, keep the setup key on the server, and configure SQL Server backups before entering real data. Database passwords are never entered in the browser.</p>:database==='sqlite'&&dbProvider==='sqlite'?<p className="setup-note">The server is connected to SQLite. Use a new, empty database, configure its location and a setup key on the server, and keep backups in a protected location.</p>:<div className="setup-note" role="status">
         <p>This guided setup currently requires a server configured with SQLite. Network database setup requires additional bootstrap, least-privilege, and isolation verification. No database configuration will be changed here.</p>
         {database==='mssql'&&<ul>
           <li>Configure SQL Server credentials server-side only (SQL Login with <code>Encrypt=true</code> and a CA-trusted certificate in production). Never enter database passwords in the browser.</li>
@@ -76,7 +79,7 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
     {step===3&&<>
       <h3>Review and create</h3>
       <p>Confirm the details, then enter the setup key configured on the server. A main site and administrator roles will be created with your organization.</p>
-      <dl className="setup-summary"><div><dt>Database</dt><dd>SQLite (server configured)</dd></div><div><dt>Organization</dt><dd>{companyName}</dd></div><div><dt>Administrator</dt><dd>{displayName} ({username})</dd></div></dl>
+      <dl className="setup-summary"><div><dt>Database</dt><dd>{databaseLabel}</dd></div><div><dt>Organization</dt><dd>{companyName}</dd></div><div><dt>Administrator</dt><dd>{displayName} ({username})</dd></div></dl>
       <label>Setup key<input type="password" value={setupKey} onChange={e=>setSetupKey(e.target.value)} required autoComplete="off"/></label>
       <p className="setup-note">After setup, sign in and complete organization settings. Remove the setup key from the server environment and restart when appropriate.</p>
     </>}

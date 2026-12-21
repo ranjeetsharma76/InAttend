@@ -171,6 +171,10 @@ test('parseAnchorEvidence never claims provenanceVerified and verifyAnchorWithAd
   assert.equal(selfDecl.ok, true);
   assert.equal(selfDecl.provenanceVerified, false);
   assert.equal(verifyAnchorAgainstAttestation(selfDecl, att, { expectedTarget: target }).provenanceVerified, false);
+  for(const mode of ['self_declared_record','env_hash_only','authenticated_adapter','unknown']){
+    const forged={...selfDecl,mode,provenanceVerified:true};
+    assert.equal(verifyAnchorAgainstAttestation(forged,att,{expectedTarget:target}).provenanceVerified,false);
+  }
   // Stale & future-dated updatedAt rejected
   assert.equal(parseAnchorEvidence({ rawJson: JSON.stringify({ ...record, updatedAt: '2026-12-17T11:00:00.000Z' }), nowMs }).ok, false);
   assert.equal(parseAnchorEvidence({ rawJson: JSON.stringify({ ...record, updatedAt: '2026-12-20T11:00:00.000Z' }), nowMs }).ok, false);

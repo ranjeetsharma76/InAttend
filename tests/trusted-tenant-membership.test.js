@@ -10,7 +10,7 @@ const tenant='22222222-2222-4222-8222-222222222222';
 test('production SQL Server requires explicitly enabled trusted tenant routing',()=>{
  assert.throws(()=>assertProductionTenantRouting({production:true,provider:'mssql',trustedTenantRouting:false}),/requires trusted tenant routing/);
  assert.doesNotThrow(()=>assertProductionTenantRouting({production:true,provider:'mssql',trustedTenantRouting:true}));
- assert.doesNotThrow(()=>assertProductionTenantRouting({production:false,provider:'mssql',trustedTenantRouting:false}));
+ assert.throws(()=>assertProductionTenantRouting({production:false,provider:'mssql',trustedTenantRouting:false}),/requires trusted tenant routing/);
  assert.doesNotThrow(()=>assertProductionTenantRouting({production:true,provider:'sqlite',trustedTenantRouting:false}));
 });
 

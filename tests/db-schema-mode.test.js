@@ -6,7 +6,7 @@ import {openDatabase} from '../server/database.js';
 test('development can request read-only startup without weakening production',()=>{
  assert.equal(startupSchemaMode({provider:'mssql',production:false,requested:'verify'}),'verify');
  assert.equal(startupSchemaMode({provider:'mssql',production:true,requested:'migrate'}),'verify');
- assert.equal(startupSchemaMode({provider:'mssql',production:false}),'migrate');
+ assert.equal(startupSchemaMode({provider:'mssql',production:false}),'verify');
  assert.throws(()=>startupSchemaMode({provider:'mssql',production:false,requested:'unknown'}),/Invalid/);
 });
 

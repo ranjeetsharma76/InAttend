@@ -55,6 +55,18 @@ export async function resolveAccess(db,req,user){
     companies=verified;
     if(!companies.includes(active))throw fail('You do not have access to that company.',403);
   }
+  if(db.verifyCompanyMembership!==undefined){
+    if(typeof db.verifyCompanyMembership!=='function')throw new Error('Company membership verification is unavailable.');
+    const verified=[];
+    for(const company of companies){
+      if(company===home){verified.push(company);continue}
+      const result=await db.verifyCompanyMembership({id:user.id,company_id:company,companies,...(tenantId?{tenant_id:tenantId}:{})});
+      if(result!==true&&result!==false)throw new Error('Company membership verification is invalid.');
+      if(result)verified.push(company);
+    }
+    companies=verified;
+    if(!companies.includes(active))throw fail('You do not have access to that company.',403);
+  }
   const {grants,sitePermissions}=await db.scopedTransaction({company_id:active,companies,...(tenantId?{tenant_id:tenantId}:{})},async q=>{
     const grants=await q('SELECT role,site_id FROM role_assignments WHERE user_id=? AND company_id=?',[user.id,active]);
     const sitePermissions={};
@@ -75,7 +87,7 @@ export const can=(...needed)=>(req,res,next)=>needed.some(p=>req.user.permission
 // continue to require a company-wide grant, so a restricted role cannot leak other sites.
 export const canAtSite=(...needed)=>(req,res,next)=>{if(needed.some(p=>req.user.permissions.includes(p))){req.siteScope=null;return next()}const ids=[...new Set(needed.flatMap(p=>req.user.sitePermissions?.[p]||[]))];if(!ids.length)return res.status(403).json({error:'Not permitted.'});if(req.app.locals.dbProvider!=='sqlite')return res.status(409).json({error:'Site-scoped access requires the verified SQLite provider.'});req.siteScope=ids;next()};
 // Explicitly verified site-scoped READ middleware (live SQL Server 2022 matrix passed 20/20).
-// Keep `canAtSite` strictly SQLite-only for all writes, payroll, and device routes.
+// `canAtSite` writes remain SQLite-only until SQL Server write paths are verified.
 export const canAtSiteRead=(...needed)=>(req,res,next)=>{if(needed.some(p=>req.user.permissions.includes(p))){req.siteScope=null;return next()}const ids=[...new Set(needed.flatMap(p=>req.user.sitePermissions?.[p]||[]))];if(!ids.length)return res.status(403).json({error:'Not permitted.'});if(!['sqlite','mssql'].includes(req.app.locals.dbProvider))return res.status(409).json({error:'Site-scoped read access requires a verified provider.'});req.siteScope=ids;next()};
 
 export function registerAccess(app,{db,auth,wrap,audit}){
@@ -109,7 +121,7 @@ export function registerAccess(app,{db,auth,wrap,audit}){
       // Serialize role revocations for a company so concurrent requests cannot remove its last administrator.
       await q('UPDATE companies SET name=name WHERE id=?',[req.user.company_id]);
       if(d.role==='system_admin'){const rest=await q('SELECT user_id FROM role_assignments WHERE company_id=? AND role=? AND user_id<>?',[req.user.company_id,'system_admin',d.userId]);if(!rest.length)throw fail('At least one System Administrator must remain.',409)}
-      if(db.provider==='mssql')await q('EXEC dbo.inattend_revoke_role_assignment ?, ?, ?',[d.userId,req.user.company_id,d.role]);
+      if(db.provider==='mssql')await q('EXEC dbo.inattend_scoped_revoke_role_assignment ?, ?, ?',[d.userId,req.user.company_id,d.role]);
       else await q('DELETE FROM role_assignments WHERE user_id=? AND company_id=? AND role=?',[d.userId,req.user.company_id,d.role]);
       await audit(q,req.user,`role.revoked.${d.role}`,d.userId);
     });

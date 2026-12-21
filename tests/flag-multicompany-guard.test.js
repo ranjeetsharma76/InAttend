@@ -64,7 +64,7 @@ test('network wrappers enforce the same guard without a network database',async(
    await assert.rejects(rollbackNetworkFlags(v2db,options),/rollback is disabled/);
    assert.deepEqual(calls,[
     'EXEC dbo.inattend_fm_v2_backfill_copy ?',
-    'EXEC dbo.inattend_fm_v2_record_checkpoint ?, ?',
+    'EXEC dbo.inattend_fm_v8_record_checkpoint ?, ?',
    ]);
   }
   assert.deepEqual(f.writes,[]);

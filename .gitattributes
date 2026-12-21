@@ -1,0 +1,6 @@
+# SQL Server verifies exact OBJECT_DEFINITION hashes from this migration.
+/migrations/mssql/0109_flag_cutover_v7.sql text eol=lf
+/scripts/lib/mssql-flag-checkpoint-candidate.sql text eol=lf
+/scripts/lib/mssql-flag-cutover-event-candidate.sql text eol=lf
+/migrations/mssql/0110_flag_operator_uuid_guard.sql text eol=lf
+/migrations/mssql/0111_flag_cutover_fk_guard.sql text eol=lf

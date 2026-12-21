@@ -6,7 +6,7 @@ import {wrapMssqlFlagRw} from './mssqlFlagRwAdapter.js';
 
 // SQL Server only until PostgreSQL has been exercised live. A checkpoint is
 // not itself a cutover, and rollback requires an independently recorded event.
-// Writes use migration 0103 server-authoritative SPVC-signed procedures; actor
+// Checkpoints use migration 0109 server-authoritative SPVC-signed validation; actor
 // attribution is derived from ORIGINAL_LOGIN() inside SQL Server.
 function validate(db,{actorId,reason,maintenanceConfirmed}){
  if(db.provider!=='mssql')throw new Error('Network checkpoint writes are verified only for SQL Server.');
@@ -18,7 +18,7 @@ export async function createNetworkFlagCheckpoint(db,options={}){
  validate(db,options);
  const checkpointId=randomUUID();
  return db.transaction(async q=>{
-  const rows=await q('EXEC dbo.inattend_fm_v2_record_checkpoint ?, ?',[checkpointId,String(options.reason)]);
+  const rows=await q('EXEC dbo.inattend_fm_v8_record_checkpoint ?, ?',[checkpointId,String(options.reason)]);
   const r=rows?.[0];
   if(!r)throw new Error('Checkpoint procedure returned no result.');
   return {checkpointId:r.checkpoint_id,flags:Number(r.flags),companies:Number(r.companies)};

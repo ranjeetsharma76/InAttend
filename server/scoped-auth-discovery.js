@@ -44,7 +44,9 @@ export async function discoverScopedAuth(db, operation, args = []) {
  const results=[];
  for(const company of ids){
   const identity=await discoveredCompanyIdentity(db,company);
-  const rows=await db.scopedTransaction(identity,q=>q(spec.sql,[...args,company]));
+  const transaction=db.scopedDiscoveryTransaction === undefined ? db.scopedTransaction : db.scopedDiscoveryTransaction;
+  if(typeof transaction!=='function')throw new Error('Scoped discovery transaction is unavailable.');
+  const rows=await transaction.call(db,identity,q=>q(spec.sql,[...args,company]),operation);
   if(!Array.isArray(rows)||rows.some(row=>typeof row?.company_id!=='string'||row.company_id.toLowerCase()!==company.toLowerCase()||(spec.requireId&&(typeof row.id!=='string'||!row.id))))
    throw new Error('Scoped discovery returned an invalid company identity.');
   results.push(...rows);

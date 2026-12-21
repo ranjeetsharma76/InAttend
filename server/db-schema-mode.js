@@ -1,7 +1,7 @@
 // Production network databases can never opt back into startup migrations.
 export function startupSchemaMode({provider,production,requested}){
  if(requested!==undefined&&requested!==''&&!['migrate','verify'].includes(requested))throw new Error('Invalid startup schema mode.');
- if(production&&['postgres','mssql'].includes(provider))return 'verify';
+ if(provider==='mssql'||(production&&provider==='postgres'))return 'verify';
  return requested||'migrate';
 }
 

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {inspectFlagV6Signer} from '../scripts/lib/mssql-flag-v6-health.mjs';
 import {createHash} from 'node:crypto';
 import {flagMaintRollbackV6Migration,preflightFlagMaintRollbackV6,EXPECTED_FLAG_MAINT_V6_PROC_SHA256,EXPECTED_FLAG_MAINT_V6_OPERATOR_SHA256} from '../server/modules/attendance/flagMaintRollbackV6Migration.js';
 import {migrations} from '../server/database.js';
@@ -30,4 +31,10 @@ test('0108 preflight fails closed on invisible metadata and every object collisi
  for(const patch of [{visible:null},{visible:0},{proc_exists:1},{operator_exists:1},{cert_exists:1},{signer_exists:1},{proc_exists:null}])
   await assert.rejects(preflightFlagMaintRollbackV6(async()=>[{...clean,...patch}]),/requires visible metadata/);
  await assert.rejects(preflightFlagMaintRollbackV6(async()=>[]),/requires visible metadata/);
+});
+test('v6 signer health rejects ambiguous evidence and checks for unexpected signatures',async()=>{
+ let query='';assert.equal(await inspectFlagV6Signer(async sql=>{query=sql;return [{cnt:1}]}),true);
+ for(const rows of [[],[{cnt:0}],[{cnt:null}],[{cnt:'1'}],[{cnt:1},{cnt:1}]])assert.equal(await inspectFlagV6Signer(async()=>rows),false);
+ assert.match(query,/cp\.thumbprint<>c\.thumbprint/);
+ assert.match(query,/SCHEMA_NAME\(p\.major_id\)=N'dbo'/);
 });
