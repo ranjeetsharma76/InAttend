@@ -7,6 +7,7 @@ import { baselineStatements, migrations } from './database.js';
 import { translateSqlForProvider } from './db-dialect.js';
 import { defaultMssqlProvisionIdentities } from './setup-mssql-identities.js';
 import { hashPassword } from './security.js';
+import { seedNewTenantModuleFlags } from './modules/flags/flagsStore.js';
 import {
   isSetupLocked,
   markSetupCompleted,
@@ -293,6 +294,13 @@ export async function defaultMssqlProvision(cfg, { admin, companyName, skipOrgan
       }
       await req().input('id', randomUUID()).input('cid', companyId).input('tz', defaultTz).input('now', now)
         .query("INSERT INTO dbo.sites(id,company_id,code,name,time_zone,status,created_at) VALUES(@id,@cid,N'MAIN',N'Main site',@tz,N'Active',@now)");
+      const txExec = async (text, args = []) => {
+        const r = req();
+        args.forEach((v, i) => r.input(`p${i}`, v === undefined ? null : v));
+        const out = await r.query(translateSqlForProvider('mssql', String(text)));
+        return out.recordset || [];
+      };
+      await seedNewTenantModuleFlags(txExec, companyId, userId);
       await req().input('id', randomUUID()).input('cid', companyId).input('aid', userId).input('now', now)
         .query("INSERT INTO dbo.audit_events(id,company_id,actor_id,action,target_id,occurred_at) VALUES(@id,@cid,@aid,N'organization.created',@cid,@now)");
       await tx.commit();
