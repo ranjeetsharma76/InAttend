@@ -1,3 +1,4 @@
+import {sealBlockers, rosterReview} from '../../shared/finance/sealChecks.js';
 import {AlertTriangle,Plus,RefreshCw,ShieldCheck} from 'lucide-react';
 import {useState,type FormEvent} from 'react';
 import {api} from '../api';
@@ -97,7 +98,7 @@ export function PayrollPolicy({period,snapshotId}:{period:string;snapshotId:stri
     >
       {calc.loading?<Loading/>:calc.error?<ErrorState error={calc.error} retry={calc.reload}/>:calc.data&&<>
         {calc.data.blockers.length>0&&<div className="panel-body" style={{paddingBottom:0}}>
-          <div className="alert warn"><AlertTriangle size={15}/><div><strong>Blockers preventing seal:</strong><ul style={{margin:'4px 0 0',paddingLeft:18}}>{calc.data.blockers.map(b=><li key={b}>{b}</li>)}</ul></div></div>
+          <div className="alert warn"><AlertTriangle size={15}/><div><strong>{sealBlockers(calc.data.blockers).length ? 'Resolve payroll issues before sealing' : 'Manual roster review required'}</strong><ul style={{margin:'4px 0 0',paddingLeft:18}}>{calc.data.blockers.map(b=><li key={b}>{b===rosterReview?'Verify the roster and confirm completeness at final sign-off.':b}</li>)}</ul></div></div>
         </div>}
         <DataGrid label="Calculated attendance preview" rows={calc.data.records} rowKey={x=>x.employeeId} empty="No employees in this period." columns={[
           {id:'employee',label:'Employee',render:x=><><strong>{x.name}</strong><small className="mono">{x.employeeNumber}</small></>},

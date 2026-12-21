@@ -18,7 +18,7 @@ if ($Install) {
   $trigger=New-ScheduledTaskTrigger -Daily -At '19:00'
 } elseif ($RehearseLocal) {
   $name='InAttend - Local rehearsal '+[guid]::NewGuid().ToString('N')
-  $trigger=New-ScheduledTaskTrigger -Once -At (Get-Date).AddHours(1)
+  $trigger=New-ScheduledTaskTrigger -Once -At (Get-Date).AddSeconds(20)
 } else { throw 'Choose a rehearsal or installation.' }
 $action=New-ScheduledTaskAction -Execute "$PSHOME\powershell.exe" -Argument $arguments
 $logon = if ($Interactive) { 'Interactive' } else { 'S4U' }
@@ -27,7 +27,7 @@ $settings=New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances Ig
 Register-ScheduledTask -TaskName $name -Principal $principal -Action $action -Trigger $trigger -Settings $settings | Out-Null
 if ($Install) { Write-Output "Registered $name for 19:00"; return }
 try {
-  Start-ScheduledTask -TaskName $name
+  # Exercise the scheduler trigger itself, with no manual start.
   $deadline=(Get-Date).AddMinutes(3)
   do {
     Start-Sleep -Seconds 2

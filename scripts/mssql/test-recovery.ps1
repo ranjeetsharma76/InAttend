@@ -1,5 +1,5 @@
 # Restore only a verified InAttend backup recorded on this instance.
-param([string]$BackupName)
+param([string]$BackupName,[switch]$CheckDemoPayroll)
 $ErrorActionPreference = 'Stop'
 if($BackupName -and $BackupName -notmatch '^InAttend_inattend_managed_\d{8}_\d{6}_[0-9a-f]{32}\.bak$'){throw 'Expected a managed InAttend backup filename.'}
 $scratch='InAttend_Restore_'+[Guid]::NewGuid().ToString('N')
@@ -29,6 +29,23 @@ IF EXISTS(SELECT version,name FROM InAttend.dbo.schema_migrations EXCEPT SELECT 
  THROW 51000,'Check the recovered migration ledger and users.',1;
 SELECT COUNT(*) AS restored_tables FROM [$scratch].sys.tables;
 SELECT COUNT(*) AS migrations,MAX(version) AS schema_version FROM [$scratch].dbo.schema_migrations;
+IF $([int]$CheckDemoPayroll.IsPresent)=1
+BEGIN
+  DECLARE @slips int, @net decimal(19,2);
+  SELECT @slips=COUNT(DISTINCT p.employee_id),@net=SUM(p.net_pay)
+  FROM [$scratch].dbo.payroll_runs r
+  JOIN [$scratch].dbo.payslips p ON p.payroll_run_id=r.id AND p.company_id=r.company_id
+  JOIN [$scratch].dbo.employees e ON p.employee_id=e.id AND e.company_id=r.company_id
+  WHERE r.period='2026-11' AND r.status='Published' AND p.status='Published'
+    AND e.employee_number LIKE 'P8-00[1-6]';
+  IF @slips<>6 OR @net<>234934 OR NOT EXISTS(
+    SELECT 1 FROM [$scratch].dbo.payroll_sealed_snapshots s
+    JOIN [$scratch].dbo.payroll_calculation_versions v ON s.calculation_version_id=v.id
+    JOIN [$scratch].dbo.payroll_period_drafts d ON s.draft_id=d.id
+    WHERE d.period='2026-11' AND v.created_by<>s.sealed_by)
+    THROW 51000,'Demo payroll or independent seal missing from recovery.',1;
+  SELECT @slips AS published_employees,@net AS recovered_net;
+END;
 IF ISNULL(DB_ID(N'$scratch'),0)<>@id OR (SELECT COUNT(*) FROM sys.master_files WHERE database_id=@id)<>2
  OR (SELECT COUNT(*) FROM sys.master_files WHERE database_id=@id AND physical_name IN (@data,@log))<>2
  THROW 51000,'Scratch identity mismatch. Cleanup stopped.',1;

@@ -1,3 +1,4 @@
+import {sealBlockers} from '../../shared/finance/sealChecks.js';
 import {neutralizeCsvCell} from '../../shared/imports/csvUtils.js';
 import {AlertTriangle,ArrowLeft,ArrowRight,Building2,CheckCircle2,Download,FileCheck2,FileSpreadsheet,Info,Lock,Plus,RefreshCw,Search,Settings2,ShieldCheck} from 'lucide-react';
 import {useEffect,useMemo,useState,type FormEvent} from 'react';
@@ -377,7 +378,7 @@ function PeriodDetailView({period,step,onStep,onBack,onRefreshOverview}:{
     try{
       const r=await api<{version:number;blockers:string[]}>(`/payroll/drafts/${period.id}/calculation-versions`,{method:'POST',body:JSON.stringify({snapshotId:activeSnapshotId})});
       await refreshAll();
-      setMsg(`Saved calculation v${r.version} (${r.blockers.length} blocker(s) flagged).`);
+      setMsg(`Saved calculation v${r.version} (${sealBlockers(r.blockers).length} blocker(s) flagged).`);
     }catch(e){setErr((e as Error).message)}finally{setBusy(false)}
   }
 

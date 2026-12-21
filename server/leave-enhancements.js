@@ -1,3 +1,4 @@
+import {sealBlockers} from '../shared/finance/sealChecks.js';
 import {requestScopedDb} from './db-scoped-view.js';
 import {neutralizeCsvCell as csvCell} from '../shared/imports/csvUtils.js';
 import {approvalTeamPredicate} from './modules/attendance/approvalTeamScope.js';
@@ -273,7 +274,7 @@ export function registerLeaveAndPayrollEnhancements(app, { db, auth, can, wrap, 
         pendingRegularizations: Number(pendReg[0].n),
         pendingLeave: Number(pendLeave[0].n),
         unresolvedDeviceEvents: Number(heldDev[0].n),
-        blockerCount: blockers.length,
+        blockerCount: sealBlockers(blockers).length,
         approvedEncashmentDays: Number(encashments[0].days),
         approvedEncashmentCount: Number(encashments[0].n),
       });
