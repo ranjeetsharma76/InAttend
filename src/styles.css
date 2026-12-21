@@ -2431,11 +2431,16 @@ dialog.dlg.e360-payslip-dlg{width:min(860px,calc(100vw - 32px));max-width:860px;
 .mod-presets-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
 .mod-preset-card{display:grid;gap:7px;align-content:start;text-align:left;padding:13px 14px;border-radius:10px;border:1.5px solid var(--line);background:var(--surface);transition:border-color 150ms ease,background-color 150ms ease,box-shadow 150ms ease}
 .mod-preset-card:hover{border-color:color-mix(in srgb,var(--accent) 55%,var(--line));background:var(--surface-2)}
-.mod-preset-card.is-selected{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 7%,var(--surface));box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 18%,transparent)}
+.mod-preset-card.is-selected{border:2px solid #0d9488;background:color-mix(in srgb,#0d9488 14%,var(--surface));box-shadow:0 0 0 3px color-mix(in srgb,#0d9488 18%,transparent),0 6px 16px -10px rgba(13,148,136,.45)}
+.mod-preset-card.is-selected:hover{background:color-mix(in srgb,#0d9488 18%,var(--surface))}
+.mod-preset-card.is-selected .mod-preset-title{color:color-mix(in srgb,#0f766e 88%,var(--text))}
+.mod-preset-card.is-selected .mod-preset-title svg{color:#0d9488}
+.mod-preset-card.is-selected .mod-preset-desc{color:color-mix(in srgb,#115e59 75%,var(--text))}
+.mod-preset-active-badge{display:inline-flex;align-items:center;gap:5px;padding:2px 8px 2px 3px;border-radius:999px;background:#0d9488;color:#fff;font-size:11px;font-weight:700;letter-spacing:.01em;white-space:nowrap}
 .mod-preset-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .mod-preset-title{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--text)}
 .mod-preset-title svg{color:var(--accent);flex:none}
-.mod-preset-check{width:20px;height:20px;border-radius:50%;background:var(--accent);color:#fff;display:grid;place-items:center;flex:none}
+.mod-preset-check{width:17px;height:17px;border-radius:50%;background:rgba(255,255,255,.22);color:#fff;display:grid;place-items:center;flex:none}
 .mod-preset-desc{margin:0;font-size:11.5px;color:var(--muted);line-height:1.4}
 
 .mod-cat-chips{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px var(--pad);border-top:1px solid var(--line);background:var(--surface-2)}

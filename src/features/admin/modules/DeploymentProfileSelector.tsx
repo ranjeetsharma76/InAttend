@@ -73,8 +73,11 @@ export function DeploymentProfileSelector({
                     <strong>{profile.title}</strong>
                   </span>
                   {active && (
-                    <span className="mod-preset-check" aria-hidden="true">
-                      <Check size={12} />
+                    <span className="mod-preset-active-badge">
+                      <span className="mod-preset-check" aria-hidden="true">
+                        <Check size={11} />
+                      </span>
+                      In use
                     </span>
                   )}
                 </div>
