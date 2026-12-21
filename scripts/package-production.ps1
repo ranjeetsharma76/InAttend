@@ -15,6 +15,7 @@ $files=@('dist','package.json','package-lock.json','docs/DEPLOY.md','scripts/sta
   'scripts/windows/install-service.ps1','scripts/windows/InAttendService.cs',
   'scripts/windows/deploy-service.ps1','scripts/windows/monitor.ps1','scripts/windows/register-monitor.ps1',
   'scripts/windows/enable-lan.ps1','scripts/windows/check-lan.mjs',
+  'scripts/windows/renewal.ps1','scripts/windows/update-service.ps1','docs/UPGRADE.md',
   'scripts/windows/install-home.ps1','scripts/mssql/install-demo.mjs','scripts/mssql/demo-grants.sql',
   'scripts/mssql/backup-database.ps1','docs/HOME.md',
   'scripts/mssql/retain-local.sql','scripts/mssql/configure-retention.ps1')

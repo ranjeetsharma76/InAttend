@@ -1,0 +1,101 @@
+# Run from an extracted, trusted release, never the live scripts directory.
+[CmdletBinding()]
+param([ValidateSet('Check','Upgrade','Rollback')][string]$Mode='Check',
+      [ValidatePattern('^[0-9a-f]{32}$')][string]$Snapshot)
+$ErrorActionPreference='Stop'
+$root=Join-Path $env:ProgramFiles 'InAttend'
+$release=(Resolve-Path "$PSScriptRoot\..\..").Path
+$history=Join-Path $root 'versions'
+$parts='dist','server','shared','scripts'
+if($release.StartsWith("$root\",[StringComparison]::OrdinalIgnoreCase) -or $release -eq $root){throw 'Use an extracted release outside the installed tree.'}
+if(($Mode -eq 'Rollback') -ne [bool]$Snapshot){throw 'Specify -Snapshot only for rollback.'}
+$service=Get-CimInstance Win32_Service -Filter "Name='InAttend'"
+if($service.StartName -ne 'NT SERVICE\InAttend' -or !$service.PathName.StartsWith(('"{0}\InAttendService.exe" "{0}" ' -f $root))){throw 'Unrecognized service'}
+function Get-InAttendBoundary([string]$Folder){
+  foreach($file in 'package.json','package-lock.json','scripts\windows\InAttendService.cs'){
+    "$file $((Get-FileHash -LiteralPath "$Folder\$file").Hash)"
+  }
+  Get-ChildItem -LiteralPath "$Folder\migrations" -Recurse -File | Sort-Object FullName | ForEach-Object {
+    "$($_.FullName.Substring($Folder.Length)) $((Get-FileHash -LiteralPath $_.FullName).Hash)"
+  }
+}
+function Confirm-InAttendTree([string]$Folder){
+  foreach($part in $parts){
+    $dir=Get-Item -LiteralPath "$Folder\$part"
+    if(!$dir.PSIsContainer -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw "Invalid $part"}
+    foreach($item in Get-ChildItem -LiteralPath $dir.FullName -Force -Recurse){
+      if(($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Name -match '^\.env|\.(pfx|pem|bak|trn|key|db|sqlite)$'){throw "Unexpected file in $part"}
+    }
+  }
+  foreach($file in 'dist\index.html','server\index.js','scripts\start-prod.mjs','scripts\windows\monitor.ps1','scripts\windows\check-lan.mjs'){
+    if(!(Test-Path -LiteralPath "$Folder\$file" -PathType Leaf)){throw "Missing $file"}
+  }
+}
+function Confirm-InAttendRunning {
+  for($i=0;$i -lt 30;$i++){
+    Start-Sleep -Seconds 1
+    if((Get-Service InAttend).Status -ne 'Running'){throw 'InAttend stopped'}
+    try{if((Invoke-RestMethod 'http://127.0.0.1:3000/api/health' -TimeoutSec 2 -MaximumRedirection 0).ok){break}}catch{}
+  }
+  if($i -eq 30){throw 'Startup timeout'}
+  & node.exe "$release\scripts\mssql\check-local.mjs"
+  if($LASTEXITCODE){throw 'Schema or API validation failed'}
+  if(Test-Path "$root\lan-private"){
+    & node.exe "$release\scripts\windows\check-lan.mjs" "$root\InAttend-LAN.cer" --allow-renewal-window
+    if($LASTEXITCODE){throw 'LAN validation failed'}
+  }
+}
+$lock=$null
+try{
+  if($Mode -ne 'Check'){
+    if(!([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Elevation required'}
+    $lock=[IO.File]::Open("$root\update.lock",'OpenOrCreate','ReadWrite','None')
+  }
+  $boundary=Get-InAttendBoundary $root
+  $source=$release
+  if($Snapshot){
+    $source=Join-Path $history $Snapshot
+    $candidate=Get-Content -LiteralPath "$source\boundary.txt"
+  }else{$candidate=Get-InAttendBoundary $release}
+  if(Compare-Object $boundary $candidate){throw 'Dependencies, service host or migrations differ. Separate upgrade plan required.'}
+  Confirm-InAttendTree $root
+  Confirm-InAttendTree $source
+  if($Mode -ne 'Rollback'){Confirm-InAttendRunning}
+  if($Mode -eq 'Check'){Write-Output 'Compatible application release';return}
+  $id=[guid]::NewGuid().ToString('N')
+  $stage="$history\stage-$id"
+  $old="$history\$id"
+  $failed="$history\failed-$id"
+  foreach($path in $stage,$old){New-Item -ItemType Directory -Path $path -Force | Out-Null}
+  foreach($part in $parts){Copy-Item -LiteralPath "$source\$part" -Destination $stage -Recurse -Force}
+  Confirm-InAttendTree $stage
+  if($Mode -eq 'Upgrade'){
+    & powershell.exe -NoProfile -File "$release\scripts\mssql\backup-database.ps1" -Database InAttend -CopyOnly
+    if($LASTEXITCODE){throw 'Verified backup required'}
+  }
+  Write-Output "Previous application snapshot $id"
+  if((Get-Service InAttend).Status -ne 'Stopped'){Stop-Service InAttend -ErrorAction Stop}
+  try{
+    foreach($part in $parts){
+      [IO.Directory]::Move("$root\$part","$old\$part")
+      [IO.Directory]::Move("$stage\$part","$root\$part")
+    }
+    $boundary | Set-Content -LiteralPath "$old\boundary.txt" -Encoding UTF8
+    Start-Service InAttend
+    Confirm-InAttendRunning
+    Write-Output "$Mode verified. Snapshot $id"
+  }catch{
+    $reason=$_.Exception.Message
+    if((Get-Service InAttend).Status -ne 'Stopped'){Stop-Service InAttend -ErrorAction Stop}
+    New-Item -ItemType Directory -Path $failed | Out-Null
+    foreach($part in $parts){
+      if(Test-Path -LiteralPath "$old\$part"){
+        if(Test-Path -LiteralPath "$root\$part"){[IO.Directory]::Move("$root\$part","$failed\$part")}
+        [IO.Directory]::Move("$old\$part","$root\$part")
+      }
+    }
+    Start-Service InAttend
+    Confirm-InAttendRunning
+    throw "Previous application restored after failure: $reason"
+  }
+}finally{if($lock){$lock.Dispose()}}

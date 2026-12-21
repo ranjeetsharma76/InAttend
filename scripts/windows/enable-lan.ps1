@@ -43,6 +43,7 @@ Copy-Item "$root\.env.mssql" "$private\environment.previous"
 if($source -ne $root){
   Copy-Item "$source\scripts\windows\check-lan.mjs" "$root\scripts\windows\check-lan.mjs"
   Copy-Item "$source\scripts\windows\monitor.ps1" "$root\scripts\windows\monitor.ps1"
+  Copy-Item "$source\scripts\windows\renewal.ps1" "$root\scripts\windows\renewal.ps1"
   Copy-Item "$source\server\lan-https.js" "$root\server\lan-https.js"
   Copy-Item "$source\server\index.js" $index
 }

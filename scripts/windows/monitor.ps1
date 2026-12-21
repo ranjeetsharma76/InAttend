@@ -10,11 +10,21 @@ try {
 } catch {$issues+='InAttend API or UI unavailable'}
 $ms=$timer.ElapsedMilliseconds
 if($ms -gt 5000){$issues+='Slow health response'}
+$renewal=$null
 if(Test-Path "$env:ProgramFiles\InAttend\lan-private"){
   try{
-    & node.exe "$PSScriptRoot\check-lan.mjs" *> $null
+    $file="$env:ProgramFiles\InAttend\InAttend-LAN.cer"
+    $certificate=[Security.Cryptography.X509Certificates.X509Certificate2]::new($file)
+    . "$PSScriptRoot\renewal.ps1"
+    $renewal=Get-InAttendRenewal $certificate.NotAfter.ToUniversalTime() ([datetime]::UtcNow)
+    if($renewal -and $EventLog -and !$TestFailure){
+      Send-InAttendRenewal $renewal $certificate.Thumbprint
+    }
+  }catch{$issues+='Cannot check or report certificate renewal'}
+  try{
+    & node.exe "$PSScriptRoot\check-lan.mjs" "$file" --allow-renewal-window *> $null
     if($LASTEXITCODE){throw 'LAN check failed'}
-  }catch{$issues+='HTTPS unavailable or certificate expires within 30 days'}
+  }catch{$issues+='HTTPS or certificate validation failed'}
 }
 if($RequireService -and (Get-Service InAttend -ErrorAction SilentlyContinue).Status -ne 'Running'){$issues+='InAttend service stopped'}
 if((Get-Service SQLSERVERAGENT -ErrorAction SilentlyContinue).Status -ne 'Running'){$issues+='SQL Agent unavailable'}
@@ -38,7 +48,7 @@ try {
   $issues+=@($result | Where-Object {$_ -match '^(Check job|Stale backup)'})
 } catch {$issues+='SQL monitoring unavailable'}
 if($TestFailure){$issues+='Synthetic monitoring test'}
-$line=@{checked=(Get-Date).ToString('o');healthy=($issues.Count -eq 0);httpMs=$ms;issues=$issues} | ConvertTo-Json -Compress
+$line=@{checked=(Get-Date).ToString('o');healthy=($issues.Count -eq 0);httpMs=$ms;issues=$issues;renewal=$renewal} | ConvertTo-Json -Compress
 Write-Output $line
 if(!$TestFailure){
   $folder=Join-Path $env:LOCALAPPDATA 'InAttend'

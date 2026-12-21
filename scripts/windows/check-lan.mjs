@@ -9,7 +9,9 @@ const cert = new X509Certificate(readFileSync(process.argv[2] || join(process.en
 const address=cert.subjectAltName.match(/IP Address:([0-9.]+)/)?.[1]
 const name=hostname().split('.')[0].toLowerCase()
 assert.ok(cert.checkHost(name) && cert.checkIP(address))
-assert.ok(Date.parse(cert.validTo)>Date.now()+30*86400000,'Renew LAN certificate')
+if(!process.argv.includes('--allow-renewal-window')){
+  assert.ok(Date.parse(cert.validTo)>Date.now()+30*86400000,'Renew LAN certificate')
+}
 for(const host of [name,address]){
   const data=await new Promise((resolve,reject)=>{
     const req=https.get({host,path:'/api/health',ca:cert.toString(),minVersion:'TLSv1.2',family:4,
