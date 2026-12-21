@@ -25,10 +25,15 @@ export function DeploymentProfileSelector({
   onScopeChange,
   onSelectProfile,
 }: Props) {
+  const activeScopeLabel =
+    scope === 'tenant'
+      ? 'Tenant Default (All Entities)'
+      : `Entity: ${companies.find(c => c.id === companyId)?.name || 'Selected company'}`;
+
   return (
     <Panel
       title="Deployment Profile & Scope"
-      sub="Apply an enterprise rollout preset across entitled modules. Add-ons remain isolated until explicitly licensed."
+      sub={`Active scope: ${activeScopeLabel}${activeProfileId ? '' : ' · Custom module mix'}`}
       actions={
         companies.length > 1 ? (
           <div className="mod-scope-bar">
