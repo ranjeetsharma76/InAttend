@@ -55,6 +55,9 @@ export const RUN_SIGNED_TIER4_PROCS = Object.freeze([
   'inattend_delete_integration_connection',
 ]);
 export const RUN_SCOPED_OFFBOARDING_PROCS = Object.freeze(['inattend_scoped_revoke_role_assignment','inattend_scoped_revoke_user_role_grant','inattend_scoped_delete_device_employee_mappings']);
+export const RUN_SCOPED_LEGACY_CLEANUP_PROCS = Object.freeze([
+  'inattend_scoped_revoke_device_credential','inattend_scoped_delete_user_mfa','inattend_scoped_delete_alert_deliveries','inattend_scoped_delete_alert_rules_by_channel','inattend_scoped_delete_alert_rule','inattend_scoped_delete_alert_channel','inattend_scoped_delete_asset_events','inattend_scoped_delete_leave_holiday','inattend_scoped_delete_company_asset','inattend_scoped_delete_leave_type','inattend_scoped_delete_import_mapping_profile','inattend_scoped_delete_external_code_mapping','inattend_scoped_delete_integration_connection','inattend_scoped_delete_site_time_zones','inattend_scoped_delete_site','inattend_scoped_delete_org_master','inattend_scoped_delete_reporting_line','inattend_scoped_delete_payroll_export_template','inattend_scoped_delete_pt_state_slabs','inattend_scoped_delete_salary_component','inattend_scoped_delete_salary_template','inattend_scoped_delete_company_ip_allowlist','inattend_scoped_delete_shift_master','inattend_scoped_delete_company_announcement'
+]);
 
 export const AUDIT_PROCS = Object.freeze([
   'inattend_audit_tenant_registry_summary',
@@ -119,14 +122,12 @@ export function buildMssqlGrantsSql({
   lines.push(
     '-- Session lifecycle procs (0096 certificate-signed caller scope):',
     ...RUN_SESSION_PROCS.map(p => `GRANT EXECUTE ON OBJECT::dbo.${p} TO ${run};`),
-    '-- Cert-signed Tier 1 / RBAC / Tier 5 procs (0092; excludes legacy reset):',
-    ...RUN_SIGNED_ZDEL_PROCS.map(p => `GRANT EXECUTE ON OBJECT::dbo.${p} TO ${run};`),
+    '-- Legacy 0092/0094 cleanup procedures are intentionally not granted. Use scoped replacements below.',
     '-- Scoped reset replacement (0113):',
     ...RUN_SCOPED_RESET_PROCS.map(p => `GRANT EXECUTE ON OBJECT::dbo.${p} TO ${run};`),
     '-- Scoped offboarding cleanup (0114):',
     ...RUN_SCOPED_OFFBOARDING_PROCS.map(p => `GRANT EXECUTE ON OBJECT::dbo.${p} TO ${run};`),
-    '-- Cert-signed RLS-safe Tier 4 config/master/integration procs (0094, 21/21 SPVC-signed):',
-    ...RUN_SIGNED_TIER4_PROCS.map(p => `GRANT EXECUTE ON OBJECT::dbo.${p} TO ${run};`),
+    '-- Migration 0116 cleanup grants withheld pending restricted-identity verification and individual review.',
   );
   if (auditPrincipal) {
     const audit = safeId(auditPrincipal, 'auditPrincipal');

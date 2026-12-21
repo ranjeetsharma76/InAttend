@@ -1,0 +1,1 @@
+-- SQL Server-only signed quarantine readers. PostgreSQL uses its existing scoped paths.

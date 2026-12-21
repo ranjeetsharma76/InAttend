@@ -297,7 +297,7 @@ export function registerPayrollLeaveAutomation(app, { db, auth, can, wrap, audit
     const now = new Date().toISOString();
     await requestScopedDb(db,req.user).transaction(async q => {
       await ensureDefaultPtSlabs(q, req.user.company_id, req.user.id);
-      if (db.provider === 'mssql') await q('EXEC dbo.inattend_delete_pt_state_slabs ?, ?', [code, req.user.company_id]);
+      if (db.provider === 'mssql') await q('EXEC dbo.inattend_scoped_delete_pt_state_slabs ?, ?', [code, req.user.company_id]);
       else await q('DELETE FROM pt_state_slabs WHERE company_id=? AND state_code=?', [req.user.company_id, code]);
       for (const s of d.slabs) {
         await q(

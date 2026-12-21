@@ -1,0 +1,1 @@
+-- SQL Server-only staged identity boundary. PostgreSQL remains closed.

@@ -104,7 +104,7 @@ export function registerLeaveBalances(app,{db,auth,can,canAtSite,canAtSiteRead=c
       if(reqs.length)throw fail(`Cannot delete "${r[0].name}" because leave requests reference it. Deactivate it instead.`,409);
       const led=await q('SELECT id FROM leave_ledger WHERE company_id=? AND leave_type_id=? LIMIT 1',[c,id]);
       if(led.length)throw fail(`Cannot delete "${r[0].name}" because employee leave balances exist in the ledger. Deactivate it instead.`,409);
-      if(db.provider==='mssql')await q('EXEC dbo.inattend_delete_leave_type ?, ?',[id,c]);
+      if(db.provider==='mssql')await q('EXEC dbo.inattend_scoped_delete_leave_type ?, ?',[id,c]);
       else await q('DELETE FROM leave_types WHERE id=? AND company_id=?',[id,c]);
       await audit(q,req.user,'leave.type_deleted',id);
     });

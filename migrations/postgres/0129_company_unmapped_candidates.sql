@@ -1,0 +1,1 @@
+-- SQL Server-only signed candidate reader. PostgreSQL uses its existing scoped paths.

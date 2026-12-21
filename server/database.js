@@ -56,6 +56,25 @@ import {leaveRequestSealedGuardsMigration} from './modules/attendance/leaveReque
 import {scopedPasswordResetMigration} from './modules/attendance/scopedPasswordResetMigration.js';
 import {scopedOffboardingCleanupMigration} from './modules/attendance/scopedOffboardingCleanupMigration.js';
 import {singleOrgModuleFlagsMigration} from './modules/flags/singleOrgModuleFlagsMigration.js';
+import {scopedLegacyCleanupMigration} from './modules/attendance/scopedLegacyCleanupMigration.js';
+import {orgAdminPrincipalMigration} from './modules/integrations/orgAdminPrincipalMigration.js';
+import {orgIntegrationArchiveMigration} from './modules/integrations/orgIntegrationArchiveMigration.js';
+import {orgArchiveLockMigration} from './modules/integrations/orgArchiveLockMigration.js';
+import {orgArchiveSessionMigration} from './modules/integrations/orgArchiveSessionMigration.js';
+import {orgAdminProvisionMigration} from './modules/integrations/orgAdminProvisionMigration.js';
+import {orgAdminSidMigration} from './modules/integrations/orgAdminSidMigration.js';
+import {orgLoginStatusMigration} from './modules/integrations/orgLoginStatusMigration.js';
+import {auditEventsImmutableMigration} from './modules/integrations/auditEventsImmutableMigration.js';
+import {companyMappingReadMigration} from './modules/integrations/companyMappingReadMigration.js';
+import {companyMappingFilteredReadMigration} from './modules/integrations/companyMappingFilteredReadMigration.js';
+import {companyMappingOperationsMigration} from './modules/integrations/companyMappingOperationsMigration.js';
+import {companyUnmappedCandidatesMigration} from './modules/integrations/companyUnmappedCandidatesMigration.js';
+import {personMappingWriteMigration} from './modules/integrations/personMappingWriteMigration.js';
+import {companyIntegrationHistoryMigration} from './modules/integrations/companyIntegrationHistoryMigration.js';
+import {companyDlqReadMigration} from './modules/integrations/companyDlqReadMigration.js';
+import {companyIntegrationConnectionsMigration} from './modules/integrations/companyIntegrationConnectionsMigration.js';
+import {companyDlqAndExportOpsMigration} from './modules/integrations/companyDlqAndExportOpsMigration.js';
+import {companySyncAndExportMigration} from './modules/integrations/companySyncAndExportMigration.js';
 
 const statements = [
   'CREATE TABLE IF NOT EXISTS setup_lock (id VARCHAR(16) PRIMARY KEY)',
@@ -725,7 +744,37 @@ export const migrations = [
   leaveRequestSealedGuardsMigration,
   scopedPasswordResetMigration,
   scopedOffboardingCleanupMigration,
-  singleOrgModuleFlagsMigration
+  singleOrgModuleFlagsMigration,
+  scopedLegacyCleanupMigration,
+  {version:117,name:'integration_archive_state',statements:[
+    'ALTER TABLE external_code_mappings ADD COLUMN archived_at VARCHAR(40)',
+    'ALTER TABLE external_code_mappings ADD COLUMN archive_previous_active INTEGER',
+    'ALTER TABLE integration_connections ADD COLUMN archived_at VARCHAR(40)',
+    'ALTER TABLE integration_connections ADD COLUMN archive_previous_active INTEGER',
+    'CREATE TABLE IF NOT EXISTS integration_archive_events (id VARCHAR(64) PRIMARY KEY, tenant_id VARCHAR(64) NOT NULL, company_id VARCHAR(64) NOT NULL, record_id VARCHAR(64) NOT NULL, record_kind VARCHAR(20) NOT NULL, action VARCHAR(20) NOT NULL, reason VARCHAR(400) NOT NULL, actor_id VARCHAR(64) NOT NULL, occurred_at VARCHAR(40) NOT NULL)'
+  ],run:async(q,provider)=>{
+    if(provider!=='sqlite')return;
+    await q("CREATE TRIGGER integration_archive_events_no_update BEFORE UPDATE ON integration_archive_events BEGIN SELECT RAISE(ABORT, 'Archive events are append-only'); END");
+    await q("CREATE TRIGGER integration_archive_events_no_delete BEFORE DELETE ON integration_archive_events BEGIN SELECT RAISE(ABORT, 'Archive events are append-only'); END");
+  }},
+  orgAdminPrincipalMigration,
+  orgIntegrationArchiveMigration,
+  orgArchiveLockMigration,
+  orgArchiveSessionMigration,
+  orgAdminProvisionMigration,
+  orgAdminSidMigration,
+  orgLoginStatusMigration,
+  auditEventsImmutableMigration,
+  companyMappingReadMigration,
+  companyMappingFilteredReadMigration,
+  companyMappingOperationsMigration,
+  companyUnmappedCandidatesMigration,
+  personMappingWriteMigration,
+  companyIntegrationHistoryMigration,
+  companyDlqReadMigration,
+  companyIntegrationConnectionsMigration,
+  companyDlqAndExportOpsMigration,
+  companySyncAndExportMigration
 ];
 export const baselineStatements = statements;
 // Default time zone for sites created automatically. Each site's time zone can be changed in Organization.

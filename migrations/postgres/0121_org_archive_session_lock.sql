@@ -1,0 +1,1 @@
+-- PostgreSQL organization archive remains closed pending an independent implementation.

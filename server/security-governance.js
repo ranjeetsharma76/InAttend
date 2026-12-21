@@ -345,7 +345,7 @@ export function registerSecurityGovernance(app, { db, auth, can, wrap, audit }) 
       if (!mRows.length || !mRows[0].enabled) throw fail('Two-factor authentication is not enabled.', 400);
       const check = verifyMfaChallenge(mRows[0], data.code);
       if (!check.ok) throw fail('Invalid authenticator or recovery code.', 400);
-      if (db.provider === 'mssql') await q('EXEC dbo.inattend_delete_user_mfa ?, ?', [req.user.id, req.user.company_id]);
+      if (db.provider === 'mssql') await q('EXEC dbo.inattend_scoped_delete_user_mfa ?, ?', [req.user.id, req.user.company_id]);
       else await q('DELETE FROM user_mfa WHERE user_id=?', [req.user.id]);
       await audit(q, req.user, 'security.mfa_disabled', req.user.id);
     });
@@ -385,7 +385,7 @@ export function registerSecurityGovernance(app, { db, auth, can, wrap, audit }) 
       if (isTargetAdmin && !req.user.permissions.includes('access.admins')) {
         throw fail('Only a System Administrator can reset 2FA for an administrator account.', 403);
       }
-      if (db.provider === 'mssql') await q('EXEC dbo.inattend_delete_user_mfa ?, ?', [targetUserId, req.user.company_id]);
+      if (db.provider === 'mssql') await q('EXEC dbo.inattend_scoped_delete_user_mfa ?, ?', [targetUserId, req.user.company_id]);
       else await q('DELETE FROM user_mfa WHERE user_id=?', [targetUserId]);
       await audit(q, req.user, 'security.mfa_reset_by_admin', targetUserId);
     });
@@ -476,7 +476,7 @@ export function registerSecurityGovernance(app, { db, auth, can, wrap, audit }) 
     await db.scopedTransaction(req.user, async q => {
       const rows = await q('SELECT id FROM company_ip_allowlist WHERE id=? AND company_id=?', [id, req.user.company_id]);
       if (!rows.length) throw fail('Allowlist entry not found.', 404);
-      if (db.provider === 'mssql') await q('EXEC dbo.inattend_delete_company_ip_allowlist ?, ?', [id, req.user.company_id]);
+      if (db.provider === 'mssql') await q('EXEC dbo.inattend_scoped_delete_company_ip_allowlist ?, ?', [id, req.user.company_id]);
       else await q('DELETE FROM company_ip_allowlist WHERE id=? AND company_id=?', [id, req.user.company_id]);
       await audit(q, req.user, 'security.ip_allowlist_removed', id);
     });

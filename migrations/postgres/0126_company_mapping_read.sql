@@ -1,0 +1,1 @@
+-- SQL Server-only staged signed read boundary. PostgreSQL behavior is unchanged.

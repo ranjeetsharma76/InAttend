@@ -11,6 +11,8 @@ import { decryptInboundPgp } from './pgpAdapter.js';
 import { createSftpTransport } from './sftpTransport.js';
 import { scheduledCompanyDb } from '../digest/scheduledCompanyDb.js';
 import {discover} from '../../bootstrap-discovery.js';
+import {requireEnabledConnection} from './archiveBoundary.js';
+import {touchCompanyConnection,findDuplicateSyncRun,startCompanySyncRun,finishCompanySyncRun,insertCompanyDlqRow} from './companySyncAndExportService.js';
 
 function sanitizeSyncFilename(name) {
   return String(name || '').trim();
@@ -41,6 +43,7 @@ async function resolveConnectionProfile(q, companyId, conn, headers) {
 }
 
 export async function runConnectionInboundSync(db, user, conn, { mockStore, auditNote = 'Scheduled SFTP sync', auditFn } = {}) {
+  requireEnabledConnection(conn);
   const companyId = conn.company_id || user.company_id;
   const tenantId = conn.tenant_id || user.tenant_id||user.home_company_id|| companyId;
   const transport = createSftpTransport(conn, { mockStore });
@@ -59,7 +62,11 @@ export async function runConnectionInboundSync(db, user, conn, { mockStore, audi
   });
 
   const now = new Date().toISOString();
-  await db.query('UPDATE integration_connections SET last_checked_at=? WHERE id=? AND tenant_id=? AND (company_id IS NULL OR company_id=?)', [now, conn.id, tenantId, companyId]);
+  if (db.provider === 'mssql') {
+    await db.transaction(q => touchCompanyConnection(q, { tenant: tenantId, company: companyId, id: conn.id, kind: 'CHECK', now }));
+  } else {
+    await db.query('UPDATE integration_connections SET last_checked_at=? WHERE id=? AND tenant_id=? AND (company_id IS NULL OR company_id=?)', [now, conn.id, tenantId, companyId]);
+  }
   if (!candidates.length) {
     return { processedFiles: 0, skippedDuplicates: 0, runs: [], message: 'No ready inbound CSV files found.' };
   }
@@ -78,10 +85,12 @@ export async function runConnectionInboundSync(db, user, conn, { mockStore, audi
       : rawBuf.toString('utf8');
 
     const checksum = sha256Hex(csvText);
-    const dup = await db.query(
-      "SELECT id FROM integration_sync_runs WHERE company_id=? AND source_checksum_sha256=? AND status='COMMITTED' LIMIT 1",
-      [companyId, checksum]
-    );
+    const dup = db.provider === 'mssql'
+      ? await db.transaction(q => findDuplicateSyncRun(q, { tenant: tenantId, company: companyId, checksum }))
+      : await db.query(
+          "SELECT id FROM integration_sync_runs WHERE company_id=? AND source_checksum_sha256=? AND status='COMMITTED' LIMIT 1",
+          [companyId, checksum]
+        );
     if (dup.length) {
       await transport.moveToArchive(remotePath, archiveDir, file.name);
       if (entryNames.has(`${file.name}.ready`)) {
@@ -100,20 +109,30 @@ export async function runConnectionInboundSync(db, user, conn, { mockStore, audi
     await db.transaction(async q => {
       const profile = await resolveConnectionProfile(q, companyId, conn, parsed.headers);
       const cfDefs = await loadCompanyCustomFieldDefs(q, companyId);
-      const codeLookup = await loadExternalCodeLookup(q, tenantId, companyId);
+      const codeLookup = await loadExternalCodeLookup(q, tenantId, companyId,db);
 
-      await q(
-        `INSERT INTO integration_sync_runs(
-          id, company_id, tenant_id, connection_id, transport, remote_filename, pgp_encrypted, file_size_bytes,
-          dataset_type, import_mode, source_system, source_filename, source_checksum_sha256, date_format,
-          status, audit_note, started_at, created_by, created_at
-        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'RUNNING',?,?,?,?)`,
-        [
-          batchId, companyId, tenantId, conn.id, 'SFTP_AUTO', file.name, isPgp ? 1 : 0, rawBuf.length,
-          profile.datasetType || 'EMPLOYEES', 'LIVE', profile.sourceSystem || conn.external_source,
-          file.name, checksum, profile.dateFormat || 'YYYY-MM-DD', auditNote, startedAt, user.id, startedAt,
-        ]
-      );
+      if (db.provider === 'mssql') {
+        await startCompanySyncRun(q, {
+          tenant: tenantId, company: companyId, id: batchId, connectionId: conn.id,
+          transport: 'SFTP_AUTO', remoteFilename: file.name, pgpEncrypted: isPgp, fileSizeBytes: rawBuf.length,
+          datasetType: profile.datasetType || 'EMPLOYEES', importMode: 'LIVE',
+          sourceSystem: profile.sourceSystem || conn.external_source, sourceFilename: file.name,
+          checksum, dateFormat: profile.dateFormat || 'YYYY-MM-DD', auditNote, actor: user.id, now: startedAt,
+        });
+      } else {
+        await q(
+          `INSERT INTO integration_sync_runs(
+            id, company_id, tenant_id, connection_id, transport, remote_filename, pgp_encrypted, file_size_bytes,
+            dataset_type, import_mode, source_system, source_filename, source_checksum_sha256, date_format,
+            status, audit_note, started_at, created_by, created_at
+          ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'RUNNING',?,?,?,?)`,
+          [
+            batchId, companyId, tenantId, conn.id, 'SFTP_AUTO', file.name, isPgp ? 1 : 0, rawBuf.length,
+            profile.datasetType || 'EMPLOYEES', 'LIVE', profile.sourceSystem || conn.external_source,
+            file.name, checksum, profile.dateFormat || 'YYYY-MM-DD', auditNote, startedAt, user.id, startedAt,
+          ]
+        );
+      }
 
       const ctx = {
         companyId, provider: db.provider, user, batchId, importMode: 'LIVE', sourceSystem: profile.sourceSystem || conn.external_source,
@@ -124,19 +143,35 @@ export async function runConnectionInboundSync(db, user, conn, { mockStore, audi
         ? await runEmployeesMapper(q, ctx, { records: parsed.records, mapping: profile.mapping, cfDefs, dryRun: false })
         : await runBackfillDataset(q, ctx, { datasetType: profile.datasetType, records: parsed.records, mapping: profile.mapping, dryRun: false });
 
-      await q(
-        `UPDATE integration_sync_runs
-         SET status='COMMITTED', total_rows=?, created_count=?, updated_count=?, skipped_count=?, dlq_count=?, finished_at=?
-         WHERE id=? AND company_id=?`,
-        [resRun.totalRows, resRun.createdCount, resRun.updatedCount, resRun.skippedCount, resRun.dlqCount, finishedAt, batchId, companyId]
-      );
-      for (const item of resRun.dlq) {
+      if (db.provider === 'mssql') {
+        await finishCompanySyncRun(q, {
+          tenant: tenantId, company: companyId, id: batchId,
+          totalRows: resRun.totalRows, createdCount: resRun.createdCount, updatedCount: resRun.updatedCount,
+          skippedCount: resRun.skippedCount, dlqCount: resRun.dlqCount, now: finishedAt,
+        });
+        for (const item of resRun.dlq) {
+          await insertCompanyDlqRow(q, {
+            tenant: tenantId, company: companyId, id: randomUUID(), syncRunId: batchId,
+            rowNumber: item.rowNumber, errorCode: item.errorCode, errorMessage: item.errorMessage,
+            identifier: item.identifier, rawRowJson: JSON.stringify(item.rawRow || {}), now: finishedAt,
+          });
+        }
+        await touchCompanyConnection(q, { tenant: tenantId, company: companyId, id: conn.id, kind: 'SUCCESS', now: finishedAt });
+      } else {
         await q(
-          'INSERT INTO integration_dlq(id,company_id,sync_run_id,row_number,error_code,error_message,identifier,raw_row_json,resolved,resolution_status,created_at) VALUES(?,?,?,?,?,?,?,?,0,\'OPEN\',?)',
-          [randomUUID(), companyId, batchId, item.rowNumber, item.errorCode, item.errorMessage.slice(0, 500), item.identifier?.slice(0, 190) || null, JSON.stringify(item.rawRow || {}), finishedAt]
+          `UPDATE integration_sync_runs
+           SET status='COMMITTED', total_rows=?, created_count=?, updated_count=?, skipped_count=?, dlq_count=?, finished_at=?
+           WHERE id=? AND company_id=?`,
+          [resRun.totalRows, resRun.createdCount, resRun.updatedCount, resRun.skippedCount, resRun.dlqCount, finishedAt, batchId, companyId]
         );
+        for (const item of resRun.dlq) {
+          await q(
+            'INSERT INTO integration_dlq(id,company_id,sync_run_id,row_number,error_code,error_message,identifier,raw_row_json,resolved,resolution_status,created_at) VALUES(?,?,?,?,?,?,?,?,0,\'OPEN\',?)',
+            [randomUUID(), companyId, batchId, item.rowNumber, item.errorCode, item.errorMessage.slice(0, 500), item.identifier?.slice(0, 190) || null, JSON.stringify(item.rawRow || {}), finishedAt]
+          );
+        }
+        await q('UPDATE integration_connections SET last_success_at=?, last_checked_at=? WHERE id=? AND tenant_id=? AND (company_id IS NULL OR company_id=?)', [finishedAt, finishedAt, conn.id, tenantId, companyId]);
       }
-      await q('UPDATE integration_connections SET last_success_at=?, last_checked_at=? WHERE id=? AND tenant_id=? AND (company_id IS NULL OR company_id=?)', [finishedAt, finishedAt, conn.id, tenantId, companyId]);
       if (auditFn) await auditFn(q, user, 'integration.sftp_sync_committed', `${conn.id}:${file.name}`);
     });
 
@@ -200,7 +235,11 @@ export async function checkMissingFileDeadMansSwitch(db, { nowMs = Date.now(), c
     if (lastAlertMs && lastAlertMs >= baselineMs) continue;
 
     await companyDb.transaction(async q => {
-      await q('UPDATE integration_connections SET last_missing_alert_at=? WHERE id=? AND tenant_id=? AND (company_id=? OR (company_id IS NULL AND tenant_id=?))', [nowIso, conn.id, conn.tenant_id, cid, conn.tenant_id]);
+      if (db.provider === 'mssql') {
+        await touchCompanyConnection(q, { tenant: conn.tenant_id, company: cid, id: conn.id, kind: 'MISSING_ALERT', now: nowIso });
+      } else {
+        await q('UPDATE integration_connections SET last_missing_alert_at=? WHERE id=? AND tenant_id=? AND (company_id=? OR (company_id IS NULL AND tenant_id=?))', [nowIso, conn.id, conn.tenant_id, cid, conn.tenant_id]);
+      }
       await q(
         'INSERT INTO audit_events(id,company_id,actor_id,action,target_id,occurred_at) VALUES(?,?,?,?,?,?)',
         [randomUUID(), cid, conn.updated_by || 'system', 'integration.missing_file_alert', `${conn.id}:${conn.name}`, nowIso]

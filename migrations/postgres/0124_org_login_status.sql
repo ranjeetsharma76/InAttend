@@ -1,0 +1,1 @@
+-- SQL Server-only staged login-status boundary. PostgreSQL remains closed.

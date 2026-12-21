@@ -12,7 +12,7 @@ import {
 import { PREAUTH_DISCOVERY_TABLES } from '../scripts/generate-mssql-rls-policy.mjs';
 
 const cleanSnapshot = () => ({
-  maxVersion: 115,
+  maxVersion: 135,
   appliedVersions: [...REQUIRED_MIGRATION_VERSIONS],
   has0068: false,
   deniedPublicTables: [...DENIED_PUBLIC_TABLES],
@@ -102,7 +102,7 @@ test('company configuration requires matching, complete evidence counts',()=>{
 });
 
 test('migration ledger rejects coercion, duplicates, and applied or unverified 0068',()=>{
- for(const value of [null,'115',true,115.5,116,Number.NaN]){
+ for(const value of [null,'135',true,135.5,136,Number.NaN]){
   const s=cleanSnapshot();s.maxVersion=value;
   assert.ok(evaluateGoLiveGate(s,{runtimePrincipal:'runtime'}).blockers.some(c=>c.id==='migrations.version'));
  }

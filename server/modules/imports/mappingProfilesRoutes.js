@@ -98,7 +98,7 @@ export function registerMappingProfilesRoutes(app, { db, auth, can, wrap, audit 
     await requestScopedDb(db,req.user).transaction(async q => {
       const cur = await q('SELECT id FROM import_mapping_profiles WHERE id=? AND company_id=?', [id, req.user.company_id]);
       if (!cur.length) throw fail('Mapping profile not found.', 404);
-      if (db.provider === 'mssql') await q('EXEC dbo.inattend_delete_import_mapping_profile ?, ?', [id, req.user.company_id]);
+      if (db.provider === 'mssql') await q('EXEC dbo.inattend_scoped_delete_import_mapping_profile ?, ?', [id, req.user.company_id]);
       else await q('DELETE FROM import_mapping_profiles WHERE id=? AND company_id=?', [id, req.user.company_id]);
       await audit(q, req.user, 'import.mapping_profile_deleted', id);
     });

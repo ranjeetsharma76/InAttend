@@ -4,6 +4,7 @@ import {createSingleOrgAudit} from './mssql-single-org-audit.js';
 import {prepareSingleOrgApplication} from './mssql-single-org-app-database.js';
 import {migrations} from './database.js';
 import {resolveSingleOrgCredentials} from './mssql-single-org-credentials.js';
+import {configureOrgArchiveStartup} from './modules/integrations/orgArchiveStartup.js';
 
 export async function openSingleOrgRuntime({env=process.env,driver=mssql}={}) {
  let options;
@@ -16,6 +17,7 @@ export async function openSingleOrgRuntime({env=process.env,driver=mssql}={}) {
  try{
   prepared=await prepareSingleOrgApplication({configuration,expected,driver,auditTransaction:audit.auditTransaction,migrations});
   if(prepared.evidence.ok!==true)throw new Error('SQL Server single-organization startup remains closed pending production verification.');
+  if(options.orgArchive)await configureOrgArchiveStartup({db:prepared.db,configuration,audit:credentials,archive:options.orgArchive,driver});
   return prepared.db;
  }catch(error){if(prepared)await prepared.db.close();throw error}
  finally{await audit.close()}

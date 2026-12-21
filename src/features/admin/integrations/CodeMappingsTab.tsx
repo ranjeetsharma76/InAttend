@@ -1,23 +1,35 @@
 import { useState, type FormEvent } from 'react';
-import { AlertTriangle, Plus, Search, Trash2 } from 'lucide-react';
+import { AlertTriangle, Plus, Search } from 'lucide-react';
 import { CODE_MAPPING_CATEGORIES, EXTERNAL_SOURCES } from '../../../../shared/integrations/constants';
 import { api } from '../../../api';
 import { notifyToast } from '../../../components/Toast';
 import { DataGrid, Dialog, Panel, Pill } from '../../../components/ui';
 import type { CodeMapping, UnmappedCandidate } from './types';
+import {ArchiveDialog} from './ArchiveDialog';
 
 interface Props {
   mappings: CodeMapping[];
   unmapped: UnmappedCandidate[];
   onReload: () => void;
+  archiveSupported: boolean;
+  page: number;
+  pageSize: number;
+  total: number;
+  loading: boolean;
+  error: string;
+  sourceFilter: string;
+  categoryFilter: string;
+  search: string;
+  onPageChange: (page: number) => void;
+  onSourceChange: (value: string) => void;
+  onCategoryChange: (value: string) => void;
+  onSearchChange: (value: string) => void;
 }
 
-export function CodeMappingsTab({ mappings, unmapped, onReload }: Props) {
-  const [sourceFilter, setSourceFilter] = useState('');
-  const [catFilter, setCatFilter] = useState('');
-  const [search, setSearch] = useState('');
+export function CodeMappingsTab({ mappings, unmapped, onReload, archiveSupported, page, pageSize, total, loading, error, sourceFilter, categoryFilter, search, onPageChange, onSourceChange, onCategoryChange, onSearchChange }: Props) {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<CodeMapping | null>(null);
+  const [archiveTarget,setArchiveTarget]=useState<CodeMapping|null>(null);
 
   const [extSource, setExtSource] = useState<(typeof EXTERNAL_SOURCES)[number]>('SUCCESSFACTORS');
   const [category, setCategory] = useState<(typeof CODE_MAPPING_CATEGORIES)[number]>('COST_CENTER');
@@ -25,16 +37,6 @@ export function CodeMappingsTab({ mappings, unmapped, onReload }: Props) {
   const [internalCode, setInternalCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-
-  const filtered = mappings.filter(m => {
-    if (sourceFilter && m.externalSource !== sourceFilter) return false;
-    if (catFilter && m.category !== catFilter) return false;
-    if (search.trim()) {
-      const q = search.trim().toLowerCase();
-      return `${m.externalCode} ${m.internalCode} ${m.category}`.toLowerCase().includes(q);
-    }
-    return true;
-  });
 
   function openNew(prefill?: Partial<UnmappedCandidate>) {
     setEditing(null);
@@ -53,6 +55,7 @@ export function CodeMappingsTab({ mappings, unmapped, onReload }: Props) {
     try {
       const payload = {
         externalSource: extSource,
+        scope: 'company',
         category,
         externalCode,
         internalCode,
@@ -71,16 +74,6 @@ export function CodeMappingsTab({ mappings, unmapped, onReload }: Props) {
       setErr((e2 as Error).message);
     } finally {
       setBusy(false);
-    }
-  }
-
-  async function handleDelete(id: string) {
-    try {
-      await api(`/integrations/code-mappings/${id}`, { method: 'DELETE' });
-      notifyToast('Mapping deleted.', 'info');
-      onReload();
-    } catch (e) {
-      notifyToast((e as Error).message, 'bad');
     }
   }
 
@@ -107,13 +100,14 @@ export function CodeMappingsTab({ mappings, unmapped, onReload }: Props) {
       )}
 
       <Panel className="block" title="External Code Crosswalk" sub="Map external ERP / HRIS identifiers (Cost Centers, OT Pay Components, Sites, Leave & OD Types) to internal codes.">
+        <p className="integration-helper" role="status">New mappings belong to the current company. Organization-wide changes are currently unavailable.{!archiveSupported && ' Archiving is unavailable for this database.'}</p>
         <div className="toolbar integration-mapping-toolbar">
-            <div className="search"><Search size={14} /><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search codes..." /></div>
-            <select className="text-xs border border-slate-200 rounded px-2 py-1.5" value={sourceFilter} onChange={e => setSourceFilter(e.target.value)}>
+            <div className="search"><Search size={14} /><input value={search} onChange={e => onSearchChange(e.target.value)} placeholder="Search codes..." aria-label="Search mapping codes" /></div>
+            <select className="text-xs border border-slate-200 rounded px-2 py-1.5" value={sourceFilter} onChange={e => onSourceChange(e.target.value)} aria-label="Filter mapping source">
               <option value="">All Sources</option>
               {EXTERNAL_SOURCES.map(s => <option key={s} value={s}>{s}</option>)}
             </select>
-            <select className="text-xs border border-slate-200 rounded px-2 py-1.5" value={catFilter} onChange={e => setCatFilter(e.target.value)}>
+            <select className="text-xs border border-slate-200 rounded px-2 py-1.5" value={categoryFilter} onChange={e => onCategoryChange(e.target.value)} aria-label="Filter mapping category">
               <option value="">All Categories</option>
               {CODE_MAPPING_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
             </select>
@@ -122,9 +116,12 @@ export function CodeMappingsTab({ mappings, unmapped, onReload }: Props) {
           </button>
         </div>
 
+        {error && <div className="alert error" role="alert">{error}</div>}
+        <div aria-busy={loading}>
+        {loading && <p role="status">Loading mappings…</p>}
         <DataGrid
           label="External code mappings"
-          rows={filtered}
+          rows={mappings}
           rowKey={r => r.id}
           empty="No code mappings configured yet."
           columns={[
@@ -132,6 +129,8 @@ export function CodeMappingsTab({ mappings, unmapped, onReload }: Props) {
             { id: 'cat', label: 'Category', render: r => <span className="mono text-xs">{r.category}</span> },
             { id: 'ext', label: 'External Code', render: r => <strong className="mono">{r.externalCode}</strong> },
             { id: 'int', label: 'Internal Code', render: r => <span className="mono text-teal-800">{r.internalCode}</span> },
+            { id: 'scope', label: 'Scope', render: r => r.companyId ? 'Company' : 'Organization' },
+            { id: 'status', label: 'Status', render: r => r.archivedAt ? 'Archived' : r.isActive ? 'Active' : 'Inactive' },
             { id: 'ver', label: 'Ver', render: r => <span className="mono text-xs text-slate-500">v{r.rowVersion}</span> },
             {
               id: 'actions',
@@ -139,17 +138,24 @@ export function CodeMappingsTab({ mappings, unmapped, onReload }: Props) {
               exportExclude: true,
               render: r => (
                 <div className="flex items-center gap-1.5">
-                  <button type="button" className="button sm" onClick={() => {
+                  <button type="button" className="button sm" disabled={!r.companyId||!!r.archivedAt} title={!r.companyId ? 'Organization-wide changes are unavailable.' : undefined} onClick={() => {
                     setEditing(r); setExtSource(r.externalSource); setCategory(r.category);
                     setExternalCode(r.externalCode); setInternalCode(r.internalCode); setErr(''); setModalOpen(true);
                   }}>Edit</button>
-                  <button type="button" className="button sm" onClick={() => void handleDelete(r.id)}><Trash2 size={12} /></button>
+                  {archiveSupported&&r.companyId&&<button type="button" className="button sm" onClick={()=>setArchiveTarget(r)}>{r.archivedAt?'Restore':'Archive'}</button>}
                 </div>
               ),
             },
           ]}
         />
+        </div>
+        <div className="flex items-center justify-between gap-3" aria-label="Mapping pagination">
+          <span className="text-xs">{error ? 'Mappings unavailable' : total === 0 ? '0 mappings' : (page-1)*pageSize >= total ? `${total} mappings` : `${(page-1)*pageSize+1}–${Math.min(page*pageSize,total)} of ${total}`}</span>
+          <div className="flex gap-2"><button type="button" className="button sm" disabled={loading||page<=1} onClick={()=>onPageChange(page-1)}>Previous</button><button type="button" className="button sm" disabled={loading||page*pageSize>=total} onClick={()=>onPageChange(page+1)}>Next</button></div>
+        </div>
       </Panel>
+
+      <ArchiveDialog target={archiveTarget} base="/integrations/code-mappings" onClose={()=>setArchiveTarget(null)} onSaved={()=>{setArchiveTarget(null);onReload()}} />
 
       <Dialog open={modalOpen} onClose={() => setModalOpen(false)} title={editing ? 'Edit Code Mapping' : 'Map External Code'}>
         <form onSubmit={handleSave} className="space-y-3">

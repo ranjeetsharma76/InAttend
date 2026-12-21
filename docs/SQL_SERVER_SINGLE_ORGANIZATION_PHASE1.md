@@ -105,3 +105,15 @@ Introduce an explicit deployment mode and focused adapters for storage, email, s
 ### Phase 3: managed cloud service
 
 Build a customer catalog and dedicated-database routing first, then evaluate pooled databases for smaller customers only after an independently reviewed no-RLS isolation design, composite relationships, complete query enforcement and adversarial tests are established. Add customer branding and domains, reliable jobs and rate limits, appropriate caching, operational support and billing controls. Introduce attendance summaries after measuring the bottleneck and preserving correctness. Review privacy, retention and applicable legal requirements with qualified counsel before release; dates and penalties in the attached proposal are not verified here. Pooling independent customers is a materially different security boundary from multiple entities inside one organization and is not approved merely by completing Phase 1.
+
+## Phase 1 checklist: local code-only vs. target-environment validation
+
+| Item | Implemented / tested locally | Requires target-environment validation |
+| --- | --- | --- |
+| Route-to-DB-permission inventory (`scripts/generate-single-org-route-inventory.mjs`) | **Done** (`docs/single-org-route-inventory.json`, `docs/SQL_SERVER_SINGLE_ORG_ROUTE_INVENTORY.md`, 603 routes scanned) | Human review of all 335 unreviewed-dependency routes & 23 legacy-cleanup-ref routes before granting access |
+| Single-org permission audit (`server/mssql-single-org-permission-audit.js`) | **Done** (rejects `db_owner`, `db_datawriter`, `db_ddladmin`, `db_securityadmin`, `db_accessadmin`, `db_backupoperator`, unreviewed objects via `approvedObjects`, and all 28 legacy cleanup procs) | Run against real target `audit`/`runtime`/`bootstrap` logins |
+| Grant candidate safety guard (`scripts/lib/mssql-single-org-grant-candidate.mjs`) | **Done** (blocks any `SINGLE_ORG_UNSCOPED_LEGACY_CLEANUP` proc from entering `EXECUTE`) | Review/approve exact target grant manifest & revoke any inherited legacy grants |
+| Single-org config validator (`server/mssql-single-org-config.js`) | **Done** (validates UUIDs, single DB pin, distinct logins/secrets, `encrypt=true`/`trustServerCertificate=false`, `auditEvidence`, keeps `approved: false`) | Supply real secret-store values & live audit evidence on target host |
+| Gated workflow isolation tests (`tests/single-org-gated-workflows.test.js`) | **Done** (verifies `comp-off`, `encashment`, `self/holidays/*/request`, `swaps/direct`, `imports/*/rollback`, and `canAtSite` stay fail-closed) | Separate end-to-end approval before opening any gate |
+| Target TLS & backup preflight scripts (`scripts/mssql/verify-target-tls.ps1`, `verify-target-backup-plan.ps1`) | **Done** (dry-run by default; read-only `-Execute` mode) | Execute on target SQL Server 2022 host with CA-trusted cert, encrypted off-host backups & `RESTORE ... WITH STOPAT` drill |
+| Production startup gate (`INATTEND_MSSQL_SINGLE_ORG=1`) | **Remains closed by design** | Do not open until all items in [SQL_SERVER_SINGLE_ORG_TARGET_CHECKLIST.md](SQL_SERVER_SINGLE_ORG_TARGET_CHECKLIST.md) pass |

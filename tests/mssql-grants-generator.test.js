@@ -30,8 +30,11 @@ test('grants generator emits least-privilege SQL with zero DELETE, zero DDL, and
   assert.doesNotMatch(noComments, /db_owner/i);
   assert.doesNotMatch(noComments, /\bDENY\b[^\n]*\bREVOKE\b/i);
   for (const p of BOOT_DISCOVERY_PROCS) assert.match(sql, new RegExp(`GRANT EXECUTE ON OBJECT::dbo\\.${p} TO \\[inattend_boot\\];`));
-  for (const p of [...RUN_SESSION_PROCS, ...RUN_SIGNED_ZDEL_PROCS, ...RUN_SIGNED_TIER4_PROCS]) {
+  for (const p of RUN_SESSION_PROCS) {
     assert.match(sql, new RegExp(`GRANT EXECUTE ON OBJECT::dbo\\.${p} TO \\[inattend_run_a\\];`));
+  }
+  for (const p of [...RUN_SIGNED_ZDEL_PROCS, ...RUN_SIGNED_TIER4_PROCS]) {
+    assert.doesNotMatch(noComments, new RegExp(`GRANT EXECUTE ON OBJECT::dbo\\.${p} TO \\[inattend_run_a\\];`));
   }
   for (const p of AUDIT_PROCS) assert.match(sql, new RegExp(`GRANT EXECUTE ON OBJECT::dbo\\.${p} TO \\[inattend_audit\\];`));
   assert.match(sql, /inattend_sftp_tenant_members/);

@@ -343,8 +343,8 @@ export function registerOrganization(app,{db,auth,can,canAtSite,canAtSiteRead=ca
         if(used.length)throw fail(`Cannot delete this site because it is linked to ${label}. Deactivate it instead.`,409);
       }
       if(db.provider==='mssql'){
-        await q('EXEC dbo.inattend_delete_site_time_zones ?, ?',[id,c]);
-        await q('EXEC dbo.inattend_delete_site ?, ?',[id,c]);
+        await q('EXEC dbo.inattend_scoped_delete_site_time_zones ?, ?',[id,c]);
+        await q('EXEC dbo.inattend_scoped_delete_site ?, ?',[id,c]);
       }else{
         await q('DELETE FROM site_time_zones WHERE company_id=? AND site_id=?',[c,id]);
         await q('DELETE FROM sites WHERE id=? AND company_id=?',[id,c]);
@@ -411,7 +411,7 @@ export function registerOrganization(app,{db,auth,can,canAtSite,canAtSiteRead=ca
         const used=await q(refSql,[c,id]);
         if(used.length)throw fail(`Cannot delete "${cur.name}" because employees are linked to it. Deactivate it instead.`,409);
       }
-      if(db.provider==='mssql')await q('EXEC dbo.inattend_delete_org_master ?, ?',[id,c]);
+      if(db.provider==='mssql')await q('EXEC dbo.inattend_scoped_delete_org_master ?, ?',[id,c]);
       else await q('DELETE FROM org_masters WHERE id=? AND company_id=?',[id,c]);
       await audit(q,req.user,'org.master.deleted',id);
     });
@@ -924,7 +924,7 @@ export function registerOrganization(app,{db,auth,can,canAtSite,canAtSiteRead=ca
       if(d.managerEmployeeId!==undefined){
         const mgrId=d.managerEmployeeId||null;
         if(!mgrId){
-          if(db.provider==='mssql')await q('EXEC dbo.inattend_delete_reporting_line ?, ?',[id,c]);
+          if(db.provider==='mssql')await q('EXEC dbo.inattend_scoped_delete_reporting_line ?, ?',[id,c]);
           else await q('DELETE FROM reporting_lines WHERE company_id=? AND employee_id=?',[c,id]);
         }else{
           if(mgrId===id)throw fail('An employee cannot report to themselves.',400);

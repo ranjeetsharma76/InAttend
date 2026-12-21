@@ -3,7 +3,11 @@ import { z } from 'zod';
 import { CODE_MAPPING_CATEGORIES, EXTERNAL_SOURCES } from '../../../shared/integrations/constants.js';
 import { requireModule } from '../flags/requireModule.js';
 import { isFlagActive } from '../flags/flagsCache.js';
-import { detectUnmappedCandidates, listCodeMappings, upsertCodeMapping } from './codeMappingsHelper.js';
+import { detectUnmappedCandidates, upsertCodeMapping } from './codeMappingsHelper.js';
+import {listCompanyMappingsScoped} from './companyMappingReadService.js';
+import {writeCompanyMapping} from './companyMappingWriteService.js';
+import {requireCompanyOwnedIntegration,rejectIntegrationDeletion} from './archiveBoundary.js';
+import {changeIntegrationArchive} from './archiveService.js';
 
 const fail = (message, status, code) => Object.assign(new Error(message), { status, code });
 
@@ -29,35 +33,23 @@ export function registerCodeMappingsRoutes(app, { db, auth, can, wrap, audit }) 
   // Static subpaths MUST be registered before /:id parameterized routes
   app.get('/api/integrations/code-mappings/unmapped', auth, gateEither, canCfg, wrap(async (req, res) => {
     const tenantId = req.user.tenant_id||req.user.home_company_id|| req.user.company_id;
-    const unmapped = await detectUnmappedCandidates(requestScopedDb(db,req.user).query, tenantId, req.user.company_id);
+    const unmapped = await detectUnmappedCandidates(requestScopedDb(db,req.user).query, tenantId, req.user.company_id,db);
     res.json({ unmapped });
   }));
 
   app.get('/api/integrations/code-mappings', auth, gateEither, canCfg, wrap(async (req, res) => {
-    const tenantId = req.user.tenant_id||req.user.home_company_id|| req.user.company_id;
-    const rows = await listCodeMappings(requestScopedDb(db,req.user).query, tenantId, req.user.company_id, {
-      externalSource: typeof req.query.externalSource === 'string' ? req.query.externalSource : undefined,
-      category: typeof req.query.category === 'string' ? req.query.category : undefined,
-      search: typeof req.query.q === 'string' ? req.query.q : undefined,
-    });
+    const query={...req.query};if(query.q!==undefined&&query.search===undefined)query.search=query.q;delete query.q;
+    const result=await listCompanyMappingsScoped({db,user:req.user,query});
     res.json({
-      mappings: rows.map(r => ({
-        id: r.id,
-        tenantId: r.tenant_id,
-        companyId: r.company_id || null,
-        externalSource: r.external_source,
-        category: r.category,
-        externalCode: r.external_code,
-        internalCode: r.internal_code,
-        isActive: Boolean(Number(r.is_active)),
-        rowVersion: Number(r.row_version || 1),
-        updatedAt: r.updated_at,
-      })),
+      archiveSupported: db.provider==='sqlite'||(db.provider==='mssql'&&typeof db.orgArchiveIdentity==='function'),
+      ...result,
     });
   }));
 
   app.post('/api/integrations/code-mappings', auth, gateEither, canCfg, wrap(async (req, res) => {
     const input = mappingInputSchema.parse(req.body);
+    if(input.scope==='tenant')requireCompanyOwnedIntegration(null);
+    if(db.provider==='mssql')return res.status(201).json(await writeCompanyMapping({db,user:req.user,input,sessionTokenHash:req.sessionTokenHash}));
     let created;
     await db.scopedTransaction(req.user, async q => {
       created = await upsertCodeMapping(q, req.user, input);
@@ -69,13 +61,16 @@ export function registerCodeMappingsRoutes(app, { db, auth, can, wrap, audit }) 
   app.put('/api/integrations/code-mappings/:id', auth, gateEither, canCfg, wrap(async (req, res) => {
     const id = z.string().uuid().parse(req.params.id);
     const input = mappingInputSchema.parse(req.body);
+    if(db.provider==='mssql')return res.json(await writeCompanyMapping({db,user:req.user,input,id,sessionTokenHash:req.sessionTokenHash}));
     const tenantId = req.user.tenant_id||req.user.home_company_id|| req.user.company_id;
     const now = new Date().toISOString();
     let nextVer = 1;
 
     await db.scopedTransaction(req.user, async q => {
-      const rows = await q('SELECT id, row_version FROM external_code_mappings WHERE id=? AND tenant_id=? AND (company_id IS NULL OR company_id=?)', [id, tenantId,req.user.company_id]);
+      const rows = await q('SELECT id, company_id, row_version, archived_at FROM external_code_mappings WHERE id=? AND tenant_id=? AND (company_id IS NULL OR company_id=?)', [id, tenantId,req.user.company_id]);
       if (!rows.length) throw fail('Code mapping not found.', 404, 'NOT_FOUND');
+      requireCompanyOwnedIntegration(rows[0].company_id);
+      if(rows[0].archived_at)throw fail('Restore the mapping before editing.',409,'INTEGRATION_ARCHIVED');
       const curVer = Number(rows[0].row_version || 1);
       if (input.rowVersion !== undefined && curVer !== input.rowVersion) {
         throw fail('Code mapping was updated by another administrator.', 409, 'VERSION_CONFLICT');
@@ -93,15 +88,21 @@ export function registerCodeMappingsRoutes(app, { db, auth, can, wrap, audit }) 
     res.json({ id, ...input, rowVersion: nextVer, updatedAt: now });
   }));
 
+  for(const action of ['archive','restore'])app.post(`/api/integrations/code-mappings/:id/${action}`,auth,gateEither,canCfg,wrap(async(req,res)=>{
+    const id=z.string().uuid().parse(req.params.id);
+    res.json(await changeIntegrationArchive({db,user:req.user,sessionTokenHash:req.sessionTokenHash,id,kind:'mapping',restore:action==='restore',body:req.body,audit}));
+  }));
+
   app.delete('/api/integrations/code-mappings/:id', auth, gateEither, canCfg, wrap(async (req, res) => {
     const id = z.string().uuid().parse(req.params.id);
+    // SQL Server has no destructive mapping operation; do not read the base
+    // table merely to distinguish whether an inaccessible record exists.
+    if(db.provider==='mssql')rejectIntegrationDeletion();
     const tenantId = req.user.tenant_id||req.user.home_company_id|| req.user.company_id;
     await db.scopedTransaction(req.user, async q => {
       const rows = await q('SELECT id FROM external_code_mappings WHERE id=? AND tenant_id=? AND (company_id IS NULL OR company_id=?)', [id, tenantId,req.user.company_id]);
       if (!rows.length) throw fail('Code mapping not found.', 404, 'NOT_FOUND');
-      if (db.provider === 'mssql') await q('EXEC dbo.inattend_delete_external_code_mapping ?, ?, ?', [id, tenantId, req.user.company_id]);
-      else await q('DELETE FROM external_code_mappings WHERE id=? AND tenant_id=? AND (company_id IS NULL OR company_id=?)', [id, tenantId,req.user.company_id]);
-      await audit(q, req.user, 'integration.code_mapping_deleted', id);
+      rejectIntegrationDeletion();
     });
     res.status(204).end();
   }));

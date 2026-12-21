@@ -407,9 +407,9 @@ export function registerEnterpriseOps(app, { db, auth, can, wrap, audit }) {
       if (rows[0].status === 'Assigned') {
         throw fail(`Cannot delete ${rows[0].asset_tag} while it is assigned to an employee. Record its return first.`, 409);
       }
-      if (db.provider === 'mssql') await q('EXEC dbo.inattend_delete_asset_events ?, ?', [id, c]);
+      if (db.provider === 'mssql') await q('EXEC dbo.inattend_scoped_delete_asset_events ?, ?', [id, c]);
       else await q('DELETE FROM asset_events WHERE company_id=? AND asset_id=?', [c, id]);
-      if (db.provider === 'mssql') await q('EXEC dbo.inattend_delete_company_asset ?, ?', [id, c]);
+      if (db.provider === 'mssql') await q('EXEC dbo.inattend_scoped_delete_company_asset ?, ?', [id, c]);
       else await q('DELETE FROM company_assets WHERE id=? AND company_id=?', [id, c]);
       await audit(q, req.user, 'asset.deleted', id);
     });

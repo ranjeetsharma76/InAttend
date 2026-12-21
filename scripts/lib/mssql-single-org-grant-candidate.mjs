@@ -1,4 +1,5 @@
 // Review/test candidate only. Does not connect, deploy, or approve a production gate.
+import { SINGLE_ORG_UNSCOPED_LEGACY_CLEANUP } from '../../server/mssql-single-org-legacy-cleanup.js';
 const id=value=>{
  if(typeof value!=='string'||!/^[A-Za-z0-9_.-]{1,128}$/.test(value))throw new Error('Invalid SQL principal.');
  return `[${value}]`;
@@ -10,6 +11,11 @@ export const SINGLE_ORG_WORKFLOW_GRANTS=Object.freeze({
  EXECUTE:Object.freeze(['inattend_revoke_session','inattend_revoke_user_sessions','inattend_scoped_invalidate_password_resets','inattend_scoped_revoke_role_assignment','inattend_scoped_revoke_user_role_grant','inattend_scoped_delete_device_employee_mappings'])
 });
 export const SINGLE_ORG_BOOTSTRAP_EXECUTE=Object.freeze(['login','session','logout','roleCompanies','reset','device','recoveryUsername','recoveryEmail','alertCompanies','digestEmail','digestWhatsapp'].map(x=>`inattend_company_discover_${x}`));
+export const SINGLE_ORG_FORBIDDEN_RUNTIME_PROCS=SINGLE_ORG_UNSCOPED_LEGACY_CLEANUP;
+const forbiddenSet=new Set(SINGLE_ORG_FORBIDDEN_RUNTIME_PROCS.map(x=>x.toLowerCase()));
+for(const proc of SINGLE_ORG_WORKFLOW_GRANTS.EXECUTE){
+ if(forbiddenSet.has(proc.toLowerCase()))throw new Error(`Forbidden legacy cleanup procedure in grant candidate: ${proc}`);
+}
 
 export function buildSingleOrgGrantCandidate({runtime,bootstrap,includeSetupState=false}){
  const run=id(runtime),boot=id(bootstrap);

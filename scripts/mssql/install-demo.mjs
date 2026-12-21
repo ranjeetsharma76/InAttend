@@ -42,7 +42,7 @@ IF IS_SRVROLEMEMBER('sysadmin')<>1 THROW 51000,'Run as the local SQL installatio
 SELECT CONVERT(int,SERVERPROPERTY('ProductMajorVersion')),ISNULL(DB_ID('InAttend'),0);`;
 console.log('Engine major version and existing InAttend ID (0 if absent):',sql(preflight,'master'));
 if(mode==='--check')process.exit(0);
-if(migrations.some(m=>m.version===68)||Math.max(...migrations.map(m=>m.version))!==115)throw Error('Review the grants for this migration set.');
+if(migrations.some(m=>m.version===68)||Math.max(...migrations.map(m=>m.version))!==132)throw Error('Review the grants for this migration set.');
 const grants=fs.readFileSync(new URL('./demo-grants.sql',import.meta.url),'utf8').replaceAll('[InAttend_', '['+database+'_');
 const envFile='.env.mssql',adminFile='.data/localadmin.txt';
 if(!rehearsal){

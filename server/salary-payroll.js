@@ -844,7 +844,7 @@ export function registerSalaryPayroll(app, { db, auth, can, wrap, audit }) {
       const tpls = await q('SELECT name, components_json FROM salary_templates WHERE company_id=?', [c]);
       const usedBy = tpls.find(t => safeJson(t.components_json, []).some(item => String(item.code || '').toUpperCase() === String(cur.code || '').toUpperCase()));
       if (usedBy) throw fail(`Cannot delete "${cur.name}" because CTC template "${usedBy.name}" references it. Deactivate it instead.`, 409);
-      if (db.provider === 'mssql') await q('EXEC dbo.inattend_delete_salary_component ?, ?', [id, c]);
+      if (db.provider === 'mssql') await q('EXEC dbo.inattend_scoped_delete_salary_component ?, ?', [id, c]);
       else await q('DELETE FROM salary_components WHERE id=? AND company_id=?', [id, c]);
       await audit(q, req.user, 'salary.component_deleted', id);
     });
@@ -934,7 +934,7 @@ export function registerSalaryPayroll(app, { db, auth, can, wrap, audit }) {
       if (!existing.length) throw fail('Salary template not found.', 404);
       const assigned = await q('SELECT id FROM employee_salary_structures WHERE company_id=? AND template_id=? LIMIT 1', [c, id]);
       if (assigned.length) throw fail(`Cannot delete "${existing[0].name}" because employee salary structures reference it.`, 409);
-      if (db.provider === 'mssql') await q('EXEC dbo.inattend_delete_salary_template ?, ?', [id, c]);
+      if (db.provider === 'mssql') await q('EXEC dbo.inattend_scoped_delete_salary_template ?, ?', [id, c]);
       else await q('DELETE FROM salary_templates WHERE id=? AND company_id=?', [id, c]);
       await audit(q, req.user, 'salary.template_deleted', id);
     });

@@ -7,10 +7,12 @@ import { runEmployeesMapper } from '../imports/employeeMapperEngine.js';
 import { requireModule } from '../flags/requireModule.js';
 import { loadExternalCodeLookup } from './codeMappingsHelper.js';
 import { requestScopedDb } from '../../db-scoped-view.js';
+import {readCompanyDlq} from './companyDlqReadService.js';
+import {listOpenDlqCandidates,getCompanySyncRun,dismissCompanyDlqItem,recordCompanyDlqRetryItem} from './companyDlqAndExportOpsService.js';
 
 const fail = (message, status, code) => Object.assign(new Error(message), { status, code });
 
-async function retryDlqRows(db, user, rows, audit) {
+async function retryDlqRows(db, user, rows, audit, sessionTokenHash = null) {
   const companyId = user.company_id;
   const tenantId = user.tenant_id||user.home_company_id|| companyId;
   const now = new Date().toISOString();
@@ -19,7 +21,7 @@ async function retryDlqRows(db, user, rows, audit) {
 
   await db.scopedTransaction(user,async q => {
     const cfDefs = await loadCompanyCustomFieldDefs(q, companyId);
-    const codeLookup = await loadExternalCodeLookup(q, tenantId, companyId);
+    const codeLookup = await loadExternalCodeLookup(q, tenantId, companyId,db);
 
     const byRun = new Map();
     for (const r of rows) {
@@ -28,9 +30,10 @@ async function retryDlqRows(db, user, rows, audit) {
     }
 
     for (const [runId, group] of byRun.entries()) {
-      const runRows = await q('SELECT * FROM integration_sync_runs WHERE id=? AND company_id=?', [runId, companyId]);
-      if (!runRows.length) continue;
-      const run = runRows[0];
+      const run = db.provider==='mssql'
+        ? await getCompanySyncRun(q,{tenant:tenantId,company:companyId,runId})
+        : (await q('SELECT * FROM integration_sync_runs WHERE id=? AND company_id=?', [runId, companyId]))[0];
+      if (!run) continue;
       const records = group.map(item => ({ rowNumber: item.row_number, data: JSON.parse(item.raw_row_json || '{}') }));
       const headers = records[0] ? Object.keys(records[0].data) : [];
 
@@ -52,6 +55,16 @@ async function retryDlqRows(db, user, rows, audit) {
       const failedByRow = new Map(resRun.dlq.map(d => [d.rowNumber, d]));
       for (const item of group) {
         const err = failedByRow.get(item.row_number);
+        if (db.provider==='mssql') {
+          if (err) {
+            failedCount++;
+            await recordCompanyDlqRetryItem(q,{sessionTokenHash,tenant:tenantId,company:companyId,actor:user.id,id:item.id,resolved:false,errorCode:err.errorCode,errorMessage:err.errorMessage,now});
+          } else {
+            resolvedCount++;
+            await recordCompanyDlqRetryItem(q,{sessionTokenHash,tenant:tenantId,company:companyId,actor:user.id,id:item.id,resolved:true,now});
+          }
+          continue;
+        }
         if (err) {
           failedCount++;
           await q(
@@ -67,8 +80,10 @@ async function retryDlqRows(db, user, rows, audit) {
         }
       }
 
-      const openRows = await q('SELECT COUNT(*) AS n FROM integration_dlq WHERE company_id=? AND sync_run_id=? AND resolved=0', [companyId, runId]);
-      await q('UPDATE integration_sync_runs SET dlq_count=? WHERE id=? AND company_id=?', [Number(openRows[0]?.n || 0), runId, companyId]);
+      if (db.provider!=='mssql') {
+        const openRows = await q('SELECT COUNT(*) AS n FROM integration_dlq WHERE company_id=? AND sync_run_id=? AND resolved=0', [companyId, runId]);
+        await q('UPDATE integration_sync_runs SET dlq_count=? WHERE id=? AND company_id=?', [Number(openRows[0]?.n || 0), runId, companyId]);
+      }
     }
 
     await audit(q, user, 'integration.dlq_retried', `${resolvedCount} resolved, ${failedCount} failed`);
@@ -86,6 +101,7 @@ export function registerDlqRoutes(app, { db, auth, can, wrap, audit }) {
     const status = String(req.query.status || 'OPEN').toUpperCase();
     const errorCode = typeof req.query.errorCode === 'string' ? req.query.errorCode.trim() : '';
     const syncRunId = typeof req.query.syncRunId === 'string' ? req.query.syncRunId.trim() : '';
+    if(db.provider==='mssql')return res.json({items:await readCompanyDlq({db,user:req.user,status,errorCode,syncRunId})});
     const where = ['d.company_id=?'];
     const args = [req.user.company_id];
 
@@ -109,7 +125,7 @@ export function registerDlqRoutes(app, { db, auth, can, wrap, audit }) {
   }));
 
   app.get('/api/integrations/dlq.csv', auth, gateHris, canDlq, wrap(async (req, res) => {
-    const items = await requestScopedDb(db,req.user).query(
+    const items = db.provider==='mssql'?await readCompanyDlq({db,user:req.user,exportRows:true}):await requestScopedDb(db,req.user).query(
       `SELECT d.sync_run_id, d.row_number, d.error_code, d.identifier, d.error_message, d.resolution_status, d.raw_row_json
        FROM integration_dlq d WHERE d.company_id=? ORDER BY d.created_at DESC, d.row_number ASC LIMIT 500`,
       [req.user.company_id]
@@ -125,28 +141,43 @@ export function registerDlqRoutes(app, { db, auth, can, wrap, audit }) {
 
   app.post('/api/integrations/dlq/retry-all', auth, gateHris, canDlq, wrap(async (req, res) => {
     const d = z.object({ syncRunId: z.string().uuid().optional(), errorCode: z.string().max(64).optional() }).optional().default({}).parse(req.body);
-    const where = ['company_id=?', 'resolved=0'];
-    const args = [req.user.company_id];
-    if (d.syncRunId) { where.push('sync_run_id=?'); args.push(d.syncRunId); }
-    if (d.errorCode) { where.push('error_code=?'); args.push(d.errorCode); }
-    const rows = await requestScopedDb(db,req.user).query(`SELECT * FROM integration_dlq WHERE ${where.join(' AND ')} ORDER BY row_number ASC`, args);
+    let rows;
+    if (db.provider==='mssql') {
+      rows = await listOpenDlqCandidates({db,user:req.user,syncRunId:d.syncRunId||'',errorCode:d.errorCode||''});
+    } else {
+      const where = ['company_id=?', 'resolved=0'];
+      const args = [req.user.company_id];
+      if (d.syncRunId) { where.push('sync_run_id=?'); args.push(d.syncRunId); }
+      if (d.errorCode) { where.push('error_code=?'); args.push(d.errorCode); }
+      rows = await requestScopedDb(db,req.user).query(`SELECT * FROM integration_dlq WHERE ${where.join(' AND ')} ORDER BY row_number ASC`, args);
+    }
     if (!rows.length) return res.json({ resolvedCount: 0, failedCount: 0, totalAttempted: 0 });
-    const out = await retryDlqRows(db, req.user, rows, audit);
+    const out = await retryDlqRows(db, req.user, rows, audit, req.sessionTokenHash);
     res.json({ totalAttempted: rows.length, ...out });
   }));
 
   app.post('/api/integrations/dlq/retry-selected', auth, gateHris, canDlq, wrap(async (req, res) => {
     const { ids } = z.object({ ids: z.array(z.string().uuid()).min(1).max(200) }).parse(req.body);
-    const marks = ids.map(() => '?').join(',');
-    const rows = await requestScopedDb(db,req.user).query(`SELECT * FROM integration_dlq WHERE company_id=? AND resolved=0 AND id IN (${marks}) ORDER BY row_number ASC`, [req.user.company_id, ...ids]);
+    let rows;
+    if (db.provider==='mssql') {
+      const wanted=new Set(ids.map(x=>x.toLowerCase()));
+      rows=(await listOpenDlqCandidates({db,user:req.user})).filter(r=>wanted.has(String(r.id).toLowerCase()));
+    } else {
+      const marks = ids.map(() => '?').join(',');
+      rows = await requestScopedDb(db,req.user).query(`SELECT * FROM integration_dlq WHERE company_id=? AND resolved=0 AND id IN (${marks}) ORDER BY row_number ASC`, [req.user.company_id, ...ids]);
+    }
     if (!rows.length) throw fail('No open DLQ items matched selection.', 404, 'NOT_FOUND');
-    const out = await retryDlqRows(db, req.user, rows, audit);
+    const out = await retryDlqRows(db, req.user, rows, audit, req.sessionTokenHash);
     res.json({ totalAttempted: rows.length, ...out });
   }));
 
   app.post('/api/integrations/dlq/:id/dismiss', auth, gateHris, canDlq, wrap(async (req, res) => {
     const id = z.string().uuid().parse(req.params.id);
     const { reason } = z.object({ reason: z.string().trim().min(3).max(500) }).parse(req.body);
+    if (db.provider==='mssql') {
+      await dismissCompanyDlqItem({db,user:req.user,sessionTokenHash:req.sessionTokenHash,id,reason});
+      return res.json({ ok: true, id, status: 'DISMISSED' });
+    }
     const now = new Date().toISOString();
     await db.scopedTransaction(req.user,async q => {
       const rows = await q('SELECT sync_run_id FROM integration_dlq WHERE id=? AND company_id=?', [id, req.user.company_id]);

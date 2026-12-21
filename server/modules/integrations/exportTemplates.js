@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { EXPORT_TEMPLATE_META, EXPORT_TEMPLATE_TYPES } from '../../../shared/integrations/constants.js';
 import { buildCsv } from '../../../shared/imports/csvUtils.js';
 import { loadExternalCodeLookup, resolveExternalCode } from './codeMappingsHelper.js';
+import { getCompanySealedDraft, listCompanySealedSnapshots, getCompanyEvidenceSnapshot } from './companySyncAndExportService.js';
 
 const fail = (message, status, code) => Object.assign(new Error(message), { status, code });
 const sha256 = s => createHash('sha256').update(s, 'utf8').digest('hex');
@@ -29,22 +30,26 @@ function trackWarning(warningsMap, category, internalCode) {
   warningsMap.set(key, cur);
 }
 
-async function loadSealedPeriodSnapshots(q, companyId, periodKey) {
-  const drafts = await q(
-    `SELECT d.id, d.period, COALESCE(r.state, 'Open') AS state
-     FROM payroll_period_drafts d
-     LEFT JOIN payroll_reconciliation r ON r.draft_id=d.id AND r.company_id=d.company_id
-     WHERE d.company_id=? AND d.period=? LIMIT 1`,
-    [companyId, periodKey]
-  );
+async function loadSealedPeriodSnapshots(q, tenantId, companyId, periodKey, db = {}) {
+  const drafts = db.provider === 'mssql'
+    ? await getCompanySealedDraft(q, { tenant: tenantId, company: companyId, periodKey })
+    : await q(
+        `SELECT d.id, d.period, COALESCE(r.state, 'Open') AS state
+         FROM payroll_period_drafts d
+         LEFT JOIN payroll_reconciliation r ON r.draft_id=d.id AND r.company_id=d.company_id
+         WHERE d.company_id=? AND d.period=? LIMIT 1`,
+        [companyId, periodKey]
+      );
   if (!drafts.length) throw fail(`Payroll period ${periodKey} not found.`, 404, 'PERIOD_NOT_FOUND');
   if (drafts[0].state !== 'Sealed') {
     throw fail(`Period ${periodKey} is currently "${drafts[0].state}". Sealed outbound exports require a Sealed snapshot.`, 409, 'PERIOD_NOT_SEALED');
   }
-  const snaps = await q(
-    'SELECT id, version, evidence_snapshot_id, payload, sha256, sealed_at FROM payroll_sealed_snapshots WHERE company_id=? AND draft_id=? ORDER BY version DESC',
-    [companyId, drafts[0].id]
-  );
+  const snaps = db.provider === 'mssql'
+    ? await listCompanySealedSnapshots(q, { tenant: tenantId, company: companyId, draftId: drafts[0].id })
+    : await q(
+        'SELECT id, version, evidence_snapshot_id, payload, sha256, sealed_at FROM payroll_sealed_snapshots WHERE company_id=? AND draft_id=? ORDER BY version DESC',
+        [companyId, drafts[0].id]
+      );
   if (!snaps.length) throw fail(`No sealed snapshot found for period ${periodKey}.`, 409, 'PERIOD_NOT_SEALED');
   for (const s of snaps) {
     if (sha256(s.payload) !== s.sha256) throw fail(`Sealed snapshot v${s.version} integrity check failed.`, 409, 'INTEGRITY_ERROR');
@@ -52,13 +57,13 @@ async function loadSealedPeriodSnapshots(q, companyId, periodKey) {
   return { draft: drafts[0], latest: snaps[0], previous: snaps[1] || null };
 }
 
-export async function generateSealedExportPackage(q, user, { periodKey, templateType, retroDelta = false }) {
+export async function generateSealedExportPackage(q, user, { periodKey, templateType, retroDelta = false },db = {}) {
   if (!EXPORT_TEMPLATE_TYPES.includes(templateType)) throw fail('Unknown export template type.', 400, 'INVALID_TEMPLATE');
   const companyId = user.company_id;
   const tenantId = user.tenant_id||user.home_company_id|| companyId;
   const meta = EXPORT_TEMPLATE_META[templateType];
 
-  const { latest, previous } = await loadSealedPeriodSnapshots(q, companyId, periodKey);
+  const { latest, previous } = await loadSealedPeriodSnapshots(q, tenantId, companyId, periodKey, db);
   const latestPayload = JSON.parse(latest.payload);
   const latestCalc = latestPayload.calculation;
   const prevCalc = previous ? JSON.parse(previous.payload).calculation : null;
@@ -97,7 +102,7 @@ export async function generateSealedExportPackage(q, user, { periodKey, template
     for (const a of assignments) if (!assignmentMeta.has(a.employee_id)) assignmentMeta.set(a.employee_id, a);
   }
 
-  const lookup=await loadExternalCodeLookup(q, tenantId, companyId);
+  const lookup=await loadExternalCodeLookup(q, tenantId, companyId,db);
   const leaves=await q("SELECT employee_id, SUM(leave_days) AS paid_days FROM leave_requests r LEFT JOIN leave_types t ON t.id=r.leave_type_id AND t.company_id=r.company_id WHERE r.company_id=? AND r.status='Approved' AND COALESCE(t.paid,1)=1 AND r.start_date<=? AND r.end_date>=? GROUP BY employee_id", [companyId, `${periodKey}-31`, `${periodKey}-01`]).catch(() => []);
   const odRows=await q("SELECT employee_id, COUNT(*) AS od_days FROM ot_od_records WHERE company_id=? AND record_type='OD' AND status IN ('Approved','Settled') AND record_date>=? AND record_date<=? GROUP BY employee_id", [companyId, `${periodKey}-01`, `${periodKey}-31`]).catch(() => []);
   const lateRows=await q('SELECT employee_id, COUNT(*) AS late_cnt FROM attendance_daily WHERE company_id=? AND attendance_date>=? AND attendance_date<=? AND late_minutes>0 GROUP BY employee_id', [companyId, `${periodKey}-01`, `${periodKey}-31`]).catch(() => []);
@@ -186,7 +191,9 @@ export async function generateSealedExportPackage(q, user, { periodKey, template
     }
   } else if (templateType === 'SF_EXTERNAL_TIME_DATA') {
     headers = ['externalCode', 'userId', 'startDate', 'startTime', 'endDate', 'endTime', 'timeType'];
-    const evRows = await q('SELECT payload FROM payroll_evidence_snapshots WHERE id=? AND company_id=?', [latest.evidence_snapshot_id, companyId]);
+    const evRows = db.provider === 'mssql'
+      ? await getCompanyEvidenceSnapshot(q, { tenant: tenantId, company: companyId, id: latest.evidence_snapshot_id })
+      : await q('SELECT payload FROM payroll_evidence_snapshots WHERE id=? AND company_id=?', [latest.evidence_snapshot_id, companyId]);
     const ev = evRows.length ? JSON.parse(evRows[0].payload) : { shifts: [] };
     const siteZones = new Map((await q('SELECT employee_id, s.time_zone FROM employee_assignments a JOIN sites s ON s.id=a.site_id AND s.company_id=a.company_id WHERE a.company_id=?', [companyId])).map(x => [x.employee_id, x.time_zone]));
     const timeTypeInternal = 'REGULAR_SHIFT';

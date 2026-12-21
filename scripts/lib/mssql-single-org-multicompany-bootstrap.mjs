@@ -122,7 +122,7 @@ export async function exerciseMultiCompanyBootstrap({fixture,directory,q,execute
    await assert.rejects(openSingleOrgRuntime({env:reusedAuditEnv,driver:fixtureDriver}),/Invalid/);
    const prepared=await prepareSingleOrgApplication({configuration:config,driver:fixtureDriver,auditTransaction,expected,migrations});
    routers.push(prepared.db);
-   assert.equal(prepared.db.schemaVersion,115);assert.equal(prepared.evidence.ok,false);assert.ok(prepared.setupState.activeSystemAdminCount>0);
+   assert.equal(prepared.db.schemaVersion,132);assert.equal(prepared.evidence.ok,false);assert.ok(prepared.setupState.activeSystemAdminCount>0);
    assert.deepEqual(prepared.bindings,{companies:2,identities:4});
    await assert.rejects(prepareSingleOrgApplication({configuration:{...config,entries:routes.slice(0,1)},driver:fixtureDriver,auditTransaction,expected,migrations}),/inventory verification/);
    await q(`GRANT SELECT (username) ON dbo.users TO [${entries[1].name}]`);

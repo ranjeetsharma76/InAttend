@@ -1,0 +1,1 @@
+-- PostgreSQL organization provisioning remains closed pending an independent implementation.

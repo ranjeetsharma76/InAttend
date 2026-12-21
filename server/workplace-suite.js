@@ -208,7 +208,7 @@ export function registerWorkplaceSuite(app, { db, auth, can, wrap, audit }) {
     await requestScopedDb(db,req.user).transaction(async q => {
       const rows = await q('SELECT id FROM company_announcements WHERE id=? AND company_id=?', [id, req.user.company_id]);
       if (!rows.length) throw fail('Announcement not found.', 404);
-      if (db.provider === 'mssql') await q('EXEC dbo.inattend_delete_company_announcement ?, ?', [id, req.user.company_id]);
+      if (db.provider === 'mssql') await q('EXEC dbo.inattend_scoped_delete_company_announcement ?, ?', [id, req.user.company_id]);
       else await q('DELETE FROM company_announcements WHERE id=? AND company_id=?', [id, req.user.company_id]);
       await audit(q, req.user, 'announcement.deleted', id);
     });

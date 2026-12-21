@@ -2,7 +2,7 @@
 // Run with a separately authorized metadata-visible audit identity in one
 // serializable transaction. This is not a startup bypass or deployment approval.
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const required=Array.from({length:115},(_,i)=>i+1).filter(v=>v!==68);
+const required=Array.from({length:135},(_,i)=>i+1).filter(v=>v!==68);
 const one=x=>x===1||x===true;
 
 export async function inspectSingleOrganization({auditTransaction,expected}){

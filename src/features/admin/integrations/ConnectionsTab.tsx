@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BellRing, FileUp, Pencil, Play, Plus, Server, Trash2 } from 'lucide-react';
+import { BellRing, FileUp, Pencil, Play, Plus, Server } from 'lucide-react';
 import { api } from '../../../api';
 import { notifyToast } from '../../../components/Toast';
 import { DataGrid, Panel, Pill } from '../../../components/ui';
@@ -8,17 +8,20 @@ import { useApp } from '../../../lib/context';
 import { dateTime } from '../../../lib/time';
 import { ConnectionEditorModal } from './ConnectionEditorModal';
 import type { IntegrationConnection } from './types';
+import {ArchiveDialog} from './ArchiveDialog';
 
 interface Props {
   connections: IntegrationConnection[];
   onReload: () => void;
+  archiveSupported: boolean;
 }
 
-export function ConnectionsTab({ connections, onReload }: Props) {
+export function ConnectionsTab({ connections, onReload, archiveSupported }: Props) {
   const { can } = useApp();
   const canEdit = can('company.configure');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<IntegrationConnection | null>(null);
+  const [archiveTarget,setArchiveTarget]=useState<IntegrationConnection|null>(null);
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [checkingMissing, setCheckingMissing] = useState(false);
 
@@ -58,16 +61,6 @@ export function ConnectionsTab({ connections, onReload }: Props) {
     }
   }
 
-  async function handleDelete(conn: IntegrationConnection) {
-    try {
-      await api(`/integrations/connections/${conn.id}`, { method: 'DELETE' });
-      notifyToast(`Deleted connection "${conn.name}".`, 'info');
-      onReload();
-    } catch (e) {
-      notifyToast((e as Error).message, 'bad');
-    }
-  }
-
   return (
     <div className="space-y-4">
       <Panel
@@ -88,6 +81,7 @@ export function ConnectionsTab({ connections, onReload }: Props) {
             <FileUp size={14} /> Manual Pilot CSV Upload
           </button>
         </div>
+        <p className="integration-helper">New connections belong to the current company. Organization-wide changes are currently unavailable.{!archiveSupported && ' Archiving is unavailable for this database.'}</p>
         <p className="integration-helper">Manual Pilot CSV Upload opens Bulk CSV Import, where you can preview and map a file before committing it. Use it to test a feed before enabling SFTP.</p>
 
         <DataGrid
@@ -102,7 +96,7 @@ export function ConnectionsTab({ connections, onReload }: Props) {
               render: r => (
                 <div>
                   <strong className="flex items-center gap-1.5"><Server size={13} className="text-teal-700 shrink-0" /> {r.name}</strong>
-                  <small className="text-slate-500">{r.externalSource} · <strong>{r.direction}</strong> · {r.transport}</small>
+                  <small className="text-slate-500">{r.externalSource} · <strong>{r.direction}</strong> · {r.transport} · {r.companyId ? 'Company' : 'Organization'}</small>
                 </div>
               ),
             },
@@ -134,7 +128,7 @@ export function ConnectionsTab({ connections, onReload }: Props) {
               label: 'Status',
               render: r => (
                 <div className="flex items-center gap-1.5">
-                  <Pill tone={r.isEnabled ? 'ok' : 'neutral'}>{r.isEnabled ? 'Enabled' : 'Paused'}</Pill>
+                  <Pill tone={r.isEnabled ? 'ok' : 'neutral'}>{r.archivedAt ? 'Archived' : r.isEnabled ? 'Enabled' : 'Paused'}</Pill>
                   {r.lastMissingAlertAt && (!r.lastSuccessAt || r.lastMissingAlertAt >= r.lastSuccessAt) && (
                     <Pill tone="warn">Missing File</Pill>
                   )}
@@ -148,14 +142,14 @@ export function ConnectionsTab({ connections, onReload }: Props) {
               render: r => (
                 <div className="flex items-center gap-1.5">
                   {r.transport === 'SFTP' && r.direction !== 'OUTBOUND' && (
-                    <button type="button" className="button sm primary whitespace-nowrap shrink-0" disabled={syncingId === r.id} onClick={() => void handleRunSync(r)}>
+                    <button type="button" className="button sm primary whitespace-nowrap shrink-0" disabled={!r.isEnabled || syncingId === r.id} onClick={() => void handleRunSync(r)}>
                       <Play size={12} /> {syncingId === r.id ? 'Syncing...' : 'Run Sync Now'}
                     </button>
                   )}
                   {canEdit && (
                     <>
-                      <button type="button" className="button sm" onClick={() => { setEditing(r); setModalOpen(true); }} title="Edit"><Pencil size={12} /></button>
-                      <button type="button" className="button sm" onClick={() => void handleDelete(r)} title="Delete"><Trash2 size={12} /></button>
+                      <button type="button" className="button sm" disabled={!r.companyId||!!r.archivedAt} onClick={() => { setEditing(r); setModalOpen(true); }} title={r.companyId ? 'Edit' : 'Organization-wide changes are unavailable.'}><Pencil size={12} /></button>
+                      {archiveSupported&&r.companyId&&<button type="button" className="button sm" onClick={()=>setArchiveTarget(r)}>{r.archivedAt?'Restore':'Archive'}</button>}
                     </>
                   )}
                 </div>
@@ -164,6 +158,8 @@ export function ConnectionsTab({ connections, onReload }: Props) {
           ]}
         />
       </Panel>
+
+      <ArchiveDialog target={archiveTarget} base="/integrations/connections" onClose={()=>setArchiveTarget(null)} onSaved={()=>{setArchiveTarget(null);onReload()}} />
 
       <ConnectionEditorModal
         open={modalOpen}

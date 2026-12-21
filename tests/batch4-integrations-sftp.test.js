@@ -63,6 +63,21 @@ async function setupBatch4Env(t) {
   return { db, app, req, login, admin, companyId, siteId, setModules };
 }
 
+test('mapping list paginates and filters within the active company',async t=>{
+ const {db,req,admin,companyId,setModules}=await setupBatch4Env(t);
+ assert.equal((await setModules({INT_HRIS_SYNC:true},'Enable mapping test')).status,200);
+ const other=randomUUID(),now=new Date().toISOString();
+ await db.query('INSERT INTO companies(id,name,created_at) VALUES(?,?,?)',[other,'Other company',now]);
+ for(let i=0;i<33;i++)await db.query('INSERT INTO external_code_mappings(id,tenant_id,company_id,external_source,category,external_code,internal_code,updated_at) VALUES(?,?,?,?,?,?,?,?)',[randomUUID(),companyId,companyId,'WORKDAY','SITE',`CODE-${String(i).padStart(2,'0')}`,`SITE-${i}`,now]);
+ await db.query('INSERT INTO external_code_mappings(id,tenant_id,company_id,external_source,category,external_code,internal_code,updated_at) VALUES(?,?,?,?,?,?,?,?)',[randomUUID(),companyId,null,'WORKDAY','SITE','CODE-SHARED','SHARED',now]);
+ await db.query('INSERT INTO external_code_mappings(id,tenant_id,company_id,external_source,category,external_code,internal_code,updated_at) VALUES(?,?,?,?,?,?,?,?)',[randomUUID(),companyId,other,'WORKDAY','SITE','CODE-FOREIGN','FOREIGN',now]);
+ const response=await req('/api/integrations/code-mappings?page=2&pageSize=10&search=CODE&externalSource=WORKDAY&category=SITE','GET',undefined,admin);
+ assert.equal(response.status,200);const body=await response.json();assert.equal(body.total,34);assert.equal(body.mappings.length,10);assert.equal(body.mappings[0].externalCode,'CODE-10');assert.ok(body.mappings.every(x=>x.companyId===companyId||x.companyId===null));
+ const last=await (await req('/api/integrations/code-mappings?page=4&pageSize=10&search=CODE','GET',undefined,admin)).json();assert.equal(last.total,34);assert.equal(last.mappings.length,4);assert.ok(last.mappings.some(x=>x.companyId===null));
+ assert.equal((await req('/api/integrations/code-mappings?pageSize=101','GET',undefined,admin)).status,400);
+ assert.equal((await req('/api/integrations/code-mappings?sortBy=invalid','GET',undefined,admin)).status,400);
+});
+
 test('Batch 4: Module gating, disable lock, SSRF/host-key, SFTP atomic sync, PGP, DLQ retry, Workday matrix, and Sealed exports', async t => {
   const { db, app, req, login, admin, companyId, siteId, setModules } = await setupBatch4Env(t);
 
@@ -98,6 +113,7 @@ test('Batch 4: Module gating, disable lock, SSRF/host-key, SFTP atomic sync, PGP
 
   // 5. Create SFTP connection + verify secret_ciphertext never leaks + SSH host-key fingerprint mismatch check
   const connRes = await req('/api/integrations/connections', 'POST', {
+    scope: 'company',
     name: 'SuccessFactors SFTP',
     externalSource: 'SUCCESSFACTORS',
     direction: 'BIDIRECTIONAL',
@@ -149,6 +165,7 @@ test('Batch 4: Module gating, disable lock, SSRF/host-key, SFTP atomic sync, PGP
 
   // Seed mapping for MGR1's cost center so MGR1 creates cleanly while EMP1 quarantines on CC-UNMAPPED
   assert.equal((await req('/api/integrations/code-mappings', 'POST', {
+    scope: 'company',
     externalSource: 'SUCCESSFACTORS',
     category: 'COST_CENTER',
     externalCode: 'CC-ENG-EXT',
@@ -207,8 +224,12 @@ test('Batch 4: Module gating, disable lock, SSRF/host-key, SFTP atomic sync, PGP
   const adminId=(await db.query("SELECT id FROM users WHERE username='admin'"))[0].id;
   await db.query('INSERT INTO role_assignments(id,user_id,company_id,role,created_at,created_by) VALUES(?,?,?,?,?,?)',[randomUUID(),adminId,foreignCompany,'system_admin',foreignNow,adminId]);
   const otherHeaders={'x-company-id':foreignCompany};
+  const sharedConnection=randomUUID(),sharedMapping=randomUUID();
+  await db.query('INSERT INTO integration_connections(id,tenant_id,company_id,name,external_source,transport,created_at,updated_at) VALUES(?,?,NULL,?,?,?,?,?)',[sharedConnection,companyId,'Shared fixture','GENERIC','MANUAL_ONLY',foreignNow,foreignNow]);
+  await db.query('INSERT INTO external_code_mappings(id,tenant_id,company_id,external_source,category,external_code,internal_code,updated_at) VALUES(?,?,NULL,?,?,?,?,?)',[sharedMapping,companyId,'GENERIC','SITE','SHARED','SHARED',foreignNow]);
   const otherConnections=await (await req('/api/integrations/connections','GET',undefined,admin,otherHeaders)).json();
-  assert.ok(otherConnections.connections.some(x=>x.id===conn.id));
+  assert.ok(!otherConnections.connections.some(x=>x.id===conn.id));
+  assert.ok(otherConnections.connections.some(x=>x.id===sharedConnection));
   assert.ok(otherConnections.connections.some(x=>x.id===foreignConnection));
   const otherMappings=await (await req('/api/integrations/code-mappings','GET',undefined,admin,otherHeaders)).json();
   assert.ok(otherMappings.mappings.some(x=>x.id===foreignMapping));
@@ -221,6 +242,7 @@ test('Batch 4: Module gating, disable lock, SSRF/host-key, SFTP atomic sync, PGP
 
   // 7. Add COST_CENTER mapping, verify retry now creates employee & quarantines on missing manager, then insert manager & retry -> succeeds!
   const mapRes = await req('/api/integrations/code-mappings', 'POST', {
+    scope: 'company',
     externalSource: 'SUCCESSFACTORS',
     category: 'COST_CENTER',
     externalCode: 'CC-UNMAPPED',
@@ -415,6 +437,7 @@ test('Batch 4: Module gating, disable lock, SSRF/host-key, SFTP atomic sync, PGP
 
   // Add OT_PAY_COMPONENT mapping, preview SF_OT_NON_RECURRING + RETRO_DELTA, verify deterministic seqNumber & deltaHrs=2
   await req('/api/integrations/code-mappings', 'POST', {
+    scope: 'company',
     externalSource: 'SUCCESSFACTORS', category: 'OT_PAY_COMPONENT', externalCode: 'PC_OT_150', internalCode: 'OT_REGULAR',
   }, admin);
   const otDeltaPreview = await (await req('/api/integrations/exports/preview', 'POST', {

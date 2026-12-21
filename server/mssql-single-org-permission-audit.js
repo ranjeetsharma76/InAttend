@@ -6,16 +6,18 @@ const key=x=>`${x.schema_name}.${x.object_name}`.toLowerCase();
 const allowedName=x=>typeof x==='string'&&/^[A-Za-z0-9_]{1,128}$/.test(x);
 const unscopedLegacy=new Set(SINGLE_ORG_UNSCOPED_LEGACY_CLEANUP);
 const roles=['securityadmin','serveradmin','setupadmin','dbcreator','processadmin','diskadmin','bulkadmin'];
+const dbRoles=['db_datawriter','db_ddladmin','db_securityadmin','db_accessadmin','db_backupoperator'];
 const serverRights=['CONTROL SERVER','ALTER ANY LOGIN','ALTER ANY SERVER ROLE','IMPERSONATE ANY LOGIN','ALTER ANY DATABASE','CREATE ANY DATABASE'];
 const databaseRights=['ALTER ANY USER','ALTER ANY ROLE','ALTER ANY SCHEMA','ALTER ANY SECURITY POLICY'];
-const extra=[...roles.map((n,i)=>`IS_SRVROLEMEMBER(N'${n}') role_${i}`),...serverRights.map((n,i)=>`HAS_PERMS_BY_NAME(NULL,NULL,N'${n}') server_${i}`),...databaseRights.map((n,i)=>`HAS_PERMS_BY_NAME(DB_NAME(),N'DATABASE',N'${n}') database_${i}`)];
-const flags=['db_owner','sysadmin','db_control','schema_alter','create_table',...roles.map((_,i)=>`role_${i}`),...serverRights.map((_,i)=>`server_${i}`),...databaseRights.map((_,i)=>`database_${i}`)];
+const extra=[...roles.map((n,i)=>`IS_SRVROLEMEMBER(N'${n}') role_${i}`),...dbRoles.map((n,i)=>`IS_ROLEMEMBER(N'${n}') dbrole_${i}`),...serverRights.map((n,i)=>`HAS_PERMS_BY_NAME(NULL,NULL,N'${n}') server_${i}`),...databaseRights.map((n,i)=>`HAS_PERMS_BY_NAME(DB_NAME(),N'DATABASE',N'${n}') database_${i}`)];
+const flags=['db_owner','sysadmin','db_control','schema_alter','create_table',...roles.map((_,i)=>`role_${i}`),...dbRoles.map((_,i)=>`dbrole_${i}`),...serverRights.map((_,i)=>`server_${i}`),...databaseRights.map((_,i)=>`database_${i}`)];
 
-export async function inspectSingleOrgPermissions({auditQuery,principalQuery,expected,kind,bootstrapObjects=[]}){
+export async function inspectSingleOrgPermissions({auditQuery,principalQuery,expected,kind,bootstrapObjects=[],approvedObjects=null}){
  if(![auditQuery,principalQuery].every(x=>typeof x==='function')||!expected||
   !['server','database','login'].every(k=>typeof expected[k]==='string'&&expected[k].length>0)||
   !Number.isSafeInteger(expected.databaseId)||expected.databaseId<=4||!['runtime','bootstrap'].includes(kind)||
-  !Array.isArray(bootstrapObjects)||bootstrapObjects.some(x=>!allowedName(x))||new Set(bootstrapObjects.map(x=>x.toLowerCase())).size!==bootstrapObjects.length)
+  !Array.isArray(bootstrapObjects)||bootstrapObjects.some(x=>!allowedName(x))||new Set(bootstrapObjects.map(x=>x.toLowerCase())).size!==bootstrapObjects.length||
+  (approvedObjects!==null&&(!Array.isArray(approvedObjects)||approvedObjects.some(x=>!allowedName(x)))))
   throw new Error('Invalid single-organization permission audit request.');
  const target=row=>row&&typeof row.server_name==='string'&&row.server_name.toLowerCase()===expected.server.toLowerCase()&&
   typeof row.database_name==='string'&&row.database_name.toLowerCase()===expected.database.toLowerCase()&&Number(row.database_id)===expected.databaseId;
@@ -30,6 +32,7 @@ export async function inspectSingleOrgPermissions({auditQuery,principalQuery,exp
  const before=await auditQuery(catalogSql);
  if(!Array.isArray(before)||!before.length||before.some(x=>!allowedName(x.schema_name)||!allowedName(x.object_name)||!['U','V','P','FN','IF','TF'].includes(x.object_type))||new Set(before.map(key)).size!==before.length)return result;
  const allow=new Set(bootstrapObjects.map(x=>x.toLowerCase()));
+ const approved=approvedObjects===null?null:new Set(approvedObjects.map(x=>x.toLowerCase()));
  for(const object of before){
   const name=`[${object.schema_name}].[${object.object_name}]`;
   const p=await principalQuery("SELECT HAS_PERMS_BY_NAME(?,N'OBJECT',N'ALTER') can_alter,HAS_PERMS_BY_NAME(?,N'OBJECT',N'CONTROL') can_control,HAS_PERMS_BY_NAME(?,N'OBJECT',N'SELECT') can_select,HAS_PERMS_BY_NAME(?,N'OBJECT',N'INSERT') can_insert,HAS_PERMS_BY_NAME(?,N'OBJECT',N'UPDATE') can_update,HAS_PERMS_BY_NAME(?,N'OBJECT',N'DELETE') can_delete,HAS_PERMS_BY_NAME(?,N'OBJECT',N'EXECUTE') can_execute",Array(7).fill(name));
@@ -38,6 +41,11 @@ export async function inspectSingleOrgPermissions({auditQuery,principalQuery,exp
   const denied=['can_alter','can_control'];
   if(['U','V'].includes(object.object_type))denied.push('can_delete');
   if(kind==='runtime'&&object.schema_name.toLowerCase()==='dbo'&&unscopedLegacy.has(object.object_name.toLowerCase())){denied.push('can_execute');result.legacyProceduresChecked++}
+  if(kind==='runtime'&&approved!==null&&!(object.schema_name.toLowerCase()==='dbo'&&approved.has(object.object_name.toLowerCase()))){
+   if(['U','V'].includes(object.object_type))denied.push('can_select','can_insert','can_update');
+   if(['P','FN'].includes(object.object_type))denied.push('can_execute');
+   if(['IF','TF'].includes(object.object_type))denied.push('can_select');
+  }
   if(kind==='bootstrap'){
    const permitted=object.schema_name.toLowerCase()==='dbo'&&allow.has(object.object_name.toLowerCase());
    if(['U','V'].includes(object.object_type))denied.push('can_select','can_insert','can_update');

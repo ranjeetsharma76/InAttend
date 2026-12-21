@@ -24,7 +24,7 @@ import {inspectFlagV8Signer} from './lib/mssql-flag-v8-health.mjs';
 import {inspectFlagV9Signer} from './lib/mssql-flag-v9-health.mjs';
 
 export const REQUIRED_MIGRATION_VERSIONS = Object.freeze(
-  Array.from({ length: 115 }, (_, i) => i + 1).filter(v => v !== 68),
+  Array.from({ length: 135 }, (_, i) => i + 1).filter(v => v !== 68),
 );
 
 export const DENIED_PUBLIC_TABLES = Object.freeze([
@@ -82,8 +82,8 @@ export function evaluateGoLiveGate(snapshot, { runtimePrincipal = '', allowSetup
   const ledgerMax=validVersions?snapshot.appliedVersions.reduce((max,v)=>Math.max(max,v),0):null;
   add(
     'migrations.version',
-    Number.isSafeInteger(snapshot.maxVersion) && snapshot.maxVersion >= 115 && snapshot.maxVersion===ledgerMax,
-    `maxVersion=${snapshot.maxVersion} ledgerMax=${ledgerMax} (require >= 115 and exact agreement)`,
+    Number.isSafeInteger(snapshot.maxVersion) && snapshot.maxVersion >= 132 && snapshot.maxVersion===ledgerMax,
+    `maxVersion=${snapshot.maxVersion} ledgerMax=${ledgerMax} (require >= 132 and exact agreement)`,
   );
   const appliedSet = new Set(validVersions ? snapshot.appliedVersions : []);
   const missingMigrations = REQUIRED_MIGRATION_VERSIONS.filter(v => !appliedSet.has(v));

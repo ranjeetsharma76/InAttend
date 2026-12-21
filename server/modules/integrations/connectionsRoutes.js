@@ -9,6 +9,10 @@ import { validatePrivateKeyRef, validatePublicKeyArmored } from './pgpAdapter.js
 import { createSftpTransport } from './sftpTransport.js';
 import { checkMissingFileDeadMansSwitch, runConnectionInboundSync } from './sftpSyncEngine.js';
 import { assertSafeSftpHost, sanitizeRemotePath } from './ssrfGuard.js';
+import {requireCompanyOwnedIntegration,rejectIntegrationDeletion,requireEnabledConnection} from './archiveBoundary.js';
+import {changeIntegrationArchive} from './archiveService.js';
+import {loadCompanyIntegrationHistory} from './companyIntegrationHistoryService.js';
+import {listCompanyConnections,getCompanyConnection,writeCompanyConnection} from './companyIntegrationConnectionsService.js';
 
 const fail = (message, status, code) => Object.assign(new Error(message), { status, code });
 
@@ -52,19 +56,20 @@ export function sanitizeConnectionRow(r) {
     port: Number(r.port || 22),
     username: r.username || '',
     authMethod: r.auth_method || 'SSH_KEY',
-    hasSecret: Boolean(r.secret_ciphertext),
+    hasSecret: Boolean(r.secret_ciphertext || Number(r.has_secret)),
     knownHostFingerprint: r.known_host_fingerprint || '',
     inboundPath: r.inbound_path || '',
     outboundPath: r.outbound_path || '',
     archivePath: r.archive_path || '',
     requireReadyMarker: Boolean(Number(r.require_ready_marker)),
     pgpEnabled: Boolean(Number(r.pgp_enabled)),
-    hasPgpPublicKey: Boolean(r.pgp_public_key_armored),
+    hasPgpPublicKey: Boolean(r.pgp_public_key_armored || Number(r.has_pgp_public_key)),
     pgpPrivateKeyRef: r.pgp_private_key_ref || '',
     mappingProfileId: r.mapping_profile_id || '',
     scheduleCron: r.schedule_cron || '',
     expectedIntervalMinutes: Number(r.expected_interval_minutes || 1440),
     isEnabled: Boolean(Number(r.is_enabled)),
+    archivedAt: r.archived_at || null,
     lastCheckedAt: r.last_checked_at || null,
     lastSuccessAt: r.last_success_at || null,
     lastMissingAlertAt: r.last_missing_alert_at || null,
@@ -92,12 +97,16 @@ export function registerConnectionsRoutes(app, { db, auth, can, wrap, audit }) {
 
     await assertSafeSftpHost(d.host);
     let cipher = d.secret ? encryptSecret(d.secret) : '';
-    if (!cipher && d.connectionId) {
-      const existing = await requestScopedDb(db,req.user).query('SELECT secret_ciphertext,host,port,username,auth_method,known_host_fingerprint FROM integration_connections WHERE id=? AND tenant_id=? AND (company_id IS NULL OR company_id=?)', [d.connectionId, req.user.tenant_id||req.user.home_company_id|| req.user.company_id,req.user.company_id]);
-      if (!existing.length) throw fail('Connection not found.',404,'NOT_FOUND');
-      const saved=existing[0];
-      if(String(saved.host||'').toLowerCase()!==d.host.toLowerCase()||Number(saved.port||22)!==d.port||String(saved.username||'')!==d.username||saved.auth_method!==d.authMethod||String(saved.known_host_fingerprint||'')!==String(d.knownHostFingerprint||''))throw fail('Supply the secret again when changing connection details.',400,'CONNECTION_DETAILS_CHANGED');
-      cipher = existing[0]?.secret_ciphertext || '';
+    if (d.connectionId) {
+      const saved = db.provider==='mssql'
+        ? await getCompanyConnection({db,user:req.user,id:d.connectionId})
+        : (await requestScopedDb(db,req.user).query('SELECT secret_ciphertext,host,port,username,auth_method,known_host_fingerprint,is_enabled FROM integration_connections WHERE id=? AND tenant_id=? AND (company_id IS NULL OR company_id=?)', [d.connectionId, req.user.tenant_id||req.user.home_company_id|| req.user.company_id,req.user.company_id]))[0];
+      if (!saved) throw fail('Connection not found.',404,'NOT_FOUND');
+      requireEnabledConnection(saved);
+      if(!cipher){
+        if(String(saved.host||'').toLowerCase()!==d.host.toLowerCase()||Number(saved.port||22)!==d.port||String(saved.username||'')!==d.username||saved.auth_method!==d.authMethod||String(saved.known_host_fingerprint||'')!==String(d.knownHostFingerprint||''))throw fail('Supply the secret again when changing connection details.',400,'CONNECTION_DETAILS_CHANGED');
+        cipher = saved.secret_ciphertext || '';
+      }
     }
     const transport = createSftpTransport({
       id: d.connectionId, host: d.host, port: d.port, username: d.username, auth_method: d.authMethod,
@@ -114,6 +123,7 @@ export function registerConnectionsRoutes(app, { db, auth, can, wrap, audit }) {
   }));
 
   app.get('/api/integrations/runs', auth, gateHris, canInt, wrap(async (req, res) => {
+    if(db.provider==='mssql')return res.json(await loadCompanyIntegrationHistory({db,user:req.user}));
     const c = req.user.company_id;
     const [inbound, outbound] = await Promise.all([
       requestScopedDb(db,req.user).query(
@@ -136,16 +146,18 @@ export function registerConnectionsRoutes(app, { db, auth, can, wrap, audit }) {
   }));
 
   app.get('/api/integrations/connections', auth, gateHris, canInt, wrap(async (req, res) => {
-    const tenantId = req.user.tenant_id||req.user.home_company_id|| req.user.company_id;
-    const rows = await requestScopedDb(db,req.user).query(
-      'SELECT * FROM integration_connections WHERE tenant_id=? AND (company_id IS NULL OR company_id=?) ORDER BY name ASC',
-      [tenantId, req.user.company_id]
-    );
-    res.json({ connections: rows.map(sanitizeConnectionRow) });
+    const rows = db.provider==='mssql'
+      ? await listCompanyConnections({db,user:req.user})
+      : await requestScopedDb(db,req.user).query(
+          'SELECT * FROM integration_connections WHERE tenant_id=? AND (company_id IS NULL OR company_id=?) ORDER BY name ASC',
+          [req.user.tenant_id||req.user.home_company_id|| req.user.company_id, req.user.company_id]
+        );
+    res.json({ connections: rows.map(sanitizeConnectionRow), archiveSupported: db.provider==='sqlite'||(db.provider==='mssql'&&typeof db.orgArchiveIdentity==='function') });
   }));
 
   app.post('/api/integrations/connections', auth, gateHris, canInt, wrap(async (req, res) => {
     const d = connSchema.parse(req.body);
+    if(d.scope==='tenant')requireCompanyOwnedIntegration(null);
     if (d.transport === 'SFTP') await assertSafeSftpHost(d.host);
     const pgpPub = await validatePublicKeyArmored(d.pgpPublicKeyArmored);
     const pgpRef = validatePrivateKeyRef(d.pgpPrivateKeyRef);
@@ -153,6 +165,27 @@ export function registerConnectionsRoutes(app, { db, auth, can, wrap, audit }) {
     const tenantId = req.user.tenant_id||req.user.home_company_id|| req.user.company_id;
     const companyCol = d.scope === 'company' ? req.user.company_id : null;
     const secretCipher = d.secret ? encryptSecret(d.secret) : null;
+
+    if(db.provider==='mssql'){
+      await writeCompanyConnection({
+        db,user:req.user,sessionTokenHash:req.sessionTokenHash,id,expectedVersion:0,
+        fields:{
+          name:d.name,externalSource:d.externalSource,direction:d.direction,transport:d.transport,
+          host:d.host||null,port:d.port,username:d.username||null,authMethod:d.authMethod,
+          secretCiphertext:secretCipher,knownHostFingerprint:d.knownHostFingerprint||null,
+          inboundPath:d.inboundPath?sanitizeRemotePath(d.inboundPath):null,
+          outboundPath:d.outboundPath?sanitizeRemotePath(d.outboundPath):null,
+          archivePath:d.archivePath?sanitizeRemotePath(d.archivePath):null,
+          requireReadyMarker:d.requireReadyMarker,pgpEnabled:d.pgpEnabled,
+          pgpPublicKeyArmored:pgpPub||null,pgpPrivateKeyRef:pgpRef||null,
+          mappingProfileId:d.mappingProfileId||null,scheduleCron:d.scheduleCron||null,
+          expectedIntervalMinutes:d.expectedIntervalMinutes,isEnabled:d.isEnabled,
+        },
+      });
+      const saved=await getCompanyConnection({db,user:req.user,id});
+      if(!saved)throw fail('Connection not found.',404,'NOT_FOUND');
+      return res.status(201).json(sanitizeConnectionRow(saved));
+    }
 
     await db.scopedTransaction(req.user, async q => {
       await q(
@@ -187,9 +220,39 @@ export function registerConnectionsRoutes(app, { db, auth, can, wrap, audit }) {
     const tenantId = req.user.tenant_id||req.user.home_company_id|| req.user.company_id;
     const now = new Date().toISOString();
 
+    if(db.provider==='mssql'){
+      const saved=await getCompanyConnection({db,user:req.user,id});
+      if(!saved)throw fail('Connection not found.',404,'NOT_FOUND');
+      requireCompanyOwnedIntegration(saved.company_id);
+      if(saved.archived_at)throw fail('Restore the connection before editing.',409,'INTEGRATION_ARCHIVED');
+      const expectedVersion=d.rowVersion!==undefined?d.rowVersion:Number(saved.row_version||1);
+      if(Number(saved.row_version||1)!==expectedVersion)throw fail('Connection was modified elsewhere. Refresh and retry.',409,'VERSION_CONFLICT');
+      if(!d.secret&&saved.secret_ciphertext&&(String(saved.host||'').toLowerCase()!==String(d.host||'').toLowerCase()||Number(saved.port||22)!==d.port||String(saved.username||'')!==String(d.username||'')||saved.auth_method!==d.authMethod||String(saved.known_host_fingerprint||'')!==String(d.knownHostFingerprint||'')))throw fail('Supply the secret again when changing connection details.',400,'CONNECTION_DETAILS_CHANGED');
+      await writeCompanyConnection({
+        db,user:req.user,sessionTokenHash:req.sessionTokenHash,id,expectedVersion,
+        fields:{
+          name:d.name,externalSource:d.externalSource,direction:d.direction,transport:d.transport,
+          host:d.host||null,port:d.port,username:d.username||null,authMethod:d.authMethod,
+          secretCiphertext:d.secret?encryptSecret(d.secret):null,knownHostFingerprint:d.knownHostFingerprint||null,
+          inboundPath:d.inboundPath?sanitizeRemotePath(d.inboundPath):null,
+          outboundPath:d.outboundPath?sanitizeRemotePath(d.outboundPath):null,
+          archivePath:d.archivePath?sanitizeRemotePath(d.archivePath):null,
+          requireReadyMarker:d.requireReadyMarker,pgpEnabled:d.pgpEnabled,
+          pgpPublicKeyArmored:pgpPub||null,pgpPrivateKeyRef:pgpRef||null,
+          mappingProfileId:d.mappingProfileId||null,scheduleCron:d.scheduleCron||null,
+          expectedIntervalMinutes:d.expectedIntervalMinutes,isEnabled:d.isEnabled,
+        },
+      });
+      const updated=await getCompanyConnection({db,user:req.user,id});
+      if(!updated)throw fail('Connection not found.',404,'NOT_FOUND');
+      return res.json(sanitizeConnectionRow(updated));
+    }
+
     await db.scopedTransaction(req.user, async q => {
       const cur = await q('SELECT * FROM integration_connections WHERE id=? AND tenant_id=? AND (company_id IS NULL OR company_id=?)', [id, tenantId,req.user.company_id]);
       if (!cur.length) throw fail('Connection not found.', 404, 'NOT_FOUND');
+      requireCompanyOwnedIntegration(cur[0].company_id);
+      if(cur[0].archived_at)throw fail('Restore the connection before editing.',409,'INTEGRATION_ARCHIVED');
       if (d.rowVersion !== undefined && Number(cur[0].row_version || 1) !== d.rowVersion) {
         throw fail('Connection was modified elsewhere. Refresh and retry.', 409, 'VERSION_CONFLICT');
       }
@@ -220,15 +283,23 @@ export function registerConnectionsRoutes(app, { db, auth, can, wrap, audit }) {
     res.json(sanitizeConnectionRow(updated[0]));
   }));
 
+  for(const action of ['archive','restore'])app.post(`/api/integrations/connections/:id/${action}`,auth,gateHris,can('company.configure'),wrap(async(req,res)=>{
+    const id=z.string().uuid().parse(req.params.id);
+    res.json(await changeIntegrationArchive({db,user:req.user,sessionTokenHash:req.sessionTokenHash,id,kind:'connection',restore:action==='restore',body:req.body,audit}));
+  }));
+
   app.delete('/api/integrations/connections/:id', auth, gateHris, canInt, wrap(async (req, res) => {
     const id = z.string().uuid().parse(req.params.id);
     const tenantId = req.user.tenant_id||req.user.home_company_id|| req.user.company_id;
+    if(db.provider==='mssql'){
+      const cur=await getCompanyConnection({db,user:req.user,id});
+      if(!cur)throw fail('Connection not found.',404,'NOT_FOUND');
+      rejectIntegrationDeletion();
+    }
     await db.scopedTransaction(req.user, async q => {
       const cur = await q('SELECT id FROM integration_connections WHERE id=? AND tenant_id=? AND (company_id IS NULL OR company_id=?)', [id, tenantId,req.user.company_id]);
       if (!cur.length) throw fail('Connection not found.', 404, 'NOT_FOUND');
-      if (db.provider === 'mssql') await q('EXEC dbo.inattend_delete_integration_connection ?, ?, ?', [id, tenantId, req.user.company_id]);
-      else await q('DELETE FROM integration_connections WHERE id=? AND tenant_id=? AND (company_id IS NULL OR company_id=?)', [id, tenantId,req.user.company_id]);
-      await audit(q, req.user, 'integration.connection_deleted', id);
+      rejectIntegrationDeletion();
     });
     res.status(204).end();
   }));
@@ -246,10 +317,12 @@ export function registerConnectionsRoutes(app, { db, auth, can, wrap, audit }) {
       if (replay) return res.status(replay.status).json(replay.body);
     }
 
-    const rows = await requestScopedDb(db,req.user).query('SELECT * FROM integration_connections WHERE id=? AND tenant_id=? AND (company_id IS NULL OR company_id=?)', [id, tenantId,c]);
-    if (!rows.length) throw fail('Connection not found.', 404, 'NOT_FOUND');
+    const conn = db.provider==='mssql'
+      ? await getCompanyConnection({db,user:req.user,id})
+      : (await requestScopedDb(db,req.user).query('SELECT * FROM integration_connections WHERE id=? AND tenant_id=? AND (company_id IS NULL OR company_id=?)', [id, tenantId,c]))[0];
+    if (!conn) throw fail('Connection not found.', 404, 'NOT_FOUND');
 
-    const result = await runConnectionInboundSync(requestScopedDb(db,req.user), req.user, rows[0], {
+    const result = await runConnectionInboundSync(requestScopedDb(db,req.user), req.user, conn, {
       mockStore: getMockStore(id), auditNote: d.auditNote, auditFn: audit,
     });
     if (idemKey) {

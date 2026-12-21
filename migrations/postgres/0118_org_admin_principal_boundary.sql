@@ -1,0 +1,2 @@
+-- This organization-principal boundary has not been implemented for PostgreSQL.
+-- Shared integration mutations and network archive operations remain closed.

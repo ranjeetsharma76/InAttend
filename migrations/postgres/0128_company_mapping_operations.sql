@@ -1,0 +1,1 @@
+-- SQL Server-only signed operations. PostgreSQL uses its existing scoped paths.

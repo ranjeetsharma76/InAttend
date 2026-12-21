@@ -1,0 +1,1 @@
+-- SQL Server-only signed history readers. PostgreSQL uses its existing scoped paths.

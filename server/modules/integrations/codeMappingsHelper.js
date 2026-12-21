@@ -1,15 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import { CODE_MAPPING_CATEGORIES, EXTERNAL_SOURCES } from '../../../shared/integrations/constants.js';
+import { EXTERNAL_SOURCES } from '../../../shared/integrations/constants.js';
 
 const fail = (message, status, code) => Object.assign(new Error(message), { status, code });
 
-export async function loadExternalCodeLookup(q, tenantId, companyId) {
-  const rows = await q(
+export async function loadExternalCodeLookup(q, tenantId, companyId, db = {}) {
+  if(db.provider==='mssql'&&(!Number.isSafeInteger(db.schemaVersion)||db.schemaVersion<128))throw fail('Scoped mapping lookup requires a verified database upgrade.',409,'MAPPING_SCOPE_UNAVAILABLE');
+  const rows = db.provider==='mssql' ? await q('EXEC dbo.inattend_company_mapping_active ?,?', [tenantId,companyId]) : await q(
     `SELECT id, company_id, external_source, category, external_code, internal_code, is_active, row_version, updated_at
      FROM external_code_mappings
      WHERE tenant_id=? AND (company_id IS NULL OR company_id=?) AND is_active=1`,
     [tenantId, companyId]
   );
+
+  if(db.provider==='mssql'&&rows.some(r=>String(r.tenant_id).toLowerCase()!==String(tenantId).toLowerCase()||(r.company_id!==null&&String(r.company_id).toLowerCase()!==String(companyId).toLowerCase())||Number(r.is_active)!==1))throw new Error('Invalid scoped mapping lookup result.');
 
   // Company-specific rows override tenant-wide (company_id IS NULL) rows
   const extToInt = new Map();
@@ -40,31 +43,6 @@ export function resolveExternalCode(lookup, source, category, internalCode) {
   if (!clean) return null;
   const key = `${String(source || '').toUpperCase()}|${String(category || '').toUpperCase()}|${clean.toLowerCase()}`;
   return lookup.intToExt.get(key) || null;
-}
-
-export async function listCodeMappings(q, tenantId, companyId, filters = {}) {
-  const where = ['tenant_id=?', '(company_id IS NULL OR company_id=?)'];
-  const args = [tenantId, companyId];
-  if (filters.externalSource && EXTERNAL_SOURCES.includes(filters.externalSource)) {
-    where.push('external_source=?');
-    args.push(filters.externalSource);
-  }
-  if (filters.category && CODE_MAPPING_CATEGORIES.includes(filters.category)) {
-    where.push('category=?');
-    args.push(filters.category);
-  }
-  if (filters.search) {
-    where.push('(LOWER(external_code) LIKE ? OR LOWER(internal_code) LIKE ?)');
-    const s = `%${String(filters.search).trim().toLowerCase()}%`;
-    args.push(s, s);
-  }
-  return q(
-    `SELECT id, tenant_id, company_id, external_source, category, external_code, internal_code, is_active, row_version, updated_by, updated_at
-     FROM external_code_mappings
-     WHERE ${where.join(' AND ')}
-     ORDER BY external_source, category, external_code`,
-    args
-  );
 }
 
 export async function upsertCodeMapping(q, user, input) {
@@ -107,11 +85,14 @@ export async function upsertCodeMapping(q, user, input) {
   };
 }
 
-export async function detectUnmappedCandidates(q, tenantId, companyId) {
-  const lookup = await loadExternalCodeLookup(q, tenantId, companyId);
+export async function detectUnmappedCandidates(q, tenantId, companyId, db = {}) {
+  if(db.provider==='mssql'&&(!Number.isSafeInteger(db.schemaVersion)||db.schemaVersion<129))throw fail('Scoped candidate lookup requires a verified database upgrade.',409,'MAPPING_SCOPE_UNAVAILABLE');
+  const lookup = await loadExternalCodeLookup(q, tenantId, companyId,db);
   const candidates = new Map();
 
-  const dlqRows = await q(
+  const scopedRows=db.provider==='mssql'?await q('EXEC dbo.inattend_company_unmapped_candidates ?,?',[tenantId,companyId]):null;
+  if(scopedRows&&(!Array.isArray(scopedRows)||scopedRows.length>200||scopedRows.some(r=>!['dlq','employee'].includes(r.kind)||typeof r.company_id!=='string'||r.company_id.toLowerCase()!==companyId.toLowerCase())))throw new Error('Invalid scoped candidate lookup result.');
+  const dlqRows = scopedRows ? scopedRows.filter(r=>r.kind==='dlq') : await q(
     `SELECT d.error_code, d.error_message, d.raw_row_json, r.source_system
      FROM integration_dlq d
      JOIN integration_sync_runs r ON r.id=d.sync_run_id AND r.company_id=d.company_id
@@ -138,7 +119,7 @@ export async function detectUnmappedCandidates(q, tenantId, companyId) {
     }
   }
 
-  const empCcs = await q(
+  const empCcs = scopedRows ? scopedRows.filter(r=>r.kind==='employee') : await q(
     `SELECT DISTINCT cost_center_code, external_source
      FROM employees
      WHERE company_id=? AND cost_center_code IS NOT NULL AND cost_center_code<>'' LIMIT 100`,

@@ -228,7 +228,7 @@ export function registerShiftMastersAndOutcomes(app, { db, auth, can, canAtSite,
       if (!rows.length) throw fail('Shift master not found.', 404);
       const used = await q('SELECT id FROM active_shift_rosters WHERE company_id=? AND shift_master_id=? LIMIT 1', [c, id]);
       if (used.length) throw fail(`Cannot delete "${rows[0].name}" (${rows[0].code}) because rosters reference it. Deactivate it instead.`, 409);
-      if (db.provider === 'mssql') await q('EXEC dbo.inattend_delete_shift_master ?, ?', [id, c]);
+      if (db.provider === 'mssql') await q('EXEC dbo.inattend_scoped_delete_shift_master ?, ?', [id, c]);
       else await q('DELETE FROM shift_masters WHERE id=? AND company_id=?', [id, c]);
       await audit(q, req.user, 'shift.deleted', id);
     });

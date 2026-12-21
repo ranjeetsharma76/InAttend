@@ -234,7 +234,7 @@ export function registerPayrollExportTemplates(app, { db, auth, can, wrap, audit
     await requestScopedDb(db,req.user).transaction(async q => {
       const existing = await q('SELECT id FROM payroll_export_templates WHERE id=? AND company_id=?', [id, req.user.company_id]);
       if (!existing.length) throw fail('Export template not found.', 404);
-      if (db.provider === 'mssql') await q('EXEC dbo.inattend_delete_payroll_export_template ?, ?', [id, req.user.company_id]);
+      if (db.provider === 'mssql') await q('EXEC dbo.inattend_scoped_delete_payroll_export_template ?, ?', [id, req.user.company_id]);
       else await q('DELETE FROM payroll_export_templates WHERE id=? AND company_id=?', [id, req.user.company_id]);
       await audit(q, req.user, 'payroll.export_template_deleted', id);
     });

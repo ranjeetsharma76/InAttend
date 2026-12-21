@@ -1,0 +1,1 @@
+-- SQL Server-only person-bound mapping procedure; PostgreSQL uses its existing path.

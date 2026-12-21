@@ -121,6 +121,7 @@ export function ConnectionEditorModal({ open, connection, onClose, onSaved }: Pr
     setErr('');
     try {
       const payload = {
+        scope: 'company',
         name,
         externalSource,
         direction,

@@ -7,6 +7,9 @@ import { checkIdempotencyRun, saveIdempotencyRun, sha256Hex } from '../imports/i
 import { generateSealedExportPackage } from './exportTemplates.js';
 import { encryptOutboundPgp } from './pgpAdapter.js';
 import { createSftpTransport } from './sftpTransport.js';
+import {requireEnabledConnection} from './archiveBoundary.js';
+import {getCompanyConnection} from './companyIntegrationConnectionsService.js';
+import {recordCompanySealedExport} from './companyDlqAndExportOpsService.js';
 
 const fail = (message, status, code) => Object.assign(new Error(message), { status, code });
 
@@ -33,7 +36,7 @@ export function registerExportRoutes(app, { db, auth, can, wrap, audit }) {
     const d = exportReqSchema.parse(req.body);
     let pkg;
     await db.scopedTransaction(req.user, async q => {
-      pkg = await generateSealedExportPackage(q, req.user, d);
+      pkg = await generateSealedExportPackage(q, req.user, d,db);
     });
     res.json({
       periodKey: pkg.periodKey,
@@ -66,7 +69,7 @@ export function registerExportRoutes(app, { db, auth, can, wrap, audit }) {
 
     let pkg;
     await db.scopedTransaction(req.user, async q => {
-      pkg = await generateSealedExportPackage(q, req.user, d);
+      pkg = await generateSealedExportPackage(q, req.user, d,db);
     });
 
     if (d.blockOnUnmapped && pkg.unmappedWarningCount > 0) {
@@ -79,9 +82,11 @@ export function registerExportRoutes(app, { db, auth, can, wrap, audit }) {
     let payloadOut = pkg.csvText;
 
     if (d.connectionId) {
-      const connRows = await requestScopedDb(db,req.user).query('SELECT * FROM integration_connections WHERE id=? AND tenant_id=? AND (company_id IS NULL OR company_id=?)', [d.connectionId, tenantId,companyId]);
-      if (!connRows.length) throw fail('Target integration connection not found.', 404, 'NOT_FOUND');
-      const conn = connRows[0];
+      const conn = db.provider==='mssql'
+        ? await getCompanyConnection({db,user:req.user,id:d.connectionId})
+        : (await requestScopedDb(db,req.user).query('SELECT * FROM integration_connections WHERE id=? AND tenant_id=? AND (company_id IS NULL OR company_id=?)', [d.connectionId, tenantId,companyId]))[0];
+      if (!conn) throw fail('Target integration connection not found.', 404, 'NOT_FOUND');
+      requireEnabledConnection(conn);
       if (Number(conn.pgp_enabled)) {
         payloadOut = await encryptOutboundPgp(pkg.csvText, conn.pgp_public_key_armored);
         finalFilename = `${pkg.filename}.pgp`;
@@ -98,21 +103,25 @@ export function registerExportRoutes(app, { db, auth, can, wrap, audit }) {
 
     const exportId = randomUUID();
     const now = new Date().toISOString();
-    await db.scopedTransaction(req.user, async q => {
-      await q(
-        `INSERT INTO sealed_export_runs(
-          id, tenant_id, company_id, connection_id, period_key, template_type, snapshot_version,
-          previous_snapshot_version, is_retro_delta, row_count, unmapped_warning_count,
-          checksum_sha256, delivered_transport, delivery_status, exported_by, exported_at
-        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        [
-          exportId, tenantId, companyId, d.connectionId || null, pkg.periodKey, pkg.templateType,
-          pkg.snapshotVersion, pkg.previousSnapshotVersion, pkg.isRetroDelta ? 1 : 0,
-          pkg.rowCount, pkg.unmappedWarningCount, pkg.checksumSha256, deliveredTransport, deliveryStatus, req.user.id, now,
-        ]
-      );
-      await audit(q, req.user, `integration.sealed_export_${deliveredTransport.toLowerCase()}`, `${exportId}:${pkg.periodKey}:${pkg.templateType}`);
-    });
+    if (db.provider==='mssql') {
+      await recordCompanySealedExport({db,user:req.user,sessionTokenHash:req.sessionTokenHash,exportId,connectionId:d.connectionId||null,pkg,deliveredTransport,deliveryStatus});
+    } else {
+      await db.scopedTransaction(req.user, async q => {
+        await q(
+          `INSERT INTO sealed_export_runs(
+            id, tenant_id, company_id, connection_id, period_key, template_type, snapshot_version,
+            previous_snapshot_version, is_retro_delta, row_count, unmapped_warning_count,
+            checksum_sha256, delivered_transport, delivery_status, exported_by, exported_at
+          ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          [
+            exportId, tenantId, companyId, d.connectionId || null, pkg.periodKey, pkg.templateType,
+            pkg.snapshotVersion, pkg.previousSnapshotVersion, pkg.isRetroDelta ? 1 : 0,
+            pkg.rowCount, pkg.unmappedWarningCount, pkg.checksumSha256, deliveredTransport, deliveryStatus, req.user.id, now,
+          ]
+        );
+        await audit(q, req.user, `integration.sealed_export_${deliveredTransport.toLowerCase()}`, `${exportId}:${pkg.periodKey}:${pkg.templateType}`);
+      });
+    }
 
     const body = {
       exportId,

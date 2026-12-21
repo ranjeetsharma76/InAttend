@@ -25,6 +25,7 @@ export interface IntegrationConnection {
   scheduleCron: string;
   expectedIntervalMinutes: number;
   isEnabled: boolean;
+  archivedAt: string | null;
   lastCheckedAt: string | null;
   lastSuccessAt: string | null;
   lastMissingAlertAt: string | null;
@@ -41,6 +42,7 @@ export interface CodeMapping {
   externalCode: string;
   internalCode: string;
   isActive: boolean;
+  archivedAt: string | null;
   rowVersion: number;
   updatedAt: string;
 }

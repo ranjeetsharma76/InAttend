@@ -1,0 +1,1 @@
+-- PostgreSQL network archive remains unavailable until independently implemented.

@@ -997,11 +997,11 @@ export function registerAnalyticsAlerts(app, { db, auth, can, wrap, audit }) {
     await db.scopedTransaction(req.user, async q => {
       const rows = await q('SELECT id FROM alert_channels WHERE id=? AND company_id=?', [id, req.user.company_id]);
       if (!rows.length) throw Object.assign(new Error('Alert channel not found.'), { status: 404 });
-      if (db.provider === 'mssql') await q('EXEC dbo.inattend_delete_alert_deliveries ?, ?', [id, req.user.company_id]);
+      if (db.provider === 'mssql') await q('EXEC dbo.inattend_scoped_delete_alert_deliveries ?, ?', [id, req.user.company_id]);
       else await q('DELETE FROM alert_deliveries WHERE channel_id=? AND company_id=?', [id, req.user.company_id]);
       if (db.provider === 'mssql') {
-        await q('EXEC dbo.inattend_delete_alert_rules_by_channel ?, ?', [id, req.user.company_id]);
-        await q('EXEC dbo.inattend_delete_alert_channel ?, ?', [id, req.user.company_id]);
+        await q('EXEC dbo.inattend_scoped_delete_alert_rules_by_channel ?, ?', [id, req.user.company_id]);
+        await q('EXEC dbo.inattend_scoped_delete_alert_channel ?, ?', [id, req.user.company_id]);
       } else {
         await q('DELETE FROM alert_rules WHERE channel_id=? AND company_id=?', [id, req.user.company_id]);
         await q('DELETE FROM alert_channels WHERE id=? AND company_id=?', [id, req.user.company_id]);
@@ -1091,7 +1091,7 @@ export function registerAnalyticsAlerts(app, { db, auth, can, wrap, audit }) {
 
   app.delete('/api/alerts/rules/:id', auth, can('company.configure', 'access.admins'), wrap(async (req, res) => {
     const id = z.string().uuid().parse(req.params.id);
-    if (db.provider === 'mssql') await requestScopedDb(db, req.user).query('EXEC dbo.inattend_delete_alert_rule ?, ?', [id, req.user.company_id]);
+    if (db.provider === 'mssql') await requestScopedDb(db, req.user).query('EXEC dbo.inattend_scoped_delete_alert_rule ?, ?', [id, req.user.company_id]);
     else await requestScopedDb(db, req.user).query('DELETE FROM alert_rules WHERE id=? AND company_id=?', [id, req.user.company_id]);
     res.status(204).end();
   }));

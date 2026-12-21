@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Cable, CheckCircle2, FileKey2, RefreshCw, Send } from 'lucide-react';
 import { api } from '../../../api';
 import { ErrorBoundary } from '../../../components/ErrorBoundary';
@@ -29,7 +29,19 @@ export function IntegrationsPage() {
   const [error, setError] = useState('');
   const [connections, setConnections] = useState<IntegrationConnection[]>([]);
   const [mappings, setMappings] = useState<CodeMapping[]>([]);
+  const [connectionArchiveSupported,setConnectionArchiveSupported]=useState(false);
+  const [mappingArchiveSupported,setMappingArchiveSupported]=useState(false);
+  const [mappingTotal,setMappingTotal]=useState(0);
+  const [mappingPage,setMappingPage]=useState(1);
+  const [mappingSearch,setMappingSearch]=useState('');
+  const [debouncedSearch,setDebouncedSearch]=useState('');
+  const [mappingSource,setMappingSource]=useState('');
+  const [mappingCategory,setMappingCategory]=useState('');
+  const [mappingLoading,setMappingLoading]=useState(false);
+  const [mappingError,setMappingError]=useState('');
+  const mappingRequest=useRef(0);
   const [unmapped, setUnmapped] = useState<UnmappedCandidate[]>([]);
+  const [unmappedError, setUnmappedError] = useState('');
   const [inbound, setInbound] = useState<InboundSyncRun[]>([]);
   const [outbound, setOutbound] = useState<SealedExportRun[]>([]);
   const [dlq, setDlq] = useState<DlqItem[]>([]);
@@ -38,16 +50,13 @@ export function IntegrationsPage() {
     setLoading(true);
     setError('');
     try {
-      const [cRes, mRes, uRes, rRes, dRes] = await Promise.all([
-        hrisOn && canConnections ? api<{ connections: IntegrationConnection[] }>('/integrations/connections') : Promise.resolve({ connections: [] }),
-        (hrisOn || connectorOn) && canMappings ? api<{ mappings: CodeMapping[] }>('/integrations/code-mappings') : Promise.resolve({ mappings: [] }),
-        (hrisOn || connectorOn) && canMappings ? api<{ unmapped: UnmappedCandidate[] }>('/integrations/code-mappings/unmapped') : Promise.resolve({ unmapped: [] }),
+      const [cRes, rRes, dRes] = await Promise.all([
+        hrisOn && canConnections ? api<{ connections: IntegrationConnection[];archiveSupported:boolean }>('/integrations/connections') : Promise.resolve({ connections: [],archiveSupported:false }),
         hrisOn && canConnections ? api<{ inbound: InboundSyncRun[]; outbound: SealedExportRun[] }>('/integrations/runs') : Promise.resolve({ inbound: [], outbound: [] }),
         hrisOn && canDlq ? api<{ items: DlqItem[] }>('/integrations/dlq?status=ALL') : Promise.resolve({ items: [] }),
       ]);
       setConnections(cRes.connections || []);
-      setMappings(mRes.mappings || []);
-      setUnmapped(uRes.unmapped || []);
+      setConnectionArchiveSupported(cRes.archiveSupported);
       setInbound(rRes.inbound || []);
       setOutbound(rRes.outbound || []);
       setDlq(dRes.items || []);
@@ -56,7 +65,33 @@ export function IntegrationsPage() {
     } finally {
       setLoading(false);
     }
-  }, [hrisOn, connectorOn, canConnections, canMappings, canDlq]);
+  }, [hrisOn, canConnections, canDlq]);
+
+  const loadUnmapped=useCallback(async()=>{
+    if(!(hrisOn||connectorOn)||!canMappings){setUnmapped([]);setUnmappedError('');return}
+    try{
+      const result=await api<{unmapped:UnmappedCandidate[]}>('/integrations/code-mappings/unmapped');
+      setUnmapped(result.unmapped||[]);setUnmappedError('');
+    }catch(e){setUnmapped([]);setUnmappedError((e as Error).message)}
+  },[hrisOn,connectorOn,canMappings]);
+  useEffect(()=>{void loadUnmapped()},[loadUnmapped]);
+
+  useEffect(()=>{const timer=window.setTimeout(()=>setDebouncedSearch(mappingSearch),300);return()=>window.clearTimeout(timer)},[mappingSearch]);
+  const loadMappings=useCallback(async()=>{
+    const request=++mappingRequest.current;
+    if(!(hrisOn||connectorOn)||!canMappings){setMappings([]);setMappingTotal(0);setMappingArchiveSupported(false);setMappingLoading(false);return}
+    setMappingLoading(true);setMappingError('');
+    const params=new URLSearchParams({page:String(mappingPage),pageSize:'25',search:debouncedSearch,sortBy:'externalCode',sortDir:'asc',externalSource:mappingSource,category:mappingCategory});
+    try{
+      const result=await api<{mappings:CodeMapping[];total:number;page:number;archiveSupported:boolean}>(`/integrations/code-mappings?${params}`);
+      if(request!==mappingRequest.current)return;
+      setMappings(result.mappings||[]);setMappingTotal(result.total);setMappingArchiveSupported(result.archiveSupported);
+      if(result.page>1&&(result.page-1)*25>=result.total)setMappingPage(Math.max(1,Math.ceil(result.total/25)));
+    }catch(e){if(request===mappingRequest.current){setMappings([]);setMappingTotal(0);setMappingError((e as Error).message)}}
+    finally{if(request===mappingRequest.current)setMappingLoading(false)}
+  },[hrisOn,connectorOn,canMappings,mappingPage,debouncedSearch,mappingSource,mappingCategory]);
+  useEffect(()=>{void loadMappings()},[loadMappings]);
+  const refreshAll=()=>{void loadAll();void loadMappings();void loadUnmapped()};
 
   useEffect(() => {
     void loadAll();
@@ -73,7 +108,7 @@ export function IntegrationsPage() {
           tag="Enterprise Edge"
           sub="Automated SFTP/PGP HRIS feeds, external code crosswalks, dead-letter quarantine retries, and sealed outbound payroll exports."
           actions={
-            <button type="button" className="button whitespace-nowrap shrink-0" onClick={() => void loadAll()}>
+            <button type="button" className="button whitespace-nowrap shrink-0" onClick={refreshAll}>
               <RefreshCw size={14} /> Refresh
             </button>
           }
@@ -82,7 +117,7 @@ export function IntegrationsPage() {
         <Kpis
           items={[
             ...(hrisOn && canConnections ? [{ label: 'Active SFTP Endpoints', value: activeConns, sub: `${connections.length} total configured`, tone: 'info' as const, icon: Cable }] : []),
-            ...((hrisOn || connectorOn) && canMappings ? [{ label: 'External Code Mappings', value: mappings.length, sub: `${unmapped.length} unmapped candidate(s)`, tone: unmapped.length ? 'warn' as const : 'ok' as const, icon: FileKey2 }] : []),
+            ...((hrisOn || connectorOn) && canMappings ? [{ label: mappingSearch || mappingSource || mappingCategory ? 'Matching Code Mappings' : 'External Code Mappings', value: mappingError ? '—' : mappingTotal, sub: unmappedError ? 'Unmapped candidates unavailable' : `${unmapped.length} unmapped candidate(s)`, tone: unmapped.length || unmappedError ? 'warn' as const : 'ok' as const, icon: FileKey2 }] : []),
             ...(hrisOn && canDlq ? [{ label: 'Open DLQ Items', value: openDlqCount, sub: `${dlq.length} total quarantine log`, tone: openDlqCount ? 'bad' as const : 'ok' as const, icon: AlertTriangle }] : []),
             ...(hrisOn && canConnections ? [{ label: 'Sync & Export Runs', value: inbound.length + outbound.length, sub: `${outbound.length} sealed export(s)`, tone: 'accent' as const, icon: exportOn ? Send : CheckCircle2 }] : []),
           ]}
@@ -94,7 +129,7 @@ export function IntegrationsPage() {
           onChange={v => setTab(v as TabId)}
           items={[
             { id: 'connections', label: `Connections & Schedule${hrisOn && canConnections ? ` (${connections.length})` : ''}` },
-            { id: 'mappings', label: `Code Mappings (${mappings.length})` },
+            { id: 'mappings', label: `Code Mappings (${mappingTotal})` },
             { id: 'runs', label: `Sync & Export Runs${hrisOn && canConnections ? ` (${inbound.length + outbound.length})` : ''}` },
             { id: 'dlq', label: `DLQ Quarantine${hrisOn && canDlq ? ` (${openDlqCount})` : ''}` },
             ...(exportOn ? [{ id: 'exports', label: 'Sealed Outbound Exports' }] : []),
@@ -107,8 +142,8 @@ export function IntegrationsPage() {
         ) : (
           <>
             {['connections','runs','dlq'].includes(tab) && !hrisOn && <div className="alert warn" role="status">HRIS Sync is disabled or not entitled. {can('company.configure') || can('system.read') ? <button type="button" className="link" onClick={() => go('system','modules')}>Open Application Modules</button> : 'Contact a System Administrator.'}</div>}
-            {tab === 'connections' && hrisOn && (canConnections ? <ConnectionsTab connections={connections} onReload={() => void loadAll()} /> : <div className="alert warn">System administration permission is required.</div>)}
-            {tab === 'mappings' && (canMappings && (hrisOn || connectorOn) ? <CodeMappingsTab mappings={mappings} unmapped={unmapped} onReload={() => void loadAll()} /> : <div className="alert warn">Code mappings require integration entitlement and configuration permission.</div>)}
+            {tab === 'connections' && hrisOn && (canConnections ? <ConnectionsTab connections={connections} archiveSupported={connectionArchiveSupported} onReload={refreshAll} /> : <div className="alert warn">System administration permission is required.</div>)}
+            {tab === 'mappings' && (canMappings && (hrisOn || connectorOn) ? <><CodeMappingsTab mappings={mappings} unmapped={unmapped} archiveSupported={mappingArchiveSupported} onReload={refreshAll} page={mappingPage} pageSize={25} total={mappingTotal} loading={mappingLoading} error={mappingError} sourceFilter={mappingSource} categoryFilter={mappingCategory} search={mappingSearch} onPageChange={setMappingPage} onSourceChange={v=>{setMappingPage(1);setMappingSource(v)}} onCategoryChange={v=>{setMappingPage(1);setMappingCategory(v)}} onSearchChange={v=>{setMappingPage(1);setMappingSearch(v)}} />{unmappedError && <div className="alert warn" role="alert">Unmapped candidates unavailable: {unmappedError}</div>}</> : <div className="alert warn">Code mappings require integration entitlement and configuration permission.</div>)}
             {tab === 'runs' && hrisOn && (canConnections ? <SyncExportRunsTab inbound={inbound} outbound={outbound} /> : <div className="alert warn">System administration permission is required.</div>)}
             {tab === 'dlq' && hrisOn && (canDlq ? <DlqQuarantineTab items={dlq} onReload={() => void loadAll()} /> : <div className="alert warn">Attendance, people or configuration permission is required.</div>)}
             {tab === 'exports' && exportOn && (canExport ? <SealedExportsPanel connections={connections} onExported={() => void loadAll()} /> : <div className="alert warn">Payroll or configuration permission is required.</div>)}
