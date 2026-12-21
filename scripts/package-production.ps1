@@ -11,11 +11,13 @@ if(!(Test-Path dist/index.html)){throw 'Missing compiled UI'}
 $dir=New-Item -ItemType Directory -Path (Join-Path '.data' ('release-'+[guid]::NewGuid().ToString('N')))
 $files=@('dist','package.json','package-lock.json','docs/DEPLOY.md','scripts/start-prod.mjs',
   'scripts/mssql/install-agent.sql','scripts/mssql/test-recovery.ps1','scripts/mssql/check-local.mjs',
-  'scripts/verify-mssql-schema-health.mjs','scripts/rest-gateway.mjs')
+  'scripts/verify-mssql-schema-health.mjs','scripts/rest-gateway.mjs',
+  'scripts/windows/install-service.ps1','scripts/windows/InAttendService.cs',
+  'scripts/mssql/retain-local.sql','scripts/mssql/configure-retention.ps1')
 $files+=git ls-files -- server shared migrations
 if($LASTEXITCODE){throw 'Unable to enumerate source'}
 foreach($file in $files){
-  if($file -ne 'dist' -and $file -notmatch '\.(js|ts|mjs|md|json|sql|ps1)$'){throw "Unexpected source $file"}
+  if($file -ne 'dist' -and $file -notmatch '\.(js|ts|mjs|md|json|sql|ps1|cs)$'){throw "Unexpected source $file"}
   $target=Join-Path $dir.FullName $file
   [IO.Directory]::CreateDirectory((Split-Path $target)) | Out-Null
   Copy-Item -LiteralPath $file -Destination $target -Recurse

@@ -30,5 +30,8 @@ try {
  const paths=['page=1&pageSize=100','page=100&pageSize=100','q=Load%20Person%2015000','exceptionsOnly=1'];
  const results=await Promise.all(paths.map(async(path,i)=>{const before=performance.now();const response=await fetch(`${base}/api/heatmap/attendance?scope=org_rollup&month=2026-11&${path}`,{headers:{cookie:cookies[i]}});const data=await response.json();const result={path,status:response.status,ms:Math.round(performance.now()-before),total:data.total,rows:data.rows?.length,error:data.error};process.stdout.write(`Completed: ${JSON.stringify(result)}\n`);return result}));
  process.stdout.write(JSON.stringify({employees:15000,punches,seedAndRunMs:Math.round(performance.now()-start),concurrentRequests:paths.length,results},null,2)+'\n');
- if(results.some(x=>x.status!==200))process.exitCode=1;
+ const expected=[[15000,100],[15000,100],[1,1],[0,0]];
+ if(punches!==630000 || results.some((x,i)=>x.status!==200||x.total!==expected[i][0]||x.rows!==expected[i][1])){
+   throw Error('Heatmap fixture count, matching totals or returned page size changed.');
+ }
 } finally {await new Promise(resolve=>server.close(resolve));await db.close()}

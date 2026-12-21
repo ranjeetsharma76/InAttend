@@ -447,7 +447,7 @@ export function registerExtendedHeatmap(app, { db, auth, wrap, audit }) {
       `SELECT id, employee_id, occurred_at, direction, source, work_mode, geofence_status
        FROM punches
        WHERE company_id=? AND employee_id IN (${marks}) AND occurred_at>=? AND occurred_at<=?
-       ORDER BY occurred_at ASC, id ASC`,
+       ORDER BY employee_id ASC, occurred_at ASC, id ASC`,
       [c, ...empIds, rangeStartUtc.toISOString(), rangeEndUtc.toISOString()]
     );
     const leaves = await q(

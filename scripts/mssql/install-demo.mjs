@@ -11,6 +11,8 @@ import {inspectMssqlSchemaHealth} from '../verify-mssql-schema-health.mjs';
 const mode=process.argv[2];
 if(!['--check','--install','--rehearse'].includes(mode)) throw Error('Use --check, --rehearse or --install.');
 const rehearsal=mode==='--rehearse';
+const require2022=process.argv.includes('--require-2022');
+if(require2022&&!rehearsal)throw Error('Use --require-2022 only with --rehearse.');
 const suffix=randomBytes(8).toString('hex');
 const database=rehearsal?'InAttend_Test_'+suffix:'InAttend';
 const names=['runtime','bootstrap','company01'].map(role=>database+'_'+role);
@@ -32,6 +34,7 @@ function sql(input,db=database) {
   return result.stdout.trim();
 }
 const preflight=`
+${require2022?"IF CONVERT(int,SERVERPROPERTY('ProductMajorVersion'))<>16 THROW 51000,'Native SQL Server 2022 required. No database created.',1;":''}
 IF CONVERT(int,SERVERPROPERTY('ProductMajorVersion')) NOT IN (16,17) THROW 51000,'Expected SQL Server 2022 or 2025.',1;
 IF SERVERPROPERTY('IsIntegratedSecurityOnly')=1 THROW 51000,'SQL logins are required.',1;
 IF IS_SRVROLEMEMBER('sysadmin')<>1 THROW 51000,'Run as the local SQL installation administrator.',1;

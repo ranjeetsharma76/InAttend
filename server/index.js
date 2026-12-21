@@ -212,6 +212,12 @@ const server = rootApp.listen(port, host, () => {
 });
 
 let shuttingDown = false;
+if (process.env.INATTEND_SERVICE_HOST === '1') {
+  const stop = () => process.emit('SIGTERM');
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', input => { if (input.trim() === 'shutdown') stop(); });
+  process.stdin.once('end', stop);
+}
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
     if (shuttingDown) return;

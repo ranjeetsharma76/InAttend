@@ -8,4 +8,18 @@ This archive targets an already provisioned InAttend database at schema 115, SQL
 4. On the SQL host, review the local backup path and job owner. For FULL recovery and a running Agent, execute `sqlcmd -S localhost -E -C -b -x -d InAttend -i scripts/mssql/install-agent.sql`. Full backups run at 20:00 and logs hourly at :15 server time. Establish a full backup before the first log backup. Monitor Agent history, disk space and log chain continuity. The jobs never prune files. Define retention and off-machine storage before production.
 5. After a full and subsequent log backup, run `powershell.exe -NoProfile -File scripts/mssql/test-recovery.ps1 -WithFirstLog` on the SQL host. This drills only the first contiguous log, using the InAttend logical filenames and a temporary restricted database. Full point-in-time recovery requires all intervening logs.
 
-The target host still needs a service supervisor, approved secrets, monitoring and site-specific capacity testing. Express editions without Agent require a separate scheduler.
+## Managed retention and notifications
+
+After two verified local InAttend full backups exist, preview with `powershell.exe -NoProfile -File scripts/mssql/configure-retention.ps1`. Add `-Install` to schedule 21:00 daily cleanup. The job checks the local SQL backup directory and msdb records, verifies the two newest full backups and the last full before the cutoff, then expires only strictly named managed files older than both 30 days and the earliest protected full's start. Keep msdb history longer than the retention window. Preserve external copies separately. Check that the nightly full and hourly log jobs are running.
+
+All three jobs report failure in the Windows Application log under SQLSERVERAGENT (event 208 on the tested default instance). The preview command also shows each job's most recent result, where 1 means success. Email is initially off. After Database Mail and an approved SQL Agent operator are configured, use `-Install -EmailOperator 'Operator name'` to enable failure email. Omitting the operator preserves existing notification settings.
+
+## Windows service
+
+Use 64-bit Windows PowerShell, .NET Framework 4.x and a system-wide installation of Node. Extract to a restricted directory beneath Program Files. Install dependencies and put the private production configuration in .env.mssql with access restricted to administrators and SYSTEM. Confirm that the virtual service account will have read and execute access to Node and the application. Keep the application tree read-only for the service.
+
+1. Run `powershell.exe -NoProfile -File scripts/windows/install-service.ps1 -Mode Build` to compile the host. Use `-Mode Smoke` in staging for an actual SQL-backed startup and stop on loopback port 3198. The smoke instance starts the normal schedulers.
+2. Stop other instances before cutover. Run the installer with `-Mode Install` from an elevated console. It registers InAttend under NT SERVICE\InAttend with automatic startup, restart actions and read access to the configuration. It refuses to overwrite an existing service. Review the file ACL and the configured port before starting.
+3. Run `Start-Service InAttend` and check /api/health. To roll back registration, stop InAttend, confirm the service binary path using `sc.exe qc InAttend`, then run `sc.exe delete InAttend`. Restore the prior environment and service.
+
+Express editions without Agent require a separate scheduler. Use production monitoring and site-specific capacity testing before release.
