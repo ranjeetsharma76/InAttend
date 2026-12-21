@@ -16,6 +16,22 @@ All three jobs report failure in the Windows Application log under SQLSERVERAGEN
 
 ## Windows service
 
+For a first installation, extract the archive into a clean staging directory and run `npm ci --omit=dev` there. Keep the private configuration outside staging. Use a protected source directory and a trusted system Node installation. In elevated 64-bit Windows PowerShell run the following from staging.
+
+```powershell
+.\scripts\windows\deploy-service.ps1 -Configuration 'D:\Protected\InAttend\.env.mssql'
+```
+
+This copies the runtime to Program Files, protects the configuration, registers the service, starts it and installs monitoring. The default assumes port 3000 is free. To cut over from the existing local foreground InAttend process, verify its PID and pass `-ReplaceProcessId` with that number. The installer checks the listener and command line before stopping that process. It refuses an existing destination or service. After a partial failure, inspect the service and destination before retrying. The manual steps below are an alternative for staging and troubleshooting.
+
+### Monitoring
+
+The installer registers **InAttend - Health monitor** every five minutes under the installing Windows identity with S4U logon. This needs local SQL metadata and InAttend backup job history access. Use a local default instance with SQL Agent and the three managed jobs already configured. The monitor checks the service, database health, UI root, slow responses, C drive space, Agent, compatibility, job results and backup freshness. The limits are 5 seconds combined HTTP time, 10 GiB free space, 26 hours for full backups and 90 minutes for logs.
+
+Read `%LOCALAPPDATA%\InAttend\monitor.jsonl` under the task identity. One prior 5 MiB log is retained. Failures produce Windows Application warning 1201 from InAttendMonitor and a nonzero task result. Test with `monitor.ps1 -RequireService -EventLog -TestFailure` and expect exit 1. A missed task cannot report its own absence. Review Task Scheduler last run and next run separately. No monitoring data is sent externally.
+
+### Manual registration
+
 Use 64-bit Windows PowerShell, .NET Framework 4.x and a system-wide installation of Node. Extract to a restricted directory beneath Program Files. Install dependencies and put the private production configuration in .env.mssql with access restricted to administrators and SYSTEM. Confirm that the virtual service account will have read and execute access to Node and the application. Keep the application tree read-only for the service.
 
 1. Run `powershell.exe -NoProfile -File scripts/windows/install-service.ps1 -Mode Build` to compile the host. Use `-Mode Smoke` in staging for an actual SQL-backed startup and stop on loopback port 3198. The smoke instance starts the normal schedulers.

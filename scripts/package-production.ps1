@@ -13,6 +13,7 @@ $files=@('dist','package.json','package-lock.json','docs/DEPLOY.md','scripts/sta
   'scripts/mssql/install-agent.sql','scripts/mssql/test-recovery.ps1','scripts/mssql/check-local.mjs',
   'scripts/verify-mssql-schema-health.mjs','scripts/rest-gateway.mjs',
   'scripts/windows/install-service.ps1','scripts/windows/InAttendService.cs',
+  'scripts/windows/deploy-service.ps1','scripts/windows/monitor.ps1','scripts/windows/register-monitor.ps1',
   'scripts/mssql/retain-local.sql','scripts/mssql/configure-retention.ps1')
 $files+=git ls-files -- server shared migrations
 if($LASTEXITCODE){throw 'Unable to enumerate source'}

@@ -7,7 +7,7 @@ $node=(Get-Command node.exe -CommandType Application | Select-Object -First 1).S
 if(Get-Service -Name InAttend -ErrorAction SilentlyContinue){throw 'An InAttend service already exists. Refusing to replace it.'}
 if($Mode -eq 'Install'){
   $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
-  if(!([Security.Principal.WindowsPrincipal]$identity).IsInRole('Administrator')){throw 'Service registration requires elevated Windows PowerShell.'}
+  if(!([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Service registration requires elevated Windows PowerShell.'}
   if(!$root.StartsWith("$env:ProgramFiles\",[StringComparison]::OrdinalIgnoreCase)){throw 'Install from a protected application folder beneath Program Files.'}
 }
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe /reference:System.ServiceProcess.dll "/out:$exe" "$PSScriptRoot\InAttendService.cs"
