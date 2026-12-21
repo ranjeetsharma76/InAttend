@@ -8,7 +8,7 @@ import {isIP} from 'node:net';
 import nodemailer from 'nodemailer';
 import { z } from 'zod';
 import { tokenHash } from './security.js';
-import { requestScopedDb } from './db-scoped-view.js';
+import { discoveredCompanyIdentity, requestScopedDb } from './db-scoped-view.js';
 import { decryptSecret, encryptSecret } from './crypto-vault.js';
 import { isFlagActive, loadMergedModuleFlags } from './modules/flags/flagsCache.js';
 import { buildBrandedEmail, sanitizeDeliverySummary } from './modules/email/brandedEmailTemplate.js';
@@ -470,18 +470,21 @@ export async function triggerTransactionalEvent(db, companyId, eventType, { subj
 export async function sendDirectSmtpEmail(db, companyId, { to, subject, summary, html = '', text = '', eventType = 'password_reset', payload = {} }) {
   try {
     if (!to) return { sent: false, detail: 'No recipient email address.' };
+    const scopedDb = db?.provider === 'mssql' && db.trustedTenantRouting && typeof db.scopedTransaction === 'function' && !db.scopedIdentity
+      ? requestScopedDb(db, await discoveredCompanyIdentity(db, companyId))
+      : db;
     const [channels, companyContext] = await Promise.all([
-      db.query(
+      scopedDb.query(
         "SELECT id, kind, config_json, secret_hash FROM alert_channels WHERE company_id=? AND kind='smtp' AND status='Active' ORDER BY updated_at DESC LIMIT 1",
         [companyId]
       ),
-      loadCompanyEmailContext(db.query, companyId),
+      loadCompanyEmailContext(scopedDb.query, companyId),
     ]);
     if (!channels.length) return { sent: false, detail: 'No active SMTP channel configured.' };
     const ch = channels[0];
     const outcome = await dispatchToChannel(ch, { eventType, subject, summary, payload, recipients: to, companyContext, html, text });
     const now = new Date().toISOString();
-    await db.query(
+    await scopedDb.query(
       'INSERT INTO alert_deliveries(id,company_id,channel_id,rule_id,event_type,status,detail,payload_summary,created_at) VALUES(?,?,?,?,?,?,?,?,?)',
       [randomUUID(), companyId, ch.id, null, eventType, outcome.status, outcome.detail, sanitizeDeliverySummary(eventType, summary), now]
     ).catch(() => {});

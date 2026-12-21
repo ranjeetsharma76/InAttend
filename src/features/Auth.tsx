@@ -442,10 +442,12 @@ export function Auth({setupRequired,setupRecoveryRequired=false,setupEnabled,dbP
       </div>
 
       <div className="auth-hero-body">
-        {!setupRequired&&activeCompany?.name&&activeCompany.branding?.logoDataUrl&&(
+        {!setupRequired&&activeCompany?.name&&(
           <div className="auth-hero-co-pill">
             <span className="auth-company-dot" aria-hidden="true"/>
-            <CompanyBrandMark companyName={activeCompany.name} logoDataUrl={activeCompany.branding.logoDataUrl} variant="wide"/>
+            {activeCompany.branding?.logoDataUrl
+              ?<CompanyBrandMark companyName={activeCompany.name} logoDataUrl={activeCompany.branding.logoDataUrl} variant="wide"/>
+              :<span className="auth-company-name">{activeCompany.name}</span>}
           </div>
         )}
         <h1>
