@@ -46,6 +46,7 @@ export function StatutoryFinanceSection({initialSub}:{initialSub?:string}){
   // F&F modal state
   const [fnfOpen,setFnfOpen]=useState(false);
   const [fnfEmpId,setFnfEmpId]=useState('');
+  const [exitDate,setExitDate]=useState('');
   const [fnfBusy,setFnfBusy]=useState(false);
   const [fnfErr,setFnfErr]=useState('');
 
@@ -144,6 +145,9 @@ export function StatutoryFinanceSection({initialSub}:{initialSub?:string}){
   }
 
   const chosenFnfEmp=(fnf.data?.employees||[]).find(e=>e.id===fnfEmpId);
+  const separationDate=exitDate||chosenFnfEmp?.separation_date||new Date().toISOString().slice(0,10);
+  const [exitYear,exitMonth]=separationDate.split('-').map(Number);
+  const monthDays=new Date(Date.UTC(exitYear,exitMonth,0)).getUTCDate();
 
   return <div className="stack">
     {msg&&<div className="alert" role="status">{msg}</div>}
@@ -154,7 +158,7 @@ export function StatutoryFinanceSection({initialSub}:{initialSub?:string}){
       {label:'Latest net payout',value:activeRun?fmtMoney(activeRun.total_net_pay,currency):'—',tone:'ok',sub:activeRun?`${activeRun.employee_count} employee(s)`:'No run selected',icon:Wallet},
       ...(fullStatutory?[{label:'Statutory deductions',value:activeRun?fmtMoney(activeRun.total_deductions,currency):'—',tone:'accent' as const,sub:activeRun?`ER contrib: ${fmtMoney(activeRun.total_employer_contrib,currency)}`:'EPF, ESIC, PT, TDS',icon:Landmark}]:[]),
       {label:'F&F settlements',value:summary.data?.fnfCount??0,tone:summary.data?.fnfPending?'warn':'ok',sub:`${summary.data?.fnfPending??0} draft(s) pending`,icon:UserMinus,onClick:()=>setSub('fnf')},
-      {label:'F&F net payable',value:fmtMoney(summary.data?.fnfTotalPayable||0,currency),tone:'neutral',sub:'All recorded settlements',icon:Calculator,onClick:()=>setSub('fnf')},
+      {label:'F&F net payable',value:fmtMoney(summary.data?.fnfTotalPayable||0,currency,2),tone:'neutral',sub:'All recorded settlements',icon:Calculator,onClick:()=>setSub('fnf')},
       ...(fullStatutory?[{label:'Tax proofs pending',value:summary.data?.taxPending??0,tone:(summary.data?.taxPending?'warn':'ok') as 'warn'|'ok',sub:`${summary.data?.taxTotal??0} total declaration(s)`,icon:Scale,onClick:()=>setSub('tax')}]:[])
     ]}/>
 
@@ -229,10 +233,10 @@ export function StatutoryFinanceSection({initialSub}:{initialSub?:string}){
         <DataGrid label="Full and final settlements" rows={fnf.data?.items||[]} rowKey={r=>r.id} empty="No Full & Final settlements calculated yet." columns={[
           {id:'emp',label:'Employee',render:r=><><strong>{r.display_name}</strong><small className="mono">{r.employee_number}</small></>},
           {id:'sep',label:'Last working day',render:r=><span className="mono">{shortDate(r.separation_date)}</span>},
-          {id:'pro',label:'Prorated pay',render:r=><span className="mono">{fmtMoney(r.prorated_salary,r.currency)} <small className="muted">({r.worked_days}/{r.calendar_days}d)</small></span>},
-          {id:'enc',label:'Leave encashment',render:r=><span className="mono">{fmtMoney(r.leave_encashment_amount,r.currency)} <small className="muted">({r.leave_encashment_days}d)</small></span>},
-          {id:'rec',label:'Notice / deductions',render:r=><span className="mono tone-bad">-{fmtMoney(Number(r.notice_recovery_amount)+Number(r.other_deductions),r.currency)}</span>},
-          {id:'net',label:'Net payable',render:r=><strong className="mono tone-ok">{fmtMoney(r.net_payable,r.currency)}</strong>},
+          {id:'pro',label:'Prorated pay',render:r=><span className="mono">{fmtMoney(r.prorated_salary,r.currency,2)} <small className="muted">({r.worked_days}/{r.calendar_days}d)</small></span>},
+          {id:'enc',label:'Leave encashment',render:r=><span className="mono">{fmtMoney(r.leave_encashment_amount,r.currency,2)} <small className="muted">({r.leave_encashment_days}d)</small></span>},
+          {id:'rec',label:'Notice / deductions',render:r=><span className="mono tone-bad">-{fmtMoney(Number(r.notice_recovery_amount)+Number(r.other_deductions),r.currency,2)}</span>},
+          {id:'net',label:'Net payable',render:r=><strong className="mono tone-ok">{fmtMoney(r.net_payable,r.currency,2)}</strong>},
           {id:'assets',label:'Asset clearance',render:r=>Number(r.pending_asset_count||0)>0?<Pill tone="bad">{r.pending_asset_count} unreturned</Pill>:<Pill tone="ok">Cleared</Pill>},
           {id:'st',label:'Status',render:r=><Pill tone={r.status==='Approved'?'ok':'warn'}>{r.status}</Pill>},
           {id:'act',label:'Action',render:r=>r.status==='Draft'&&can('payroll.close')?
@@ -267,16 +271,16 @@ export function StatutoryFinanceSection({initialSub}:{initialSub?:string}){
       <form id="fnf-calc-form" onSubmit={createFnf}>
         <div className="sub-grid-2">
           <label>Employee
-            <select name="employeeId" required value={fnfEmpId} onChange={e=>setFnfEmpId(e.target.value)}>
+            <select name="employeeId" required value={fnfEmpId} onChange={e=>{setFnfEmpId(e.target.value);setExitDate('')}}>
               <option value="" disabled>Select employee</option>
               {(fnf.data?.employees||[]).map(e=><option key={e.id} value={e.id}>{e.display_name} ({e.employee_number}) · {e.status}{e.monthly_gross?` · ${fmtMoney(e.monthly_gross,'INR')}/mo`:' · No salary'}</option>)}
             </select>
           </label>
-          <label>Last working / separation date<input type="date" name="separationDate" required defaultValue={chosenFnfEmp?.separation_date||new Date().toISOString().slice(0,10)}/></label>
+          <label>Last working / separation date<input type="date" name="separationDate" required value={separationDate} onChange={e=>setExitDate(e.target.value)}/></label>
         </div>
         <div className="sub-grid-3">
           <label>Final month worked days<input type="number" step="0.5" min={0} max={31} name="workedDays" defaultValue="15" required/></label>
-          <label>Month calendar days<input type="number" min={28} max={31} name="calendarDays" defaultValue="30" required/></label>
+          <label>Month calendar days<input key={separationDate} type="number" min={28} max={31} name="calendarDays" defaultValue={monthDays} required/></label>
           <label>Leave encashment days<input type="number" step="0.5" min={0} max={365} name="leaveEncashmentDays" key={fnfEmpId} defaultValue={String(Math.max(0,Number(chosenFnfEmp?.encashable_days||0)))}/></label>
         </div>
         <div className="sub-grid-2">

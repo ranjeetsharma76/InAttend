@@ -269,3 +269,5 @@ GRANT UPDATE ON OBJECT::dbo.[overtime_requests]([status],[decided_by],[decided_a
 GRANT UPDATE ON OBJECT::dbo.[shift_swap_requests]([status],[colleague_decided_at],[manager_decided_by],[manager_decided_at],[decision_reason]) TO [InAttend_company01];
 GRANT UPDATE ON OBJECT::dbo.[helpdesk_tickets]([status],[priority],[assigned_to],[resolution_note],[resolved_at],[updated_at]) TO [InAttend_company01];
 GRANT UPDATE ON OBJECT::dbo.[tax_declarations]([regime],[sec_80c],[sec_80d],[hra_annual],[home_loan_interest],[nps_80ccd],[other_exemptions],[proof_reference],[status],[review_note],[submitted_at],[reviewed_by],[reviewed_at]) TO [InAttend_company01];
+GRANT INSERT ON OBJECT::dbo.[fnf_settlements] TO [InAttend_company01];
+GRANT UPDATE ON OBJECT::dbo.[fnf_settlements]([status],[notes],[approved_by],[approved_at]) TO [InAttend_company01];

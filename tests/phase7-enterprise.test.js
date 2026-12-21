@@ -195,11 +195,16 @@ test('Phase 7 E2E: Geofence, Kiosk PIN, Statutory/Bank/F&F/Tax, Analytics, Alert
   }, admin));
   assert.equal(taxReviewed.status, 'Approved');
 
+  for (const separationDate of ['2026-02-30','2025-12-31']) {
+    const invalid = await req('/api/payroll/fnf/calculate', 'POST', {
+      employeeId:empWorker, separationDate, workedDays:10
+    },admin);
+    assert.equal(invalid.status,400);
+  }
   const fnf = await json(req('/api/payroll/fnf/calculate', 'POST', {
     employeeId: empWorker,
     separationDate: '2026-12-31',
     workedDays: 20,
-    calendarDays: 31,
     leaveEncashmentDays: 5,
     gratuityAmount: 25000,
     bonusAmount: 10000,

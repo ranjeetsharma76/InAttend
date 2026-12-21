@@ -304,7 +304,7 @@ export function registerStatutoryFinance(app, { db, auth, can, wrap, audit }) {
       employeeId: z.string().uuid(),
       separationDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
       workedDays: z.coerce.number().min(0).max(31),
-      calendarDays: z.coerce.number().int().min(28).max(31).default(30),
+      calendarDays: z.coerce.number().int().min(28).max(31).optional(),
       leaveEncashmentDays: z.coerce.number().min(0).max(365).default(0),
       gratuityAmount: z.coerce.number().min(0).max(100000000).default(0),
       bonusAmount: z.coerce.number().min(0).max(100000000).default(0),
@@ -315,14 +315,19 @@ export function registerStatutoryFinance(app, { db, auth, can, wrap, audit }) {
 
     const id = randomUUID();
     const now = new Date().toISOString();
+    const separation = new Date(d.separationDate + 'T00:00:00Z');
+    if (!Number.isFinite(separation.getTime()) || separation.toISOString().slice(0,10) !== d.separationDate)
+      throw fail('Invalid separation date.', 400);
+    d.calendarDays ??= new Date(Date.UTC(separation.getUTCFullYear(), separation.getUTCMonth()+1, 0)).getUTCDate();
+    if (d.workedDays > d.calendarDays) throw fail('Worked days exceed the settlement period.', 400);
     let created;
     await requestScopedDb(db,req.user).transaction(async q => {
       const c = req.user.company_id;
       const emp = await q('SELECT id, display_name FROM employees WHERE id = ? AND company_id = ?', [d.employeeId, c]);
       if (!emp.length) throw fail('Employee not found.', 404);
       const structs = await q(
-        "SELECT monthly_gross, currency FROM employee_salary_structures WHERE company_id = ? AND employee_id = ? ORDER BY effective_from DESC LIMIT 1",
-        [c, d.employeeId]
+        "SELECT monthly_gross, currency FROM employee_salary_structures WHERE company_id = ? AND employee_id = ? AND effective_from <= ? ORDER BY effective_from DESC LIMIT 1",
+        [c, d.employeeId, d.separationDate]
       );
       if (!structs.length) throw fail('Assign a salary structure to this employee before calculating Full & Final settlement.', 400);
       const monthlyGross = structs[0].monthly_gross ?? 0;
