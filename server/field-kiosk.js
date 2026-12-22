@@ -20,6 +20,19 @@ export function haversineMeters(lat1, lon1, lat2, lon2) {
   return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+export function evaluateKioskGeofence(site, coords) {
+  const configured = site.latitude != null && site.longitude != null && Number(site.geofence_radius_m) > 0;
+  const required = Number(site.require_geofence) === 1;
+  if (required && !configured) throw fail('The site geofence is not fully configured.', 409);
+  const hasCoords = coords?.latitude != null && coords?.longitude != null;
+  if (required && !hasCoords) throw fail(`Location access is required for kiosk punches at ${site.name}.`, 403);
+  if (!configured || !hasCoords) return {latitude:null, longitude:null, accuracyM:null, geofenceStatus:'unchecked', distanceM:null};
+  const distanceM = Math.round(haversineMeters(coords.latitude, coords.longitude, Number(site.latitude), Number(site.longitude)));
+  const inside = distanceM <= Number(site.geofence_radius_m);
+  if (required && !inside) throw fail(`Kiosk is outside the allowed ${site.geofence_radius_m} m geofence.`, 403);
+  return {latitude:coords.latitude, longitude:coords.longitude, accuracyM:coords.accuracyM ?? null, geofenceStatus:inside?'inside':'outside', distanceM};
+}
+
 const SELFIE_DATA_RE = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/]+=*$/;
 const MAX_SELFIE_LEN = 160000;
 
@@ -269,6 +282,9 @@ export function registerFieldAndKiosk(app, { db, auth, can, canAtSite, wrap, aud
       employeeNumber: z.string().trim().min(1).max(64),
       pin: pinSchema,
       direction: z.enum(['IN', 'OUT']),
+      latitude: z.number().min(-90).max(90).optional(),
+      longitude: z.number().min(-180).max(180).optional(),
+      accuracyM: z.number().min(0).max(50000).optional(),
       selfieData: z.string().max(MAX_SELFIE_LEN).optional().nullable()
     }).parse(req.body);
 
@@ -292,7 +308,7 @@ export function registerFieldAndKiosk(app, { db, auth, can, canAtSite, wrap, aud
     const now = new Date().toISOString();
     let result;
     await db.scopedTransaction(req.user, async q => {
-      const siteRows = await q("SELECT id, name, latitude, longitude, require_selfie FROM sites WHERE id = ? AND company_id = ? AND status = 'Active'", [d.siteId, req.user.company_id]);
+      const siteRows = await q("SELECT id, name, latitude, longitude, geofence_radius_m, require_geofence, require_selfie FROM sites WHERE id = ? AND company_id = ? AND status = 'Active'", [d.siteId, req.user.company_id]);
       if (!siteRows.length) throw fail('Selected site is not active.', 404);
       if (Number(siteRows[0].require_selfie) === 1 && !selfieData) {
         throw fail(`Selfie photo verification is required for kiosk punches at ${siteRows[0].name}.`, 403);
@@ -314,10 +330,12 @@ export function registerFieldAndKiosk(app, { db, auth, can, canAtSite, wrap, aud
       }
       kioskAttempts.delete(empLockKey);
 
+      const geo = evaluateKioskGeofence(siteRows[0], d);
+
       await q(
-        `INSERT INTO punches(id, company_id, employee_id, occurred_at, direction, source, created_at, work_mode, latitude, longitude, geofence_status, distance_m, selfie_data)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        [id, req.user.company_id, emp.id, now, d.direction, 'Kiosk', now, 'Site', siteRows[0].latitude ?? null, siteRows[0].longitude ?? null, 'kiosk', 0, selfieData]
+        `INSERT INTO punches(id, company_id, employee_id, occurred_at, direction, source, created_at, work_mode, latitude, longitude, accuracy_m, geofence_status, distance_m, selfie_data)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        [id, req.user.company_id, emp.id, now, d.direction, 'Kiosk', now, 'Site', geo.latitude, geo.longitude, geo.accuracyM, geo.geofenceStatus, geo.distanceM, selfieData]
       );
       await audit(q, req.user, 'punch.kiosk_recorded', id);
       result = {

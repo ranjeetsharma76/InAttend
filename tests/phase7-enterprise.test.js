@@ -4,7 +4,7 @@ import { openDatabase } from '../server/database.js';
 import { createApp } from '../server/app.js';
 import { generateTotp, isIpAllowed, ipMatchesRule } from '../server/security-governance.js';
 import { isSafeWebhookUrl } from '../server/analytics-alerts.js';
-import { haversineMeters } from '../server/field-kiosk.js';
+import { haversineMeters, evaluatePunchGeofence } from '../server/field-kiosk.js';
 const origin = 'http://localhost:3000';
 const cookie = r => (r.headers.get('set-cookie') || '').split(';')[0];
 
@@ -32,6 +32,15 @@ test('Phase 7 unit checks: Geofence distance, SSRF webhook guard, CIDR IP allowl
   assert.equal(isIpAllowed('198.51.100.9', []), true);
   assert.equal(isIpAllowed('198.51.100.9', ['198.51.100.9']), true);
   assert.equal(isIpAllowed('198.51.100.10', ['198.51.100.9']), false);
+});
+
+test('strict site geofence does not require site coordinates for remote work modes', async () => {
+  const site={id:'site',name:'Test site',latitude:12.9716,longitude:77.5946,geofence_radius_m:250,require_geofence:1,require_selfie:0};
+  const q=async()=>[site];
+  for(const mode of ['WFH','Duty','Field']){
+    const result=await evaluatePunchGeofence(q,'company','employee',mode,undefined,null);
+    assert.equal(result.geofenceStatus,'unchecked',mode);
+  }
 });
 
 test('Phase 7 E2E: Geofence, Kiosk PIN, Statutory/Bank/F&F/Tax, Analytics, Alerts, TOTP 2FA, IP Allowlist & Delegation', async t => {
@@ -143,10 +152,34 @@ test('Phase 7 E2E: Geofence, Kiosk PIN, Statutory/Bank/F&F/Tax, Analytics, Alert
   }, admin);
   assert.equal(badPin.status, 401);
 
+  const kioskBase = {employeeNumber:'EMP-103',pin:'4829',direction:'OUT',siteId};
+  assert.equal((await req('/api/kiosk/punch','POST',kioskBase,admin)).status,403,'Strict kiosk requires its actual location');
+  assert.equal((await req('/api/kiosk/punch','POST',{...kioskBase,latitude:13.05,longitude:77.65,accuracyM:15},admin)).status,403,'Outside kiosk must be blocked');
+
   const goodKiosk = await json(req('/api/kiosk/punch', 'POST', {
-    employeeNumber: 'EMP-103', pin: '4829', direction: 'OUT', siteId,
+    ...kioskBase, latitude:12.9717, longitude:77.5947, accuracyM:10,
   }, admin));
   assert.equal(goodKiosk.direction, 'OUT');
+  const kioskPunch=(await db.query('SELECT latitude,longitude,geofence_status,distance_m FROM punches WHERE id=?',[goodKiosk.id]))[0];
+  assert.equal(kioskPunch.geofence_status,'inside');
+  assert.equal(Number(kioskPunch.latitude),12.9717);
+  assert.ok(kioskPunch.distance_m>0&&kioskPunch.distance_m<250);
+
+  const queuedBase={siteId,employeeNumber:'EMP-103',pin:'4829',direction:'IN',occurredAt:new Date().toISOString()};
+  const offline = await json(req('/api/kiosk/punch/sync','POST',{punches:[
+    {...queuedBase,clientEventId:'gps-test-missing'},
+    {...queuedBase,clientEventId:'gps-test-outside',latitude:13.05,longitude:77.65},
+    {...queuedBase,clientEventId:'gps-test-inside',latitude:12.9717,longitude:77.5947,accuracyM:10},
+  ]},admin));
+  assert.equal(offline.rejectedCount,2);
+  assert.equal(offline.syncedCount,1);
+  const syncedPunch=(await db.query('SELECT latitude,geofence_status,distance_m FROM punches WHERE client_event_id=?',['gps-test-inside']))[0];
+  assert.equal(syncedPunch.geofence_status,'inside');
+  assert.equal(Number(syncedPunch.latitude),12.9717);
+  const duplicate = await json(req('/api/kiosk/punch/sync','POST',{punches:[
+    {...queuedBase,clientEventId:'gps-test-inside'},
+  ]},admin));
+  assert.equal(duplicate.duplicateCount,1,'Previously synced punches remain idempotent even without coordinates');
 
   // 4. Statutory Filings, Bank Advice, F&F Settlement & Tax Declarations
   const tpl = await json(req('/api/salary/templates', 'POST', {

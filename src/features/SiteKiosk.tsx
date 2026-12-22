@@ -15,7 +15,7 @@ type KioskSite={id:string;code:string;name:string;time_zone:string;latitude:numb
 type KioskPunch={id:string;occurred_at:string;direction:string;source:string;employee_number:string;display_name:string;has_selfie?:number};
 type KioskTerminal={id:string;siteId:string;siteName:string;siteCode:string;terminalLabel:string;lastSeenAt:string;status:'Online'|'Offline'};
 type KioskOverview={sites:KioskSite[];recent:KioskPunch[];enrolledEmployees:number;terminals?:KioskTerminal[]};
-type QueuedKioskPunch={clientId:string;siteId:string;siteName:string;employeeNumber:string;pin:string;direction:'IN'|'OUT';occurredAt:string;selfieData?:string};
+type QueuedKioskPunch={clientId:string;siteId:string;siteName:string;employeeNumber:string;pin:string;direction:'IN'|'OUT';occurredAt:string;selfieData?:string;latitude?:number;longitude?:number;accuracyM?:number};
 
 const KIOSK_QUEUE_KEY='inattend.kiosk.offline.v1';
 function loadKioskQueue():QueuedKioskPunch[]{
@@ -121,6 +121,7 @@ export function SiteKioskPage(){
           punches:pending.map(p=>({
             clientEventId:p.clientId,siteId:p.siteId,employeeNumber:p.employeeNumber,
             pin:p.pin,direction:p.direction,occurredAt:p.occurredAt,
+            ...(p.latitude!=null&&p.longitude!=null?{latitude:p.latitude,longitude:p.longitude,...(p.accuracyM!=null?{accuracyM:p.accuracyM}:{})}:{}),
             ...(p.selfieData?{selfieData:p.selfieData}:{})
           }))
         })
@@ -158,7 +159,7 @@ export function SiteKioskPage(){
     };
   },[syncQueue]);
 
-  function enqueueOffline(direction:'IN'|'OUT',finalSelfie:string|null){
+  function enqueueOffline(direction:'IN'|'OUT',finalSelfie:string|null,coords:GeoCoords|null){
     const item:QueuedKioskPunch={
       clientId:`kiosk-${Date.now()}-${Math.random().toString(36).slice(2,8)}`,
       siteId,
@@ -167,6 +168,7 @@ export function SiteKioskPage(){
       pin,
       direction,
       occurredAt:new Date().toISOString(),
+      ...(coords?{latitude:coords.latitude,longitude:coords.longitude,...(coords.accuracyM!=null?{accuracyM:coords.accuracyM}:{})}:{}),
       ...(finalSelfie?{selfieData:finalSelfie}:{})
     };
     const next=[...loadKioskQueue(),item];
@@ -186,6 +188,7 @@ export function SiteKioskPage(){
     }
     const finalSelfie=capturedSelfie!==undefined?capturedSelfie:selfieData;
     setErr('');setOk(null);
+    let punchCoords:GeoCoords|null=null;
     const enforceGeo=Boolean(activeSite&&((Number(activeSite.require_geofence)===1)||validateGeofence)&&activeSite.latitude!=null&&activeSite.longitude!=null&&Number(activeSite.geofence_radius_m)>0);
     if(enforceGeo&&activeSite){
       const fresh=terminalCoords&&terminalCoords.capturedAt&&(Date.now()-terminalCoords.capturedAt)<60000;
@@ -200,16 +203,17 @@ export function SiteKioskPage(){
         setErr(`Terminal is ${dist} m from ${activeSite.name} (limit ${rad} m). Move within the site geofence or disable geofence validation.`);
         return;
       }
+      punchCoords=coords;
     }
     if(typeof navigator!=='undefined'&&!navigator.onLine){
-      enqueueOffline(direction,finalSelfie);
+      enqueueOffline(direction,finalSelfie,punchCoords);
       return;
     }
     setBusy(true);
     try{
       const out=await api<{employeeName:string;employeeNumber:string;direction:string;occurredAt:string;siteName:string;hasSelfie?:boolean}>('/kiosk/punch',{
         method:'POST',
-        body:JSON.stringify({siteId,employeeNumber:empCode.trim(),pin,direction,...(finalSelfie?{selfieData:finalSelfie}:{})})
+        body:JSON.stringify({siteId,employeeNumber:empCode.trim(),pin,direction,...(punchCoords?{latitude:punchCoords.latitude,longitude:punchCoords.longitude,...(punchCoords.accuracyM!=null?{accuracyM:punchCoords.accuracyM}:{})}:{}),...(finalSelfie?{selfieData:finalSelfie}:{})})
       });
       setOk({name:out.employeeName,code:out.employeeNumber,direction:out.direction,time:out.occurredAt,site:out.siteName,hasSelfie:out.hasSelfie});
       setEmpCode('');
@@ -219,7 +223,7 @@ export function SiteKioskPage(){
     }catch(e){
       const msg=(e as Error).message||'';
       if(!navigator.onLine||/failed to fetch|networkerror|network request failed/i.test(msg)){
-        enqueueOffline(direction,finalSelfie);
+        enqueueOffline(direction,finalSelfie,punchCoords);
       }else{
         setErr(msg);
       }

@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { DEFAULT_TIME_ZONE } from './database.js';
 import { verifyPassword } from './security.js';
+import {evaluateKioskGeofence} from './field-kiosk.js';
 
 function isSafeImageDataUrl(val) {
   try { validateBinaryDataUrl(val,['image/jpeg','image/jpg','image/png','image/webp'],130000); return true; }
@@ -425,6 +426,9 @@ export function registerPlantShiftContractors(app, { db, auth, can, canAtSite, w
         pin: z.string().regex(/^\d{4,6}$/),
         direction: z.enum(['IN', 'OUT']),
         occurredAt: z.string().datetime(),
+        latitude: z.number().min(-90).max(90).optional(),
+        longitude: z.number().min(-180).max(180).optional(),
+        accuracyM: z.number().min(0).max(50000).optional(),
         selfieData: z.string().max(180000).nullable().optional(),
       })).min(1).max(30),
     }).parse(req.body);
@@ -436,7 +440,8 @@ export function registerPlantShiftContractors(app, { db, auth, can, canAtSite, w
 
     for (const item of body.punches) {
       try {
-        const sites = await requestScopedDb(db,req.user).query("SELECT id, name, require_selfie FROM sites WHERE id=? AND company_id=? AND status='Active'", [item.siteId, req.user.company_id]);
+        if (req.siteScope && !req.siteScope.includes(item.siteId)) { rejected.push({ clientEventId:item.clientEventId, error:'Not authorized for this site.' }); continue; }
+        const sites = await requestScopedDb(db,req.user).query("SELECT id, name, latitude, longitude, geofence_radius_m, require_geofence, require_selfie FROM sites WHERE id=? AND company_id=? AND status='Active'", [item.siteId, req.user.company_id]);
         if (!sites.length) { rejected.push({ clientEventId: item.clientEventId, error: 'Active site not found.' }); continue; }
         const emps = await requestScopedDb(db,req.user).query("SELECT id, employee_number, display_name, kiosk_pin_hash FROM employees WHERE company_id=? AND LOWER(employee_number)=LOWER(?) AND status='Active'", [req.user.company_id, item.employeeNumber]);
         if (!emps.length || !emps[0].kiosk_pin_hash) { rejected.push({ clientEventId: item.clientEventId, error: 'Employee or Kiosk PIN not configured.' }); continue; }
@@ -450,11 +455,12 @@ export function registerPlantShiftContractors(app, { db, auth, can, canAtSite, w
           duplicates.push({ clientEventId: item.clientEventId, id: dup[0].id });
           continue;
         }
+        const geo = evaluateKioskGeofence(sites[0], item);
         const punchId = randomUUID();
         await requestScopedDb(db,req.user).transaction(async q => {
           await q(
-            "INSERT INTO punches(id,company_id,employee_id,occurred_at,direction,source,work_mode,geofence_status,selfie_data,client_event_id,offline_queued,synced_at,created_at) VALUES(?,?,?,?,?,'Kiosk','Site','verified',?,?,1,?,?)",
-            [punchId, req.user.company_id, emp.id, item.occurredAt, item.direction, item.selfieData || null, item.clientEventId, nowIso, nowIso]
+            "INSERT INTO punches(id,company_id,employee_id,occurred_at,direction,source,work_mode,latitude,longitude,accuracy_m,geofence_status,distance_m,selfie_data,client_event_id,offline_queued,synced_at,created_at) VALUES(?,?,?,?,?,'Kiosk','Site',?,?,?,?,?,?,?,1,?,?)",
+            [punchId, req.user.company_id, emp.id, item.occurredAt, item.direction, geo.latitude, geo.longitude, geo.accuracyM, geo.geofenceStatus, geo.distanceM, item.selfieData || null, item.clientEventId, nowIso, nowIso]
           );
           await audit(q, req.user, 'kiosk.offline_punch_synced', `${emp.employee_number}:${item.direction}`);
         });
