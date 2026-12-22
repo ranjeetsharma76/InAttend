@@ -119,7 +119,7 @@ export async function verify({page,button,admin,reviewer,result}){
   assert.equal(quarterly.length,8)
   assert.equal(sum(quarterly,4),8)
   const november=(await reviewer('payroll-runs/'+nov.id)).payslips
-  assert.equal(sum(quarterly,5),[...payslips,...november].reduce((n,p)=>n+p.grossEarnings,0))
+  assert.equal(sum(quarterly,5),[...payslips,...november].reduce((n,p)=>n+p.totalEarnings,0))
   await tab('Gratuity Provision (5Y)')
   await download(page,'Gratuity CSV')
   await tab('Statutory Bonus Act')

@@ -13,11 +13,11 @@ type VarianceResp={currentRun:{id:string;period:string;status:string};previousRu
 
 export type LwfConfig={stateCode:string;stateName:string;enabled:boolean;applicableMonths:string;employeeContribution:number;employerContribution:number;frequency:'monthly'|'half_yearly'|'annual';bonusPct:number;bonusWageCeiling:number;presets:Record<string,{state:string;employee:number;employer:number;frequency:'monthly'|'half_yearly'|'annual';applicableMonths:string}>;overrides:Record<string,{employee_contribution:number;employer_contribution:number;frequency:'monthly'|'half_yearly'|'annual';applicable_months:string}>};
 type LwfResp={period:string;config:LwfConfig;totals:{employees:number;employeeTotal:number;employerTotal:number;grandTotal:number};rows:{employeeId:string;employeeNumber:string;displayName:string;siteName:string;monthlyGross:number;employeeShare:number;employerShare:number;totalContribution:number}[]};
-type Form24QResp={financialYear:string;quarter:string;periods:string[];totals:{deductees:number;grossPaid:number;tdsDeducted:number;missingPanCount:number};rows:{employeeId:string;employeeNumber:string;displayName:string;panNumber:string;taxRegime:string;monthsIncluded:number;grossPaid:number;tdsDeducted:number;cessEstimate:number}[]};
+type Form24QResp={preview:boolean;yearTotals:{grossPaid:number;tdsDeducted:number};reconciliation:{quarter:string;missingPeriods:string[];grossPaid:number;tdsDeducted:number}[];financialYear:string;quarter:string;periods:string[];totals:{deductees:number;grossPaid:number;tdsDeducted:number;missingPanCount:number};rows:{employeeId:string;employeeNumber:string;displayName:string;panNumber:string;taxRegime:string;monthsIncluded:number;grossPaid:number;tdsDeducted:number}[]};
 type GratuityResp={formula:string;totals:{employees:number;eligibleCount:number;eligibleLiability:number;totalProvision:number};rows:{employeeId:string;employeeNumber:string;displayName:string;hireDate:string;tenureYears:number;completedYears:number;eligible:boolean;basicMonthly:number;accruedProvision:number}[]};
 type BonusResp={financialYear:string;bonusPct:number;wageCeiling:number;totals:{employees:number;eligibleCount:number;totalBonusPayable:number};rows:{employeeId:string;employeeNumber:string;displayName:string;monthlyGross:number;basicMonthly:number;eligible:boolean;calcWageMonthly:number;bonusPct:number;annualBonus:number}[]};
 
-const inr=(n:number)=>`₹${Math.round(Number(n||0)).toLocaleString('en-IN')}`;
+const inr=(n:number)=>`₹${Number(n||0).toLocaleString('en-IN',{maximumFractionDigits:2})}`;
 
 export function PayrollVarianceAuditPanel(){
   const runs=useData(()=>api<RunItem[]>('/payroll-runs').catch(()=>[]),[]);
@@ -88,8 +88,17 @@ export function ExtendedStatutoryPanel(){
   const {can}=useApp();
   const canEdit=can('payroll.prepare')||can('payroll.close');
   const [sub,setSub]=useState('lwf');
-  const [quarter,setQuarter]=useState('Q3');
-  const [fy,setFy]=useState('2026-27');
+  const now=new Date();
+  const start=now.getFullYear()-(now.getMonth()<3?1:0);
+  const [quarter,setQuarter]=useState('Q'+(1+Math.floor(((now.getMonth()+9)%12)/3)));
+  const [fy,setFy]=useState(start+'-'+String(start+1).slice(-2));
+  const [yearInput,setYearInput]=useState(fy);
+  const [preview,setPreview]=useState(false);
+  function changeYear(value:string){
+    setYearInput(value);
+    const y=Number(value.slice(0,4));
+    if(Number.isInteger(y)&&y>=1000&&y<=9998&&value===y+'-'+String(y+1).slice(-2))setFy(value);
+  }
   const [saving,setSaving]=useState(false);
   const [exportingKey,setExportingKey]=useState('');
 
@@ -107,7 +116,9 @@ export function ExtendedStatutoryPanel(){
   }
 
   const lwf=useData(()=>api<LwfResp>('/payroll/statutory/lwf'),[]);
-  const form24q=useData(()=>api<Form24QResp>(`/payroll/statutory/form24q?fy=${encodeURIComponent(fy)}&quarter=${quarter}`),[fy,quarter]);
+  const query='?fy='+fy+'&quarter='+quarter+(preview?'&preview=1':'');
+  const form24q=useData(()=>api<Form24QResp>('/payroll/statutory/form24q'+query),[query]);
+  const report=yearInput===fy&&!form24q.loading&&!form24q.error&&form24q.data?.financialYear===fy&&form24q.data.quarter===quarter&&form24q.data.preview===preview?form24q.data:null;
   const gratuity=useData(()=>api<GratuityResp>('/payroll/statutory/gratuity'),[]);
   const bonus=useData(()=>api<BonusResp>(`/payroll/statutory/bonus?fy=${encodeURIComponent(fy)}`),[fy]);
 
@@ -176,30 +187,39 @@ export function ExtendedStatutoryPanel(){
 
     {sub==='24q'&&<Panel
       title="Form 24Q — Quarterly TDS statement"
-      sub="Quarterly gross pay and income-tax deductions from approved and published runs. Held payslips are excluded."
+      sub="Published payslips by default. The CSV is a reconciliation worksheet. Held payslips are excluded."
       actions={<div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center'}}>
-        <input value={fy} onChange={e=>setFy(e.target.value)} aria-label="Financial year" style={{width:100}}/>
+        <label><input type="checkbox" checked={preview} onChange={e=>setPreview(e.target.checked)}/> Preview including approved runs</label>
+        <input value={yearInput} onChange={e=>changeYear(e.target.value)} aria-label="Financial year" style={{width:100}}/>
         <select value={quarter} onChange={e=>setQuarter(e.target.value)} aria-label="Quarter" style={{width:96}}>
           <option value="Q1">Q1 (Apr–Jun)</option>
           <option value="Q2">Q2 (Jul–Sep)</option>
           <option value="Q3">Q3 (Oct–Dec)</option>
           <option value="Q4">Q4 (Jan–Mar)</option>
         </select>
-        <button type="button" className="button sm" disabled={exportingKey==='24q'} onClick={()=>void downloadStatutoryCsv('24q',`/payroll/statutory/form24q.csv?fy=${encodeURIComponent(fy)}&quarter=${quarter}`,`form24q-${fy}-${quarter}.csv`)}><Download size={13}/>{exportingKey==='24q'?'Exporting…':'Form 24Q CSV'}</button>
+        <button type="button" className="button sm" disabled={!report||exportingKey==='24q'} onClick={()=>void downloadStatutoryCsv('24q',`/payroll/statutory/form24q.csv${query}`,`form24q-${fy}-${quarter}${preview?'-preview':''}.csv`)}><Download size={13}/>{exportingKey==='24q'?'Exporting…':'Form 24Q CSV'}</button>
       </div>}
     >
-      {form24q.data&&<div className="panel-body" style={{paddingBottom:0}}>
+      {yearInput!==fy?<div className="alert error" role="alert">Enter consecutive years in YYYY-YY format.</div>:form24q.error?<ErrorState error={form24q.error} retry={form24q.reload}/>:null}
+      {report&&<div className="panel-body" style={{paddingBottom:0}}>
+        <h3>Published payroll reconciliation · FY {fy}</h3>
+        <table aria-label="Published payroll reconciliation">
+          <thead><tr><th>Quarter</th><th>Months without published payslips</th><th>Gross earnings</th><th>TDS</th></tr></thead>
+          <tbody>{report.reconciliation.map(r=><tr key={r.quarter}><th>{r.quarter}</th><td>{r.missingPeriods.join(', ')||'None'}</td><td>{inr(r.grossPaid)}</td><td>{inr(r.tdsDeducted)}</td></tr>)}</tbody>
+          <tfoot><tr><th colSpan={2}>Financial year total</th><td>{inr(report.yearTotals.grossPaid)}</td><td>{inr(report.yearTotals.tdsDeducted)}</td></tr></tfoot>
+        </table>
+        <h3>{preview?'Quarter preview including approved runs':'Published quarter'}</h3>
         <Kpis label="Form 24Q totals" items={[
-          {label:'Quarter covered',value:`${form24q.data.financialYear} ${form24q.data.quarter}`,tone:'neutral',sub:form24q.data.periods.join(', '),icon:FileSpreadsheet},
-          {label:'Deductees',value:form24q.data.totals.deductees,tone:'info',sub:'Employees in pay runs',icon:Users},
-          {label:'Total TDS deducted',value:inr(form24q.data.totals.tdsDeducted),tone:'accent',sub:`On ${inr(form24q.data.totals.grossPaid)} gross`,icon:Scale},
-          {label:'Missing PAN alerts',value:form24q.data.totals.missingPanCount,tone:form24q.data.totals.missingPanCount>0?'bad':'ok',sub:'20% penal TDS risk',icon:AlertTriangle},
+          {label:'Quarter covered',value:`${report.financialYear} ${report.quarter}`,tone:'neutral',sub:report.periods.join(', '),icon:FileSpreadsheet},
+          {label:'Deductees',value:report.totals.deductees,tone:'info',sub:'Employees in pay runs',icon:Users},
+          {label:'Total TDS deducted',value:inr(report.totals.tdsDeducted),tone:'accent',sub:`On ${inr(report.totals.grossPaid)} gross`,icon:Scale},
+          {label:'Missing PAN alerts',value:report.totals.missingPanCount,tone:report.totals.missingPanCount>0?'bad':'ok',sub:'Employees without PAN',icon:AlertTriangle},
         ]}/>
       </div>}
       <DataGrid
         label="Form 24Q quarterly TDS rows"
         loading={form24q.loading}
-        rows={form24q.data?.rows||[]}
+        rows={report?.rows||[]}
         rowKey={r=>r.employeeId}
         empty="No payslips found for the selected financial year and quarter."
         columns={[

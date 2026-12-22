@@ -237,7 +237,7 @@ export function MyPayslipsPage(){
           {masked?<Eye size={14}/>:<EyeOff size={14}/>}
           {masked?'Show amounts':'Hide amounts'}
         </button>
-        <button type="button" className="button" onClick={()=>void openForm16()}><FileText size={14}/>Form 16 (Part B)</button>
+        <button type="button" className="button" disabled={!activeFy||slipsQuery.loading||form16Busy} onClick={()=>void openForm16()}><FileText size={14}/>Form 16 (Part B)</button>
         {visibleSlips.length>0&&<button type="button" className="button" onClick={exportAnnualCsv}><Download size={14}/>Export CSV</button>}
       </div>}
     />

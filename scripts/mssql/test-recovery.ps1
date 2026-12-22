@@ -1,7 +1,7 @@
 # Restore only a verified InAttend backup recorded on this instance.
-param([string]$BackupName,[switch]$CheckDemoPayroll,[switch]$WithFirstLog,[switch]$Rehearse115,[switch]$WithAllLogs,[switch]$CloseDemo,[switch]$CorrectionsDemo,[switch]$ExportsDemo,[switch]$BeneficiariesDemo,[switch]$RevisionsDemo,[switch]$TaxDemo)
+param([string]$BackupName,[switch]$CheckDemoPayroll,[switch]$WithFirstLog,[switch]$Rehearse115,[switch]$WithAllLogs,[switch]$CloseDemo,[switch]$CorrectionsDemo,[switch]$ExportsDemo,[switch]$BeneficiariesDemo,[switch]$RevisionsDemo,[switch]$TaxDemo,[switch]$QuarterDemo)
 $ErrorActionPreference='Stop'
-$rehearsals=@($CloseDemo,$CorrectionsDemo,$ExportsDemo,$BeneficiariesDemo,$RevisionsDemo,$TaxDemo | Where-Object {$_})
+$rehearsals=@($CloseDemo,$CorrectionsDemo,$ExportsDemo,$BeneficiariesDemo,$RevisionsDemo,$TaxDemo,$QuarterDemo | Where-Object {$_})
 if($rehearsals.Count -gt 1){throw 'Select one payroll rehearsal.'}
 if($rehearsals.Count -eq 1){$CloseDemo=$true}
 if($CloseDemo){
@@ -119,6 +119,7 @@ if($CloseDemo){
   Push-Location $root
   try{
     $options=@()
+    if($QuarterDemo){$options+='--quarter'}
     if($TaxDemo){$options+='--tax'}
     if($RevisionsDemo){$options+='--revisions'}
     if($BeneficiariesDemo){

@@ -458,25 +458,43 @@ export function registerPayrollLeaveAutomation(app, { db, auth, can, wrap, audit
     const amounts = arr.filter(item => {
       const code = String(item?.code || '').toUpperCase();
       const name = String(item?.name || '').toLowerCase();
-      return code === 'TDS' || code === 'IT' || code === 'INCOME_TAX' || name.includes('tds') || name.includes('income tax');
+      return ['TDS','RETRO_TDS','IT','INCOME_TAX'].includes(code) || (!code && /\b(tds|income tax)\b/.test(name));
     }).map(item => item?.amount ?? 0);
     return addExact(amounts);
   }
 
-  async function buildForm24QReport(q, companyId, fyParam, quarterParam) {
-    const fy = fyParam || financialYearFor();
-    const quarter = ['Q1', 'Q2', 'Q3', 'Q4'].includes(quarterParam) ? quarterParam : 'Q3';
+  async function buildForm24QReport(q, companyId, params) {
+    const value = params.fy ?? financialYearFor();
+    const year = Number(String(value).slice(0,4));
+    const fy = year + '-' + String(year + 1).slice(-2);
+    if (!Number.isInteger(year) || year < 1000 || year > 9998 ||
+        (value !== fy && value !== year+'-'+(year+1))) throw fail('Use consecutive financial years like 2026-27.');
+    const quarters = ['Q1','Q2','Q3','Q4'];
+    const quarter = params.quarter ?? quarters[Math.floor(((new Date().getUTCMonth()+9)%12)/3)];
+    if (!quarters.includes(quarter)) throw fail('Select Q1, Q2, Q3 or Q4.');
+    const preview = params.preview === '1';
     const periods = quarterPeriods(fy, quarter);
-    const marks = periods.map(() => '?').join(',');
-    const slips = periods.length ? await q(
-      `SELECT p.employee_id, p.bank_snapshot_json, r.period, p.gross_earnings, p.deductions_json
+    const yearSlips = await q(
+      `SELECT p.employee_id, p.bank_snapshot_json, r.period, r.status, p.total_earnings, p.deductions_json
        FROM payslips p
        JOIN payroll_runs r ON r.id=p.payroll_run_id AND r.company_id=p.company_id
-       WHERE p.company_id=? AND r.period IN (${marks}) AND r.status IN ('Approved','Published') AND p.status!='Hold'
+       WHERE p.company_id=? AND r.period BETWEEN ? AND ? AND r.status IN ('Approved','Published') AND p.status=r.status
        ORDER BY r.period DESC, p.employee_id`,
-      [companyId, ...periods]
-    ) : [];
-
+      [companyId, year+'-04', (year+1)+'-03']
+    );
+    const published = yearSlips.filter(s => s.status === 'Published');
+    const reconciliation = quarters.map(key => {
+      const months = quarterPeriods(fy,key);
+      const paid = published.filter(s => months.includes(s.period));
+      const covered = new Set(paid.map(s => s.period));
+      return {
+        quarter: key,
+        missingPeriods: months.filter(m => !covered.has(m)),
+        grossPaid: addExact(paid.map(s => s.total_earnings)),
+        tdsDeducted: addExact(paid.map(s => extractTds(s.deductions_json))),
+      };
+    });
+    const slips = (preview ? yearSlips : published).filter(s => periods.includes(s.period));
     const byEmp = new Map();
     for (const s of slips) {
       const snap = JSON.parse(s.bank_snapshot_json || '{}');
@@ -489,19 +507,24 @@ export function registerPayrollLeaveAutomation(app, { db, auth, can, wrap, audit
         monthsIncluded: 0,
         grossPaid: 0,
         tdsDeducted: 0,
-        cessEstimate: 0,
       };
       cur.monthsIncluded += 1;
-      cur.grossPaid = addExact([cur.grossPaid, s.gross_earnings ?? 0]);
+      cur.grossPaid = addExact([cur.grossPaid, s.total_earnings ?? 0]);
       cur.tdsDeducted = addExact([cur.tdsDeducted, extractTds(s.deductions_json)]);
-      cur.cessEstimate = percentOfExact(cur.tdsDeducted, 4);
+      if (snap.taxRegime && snap.taxRegime !== cur.taxRegime) cur.taxRegime = 'mixed';
       byEmp.set(s.employee_id, cur);
     }
     const rows = [...byEmp.values()];
-    const missingPan = rows.filter(r => r.panNumber === 'MISSING' && r.tdsDeducted > 0).length;
+    const missingPan = rows.filter(r => r.panNumber === 'MISSING').length;
     return {
       financialYear: fy,
       quarter,
+      preview,
+      reconciliation,
+      yearTotals: {
+        grossPaid: addExact(reconciliation.map(r => r.grossPaid)),
+        tdsDeducted: addExact(reconciliation.map(r => r.tdsDeducted)),
+      },
       periods,
       totals: {
         deductees: rows.length,
@@ -514,17 +537,17 @@ export function registerPayrollLeaveAutomation(app, { db, auth, can, wrap, audit
   }
 
   app.get('/api/payroll/statutory/form24q', auth, can('payroll.read'), wrap(async (req, res) => {
-    res.json(await buildForm24QReport(requestScopedDb(db,req.user).query, req.user.company_id, String(req.query.fy || ''), String(req.query.quarter || 'Q3')));
+    res.json(await buildForm24QReport(requestScopedDb(db,req.user).query, req.user.company_id, req.query));
   }));
 
   app.get('/api/payroll/statutory/form24q.csv', auth, can('payroll.read'), wrap(async (req, res) => {
-    const rep = await buildForm24QReport(requestScopedDb(db,req.user).query, req.user.company_id, String(req.query.fy || ''), String(req.query.quarter || 'Q3'));
-    const lines = [['Employee Code', 'Employee Name', 'PAN', 'Regime', 'Months', 'Quarterly Gross (INR)', 'TDS Deducted (INR)', '4% Health & Edu Cess (Est.)'].map(csvCell).join(',')];
+    const rep = await buildForm24QReport(requestScopedDb(db,req.user).query, req.user.company_id, req.query);
+    const lines = [['Employee Code', 'Employee Name', 'PAN', 'Regime', 'Months', 'Quarterly Gross (INR)', 'TDS Deducted (INR)', 'Financial Year', 'Quarter', 'Scope'].map(csvCell).join(',')];
     for (const r of rep.rows) {
-      lines.push([r.employeeNumber, r.displayName, r.panNumber, r.taxRegime, r.monthsIncluded, r.grossPaid, r.tdsDeducted, r.cessEstimate].map(csvCell).join(','));
+      lines.push([r.employeeNumber, r.displayName, r.panNumber, r.taxRegime, r.monthsIncluded, r.grossPaid, r.tdsDeducted, rep.financialYear, rep.quarter, rep.preview ? 'PREVIEW including approved' : 'Published'].map(csvCell).join(','));
     }
     res.set('Content-Type', 'text/csv; charset=utf-8');
-    res.set('Content-Disposition', `attachment; filename="form24q-${rep.financialYear}-${rep.quarter}.csv"`);
+    res.set('Content-Disposition', `attachment; filename="form24q-${rep.financialYear}-${rep.quarter}${rep.preview ? "-preview" : ""}.csv"`);
     res.send(lines.join('\r\n') + '\r\n');
   }));
 

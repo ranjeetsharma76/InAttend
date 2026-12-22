@@ -385,8 +385,16 @@ test('Points 1, 2, 3: Bulk CSV Imports, Password Reset, Backups, Auto-Shift/OT C
   r = await req('/api/payroll/statutory/form24q?fy=2026-27&quarter=Q1', 'GET', undefined, adminCookie);
   assert.equal(r.status, 200);
   const q1 = await r.json();
-  assert.equal(q1.totals.deductees, 2);
-  assert.equal(q1.totals.missingPanCount, 0);
+  assert.equal(q1.totals.deductees, 0);
+  const preview24 = await (await req('/api/payroll/statutory/form24q?fy=2026-2027&quarter=Q1&preview=1', 'GET', undefined, adminCookie)).json();
+  assert.equal(preview24.totals.deductees, 2);
+  assert.equal(preview24.totals.missingPanCount, preview24.rows.filter(r=>r.panNumber==='MISSING').length);
+  assert.equal(preview24.yearTotals.grossPaid, 0);
+  assert.equal(preview24.financialYear,'2026-27');
+  assert.deepEqual(preview24.reconciliation[3].missingPeriods,['2027-01','2027-02','2027-03']);
+  for(const query of ['fy=2026-28','quarter=Q5','fy=bad','quarter=']) {
+    assert.equal((await req('/api/payroll/statutory/form24q.csv?'+query,'GET',undefined,adminCookie)).status,400);
+  }
 
   // Gratuity Provision (Aarav hired 2020-01-15 has >= 5 years tenure -> eligible; Meera hired 2024 -> not yet eligible)
   r = await req('/api/payroll/statutory/gratuity', 'GET', undefined, adminCookie);

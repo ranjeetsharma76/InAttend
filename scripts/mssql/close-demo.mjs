@@ -83,10 +83,10 @@ async function login(username){
 }
 async function run(){
   const admin=await login('localadmin'),reviewer=await login('p8review')
-  if(process.argv.includes('--tax')){
+  if(process.argv.includes('--tax')||process.argv.includes('--quarter')){
     browser=await chromium.launch({channel:'chrome'})
     const {checkTax}=await import('./tax-demo.mjs')
-    await checkTax({admin,reviewer,openPage,button})
+    await checkTax({admin,reviewer,openPage,button,quarter:process.argv.includes('--quarter')})
     assert.deepEqual(failures,[])
     return
   }

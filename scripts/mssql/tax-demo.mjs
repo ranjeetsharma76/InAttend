@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {jsPDF} from 'jspdf'
 
 // Only invoked by close-demo on a disposable, verified InAttend restore.
-export async function checkTax({admin,reviewer,openPage,button}){
+export async function checkTax({admin,reviewer,openPage,button,quarter=false}){
   const draft=(await admin('payroll-runs')).find(r=>r.period==='2026-12')
   assert.equal(draft.status,'Draft')
   const path='payroll-runs/'+draft.id
@@ -111,9 +111,14 @@ export async function checkTax({admin,reviewer,openPage,button}){
   await emp.getByRole('dialog').getByText(/Total TDS Deducted/).waitFor()
   assert.equal(await button(emp,'Form 16 (Part B)').isVisible(),false)
   assert.ok((await emp.pdf()).length>1000)
+  await emp.emulateMedia({media:'screen'})
   const jan=await admin('payroll-runs',{period:'2027-01',payDate:'2027-01-31'})
   const next=(await admin('payroll-runs/'+jan.id)).payslips.find(p=>p.employeeId===e.employeeId)
   assert.equal(next.taxBreakdown.ytdTdsPaid,summary.partB.tdsDeductedToDate)
   assert.equal(next.taxBreakdown.remainingMonthsInFy,3)
   console.log('P25 Form 16 Part B, TDS and January carry-forward passed')
+  if(quarter){
+    const {checkQuarters}=await import('./quarter-demo.mjs')
+    await checkQuarters({admin,reviewer,checker,emp,button,tab,jan,employeeId:e.employeeId})
+  }
 }
