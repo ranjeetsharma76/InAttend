@@ -1,6 +1,6 @@
 # Fresh home PC installation only. The default is an isolated native 2022 rehearsal.
 [CmdletBinding()]
-param([switch]$Install,[switch]$SingleLogin,[switch]$Allow2025)
+param([switch]$Install,[switch]$SingleLogin,[switch]$Allow2025,[switch]$PreflightOnly)
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path "$PSScriptRoot\..\..").Path
 Set-Location $root
@@ -8,16 +8,24 @@ function Assert-InAttendStep([string]$Action) {
   if($LASTEXITCODE -ne 0){throw "Failed during $Action. Check the output before continuing."}
 }
 foreach($item in 'node.exe','sqlcmd.exe'){Get-Command $item -ErrorAction Stop | Out-Null}
+if($Install -and $PreflightOnly){throw 'Choose either installation or preflight.'}
+& node.exe -e "const [major,minor]=process.versions.node.split('.').map(Number);if(major<22||major===22&&minor<13)process.exit(1);require('node:sqlite')"
+Assert-InAttendStep 'Node.js 22.13 or newer with SQLite support'
 if(!(Test-Path -LiteralPath 'node_modules') -and (Test-Path -LiteralPath 'package-lock.json')){
   & npm.cmd ci --omit=dev --no-audit --no-fund
   Assert-InAttendStep 'production dependencies'
 }
-foreach($file in 'node_modules\express\package.json','dist\index.html','scripts\mssql\demo-grants.sql'){
+foreach($file in 'node_modules\express\package.json','node_modules\nodemailer\package.json','dist\index.html','scripts\windows\health-mail.mjs','scripts\mssql\test-agent-backup.ps1','scripts\rest-gateway.mjs','scripts\mssql\demo-grants.sql'){
   if(!(Test-Path -LiteralPath $file)){throw "Missing $file. Extract the package and run npm ci --omit=dev."}
 }
 $options=@()
 if(!$Allow2025){$options+='--require-2022'}
 if($SingleLogin){$options+='--single-login'}
+& node.exe scripts/mssql/install-demo.mjs --check @options
+Assert-InAttendStep 'SQL Server prerequisites'
+& node.exe scripts/rest-gateway.mjs --help
+Assert-InAttendStep 'gateway startup'
+if($PreflightOnly){Write-Host 'Preflight passed. No database created.';return}
 $result=& node.exe scripts/mssql/install-demo.mjs --rehearse @options
 Assert-InAttendStep 'SQL Server rehearsal'
 $result

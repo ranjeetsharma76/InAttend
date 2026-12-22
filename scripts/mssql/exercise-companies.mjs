@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import {spawn} from 'node:child_process'
 import {createServer} from 'node:net'
 import {once} from 'node:events'
+import {GatewayQueue} from '../../server/domain/gateway-queue.js'
+import {enqueue,sync} from '../rest-gateway.mjs'
 
 async function start(env){
   const probe=createServer().listen(0,'127.0.0.1')
@@ -35,7 +37,7 @@ async function start(env){
       child.once('exit',()=>{clearTimeout(timer);reject(Error('Startup failed'))})
       child.once('error',reject)
     })
-    return {call,stop}
+    return {call,stop,origin}
   }catch(e){await stop();throw e}
 }
 
@@ -43,7 +45,7 @@ export async function exerciseCompanies(env,password,first,limited){
   assert.match(env.DATABASE_URL,/;Database=InAttend_Test_[a-f0-9]{16};/)
   let second
   for(const restart of [false,true]){
-    const {call,stop}=await start(env)
+    const {call,stop,origin}=await start(env)
     try{
       await call('login',{username:'localadmin',password})
       if(!restart)second=(await call('org/companies',{name:'Second Demo',siteCode:'BETA'})).id
@@ -68,6 +70,7 @@ export async function exerciseCompanies(env,password,first,limited){
         assert.equal(restored.archivedAt,null)
         assert.deepEqual(await call('employees',undefined,company),[])
       }
+      if(restart)await exerciseReader(call,origin,first,second)
       await call('logout',{})
       await call('login',{username:'firstonly',password:limited})
       assert.deepEqual((await call('org/companies')).map(c=>c.id),[first])
@@ -76,4 +79,27 @@ export async function exerciseCompanies(env,password,first,limited){
       console.log('SQL company membership, sites, holidays and mapping archive/restore passed',restart?'after restart':'after enrollment')
     }finally{await stop()}
   }
+}
+
+async function exerciseReader(call,origin,company,other){
+  const {id:employeeId}=await call('employees',{employeeNumber:'SIM001',email:'reader@example.invalid',displayName:'Demo Reader',hireDate:'2025-01-01'},company)
+  const {id}=await call('devices',{code:'SIM-P18',name:'Simulator',vendor:'Test'},company)
+  const {token}=await call('devices/'+id+'/credential',{},company)
+  const queue=new GatewayQueue(':memory:')
+  try{
+    const event={externalId:'p18-in',deviceEmployeeCode:'SIM001',occurredAt:new Date(Date.now()-3600000).toISOString(),direction:'IN'}
+    enqueue(queue,event)
+    assert.equal((await sync(queue,origin,token)).held,1)
+    await call('devices/'+id+'/mappings',{employeeId,deviceEmployeeCode:event.deviceEmployeeCode},company,'PUT')
+    assert.equal((await call('devices/events/reprocess-mapped',{},company)).processed,1)
+    assert.equal((await call('devices/events/reprocess-mapped',{},company)).processed,0)
+    assert.equal((await sync(queue,origin,token,event.externalId)).accepted,1)
+    enqueue(queue,{...event,externalId:'p18-out',direction:'OUT',occurredAt:new Date(Date.now()-60000).toISOString()})
+    assert.equal((await sync(queue,origin,token)).accepted,1)
+    assert.equal((await call('punches',undefined,company)).filter(p=>p.source==='Device').length,2)
+    assert.equal((await call('punches',undefined,other)).length,0)
+    await call('devices/'+id+'/credential/revoke',{reason:'End of simulator rehearsal'},company)
+    await assert.rejects(sync(queue,origin,token),/check-in failed/)
+    console.log('SQL simulator heartbeat, held event, mapping, reprocessing, IN/OUT and revocation passed')
+  }finally{queue.close()}
 }

@@ -61,16 +61,16 @@ export class GatewayQueue {
   if(url.username||url.password||url.search||url.hash||!token)throw new Error('Invalid gateway configuration.');
   const r=await fetcher(new URL('/api/device-heartbeat',url),{method:'POST',headers:{authorization:`Bearer ${token}`},signal:AbortSignal.timeout(10000)});if(!r.ok)throw new Error('Gateway check-in failed.');return true;
  }
- async flush({baseUrl,token,fetcher=fetch,limit=100}){
+ async flush({baseUrl,token,fetcher=fetch,limit=100,heldId}){
   const url=new URL(baseUrl);if(url.protocol!=='https:'&&!(url.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(url.hostname)))throw new Error('Use HTTPS or a loopback HTTP endpoint.');
   if(url.username||url.password||url.search||url.hash||!token||!Number.isInteger(limit)||limit<1||limit>500)throw new Error('Invalid gateway configuration.');
-  const rows=this.db.prepare("SELECT external_id,payload FROM outbox WHERE state='pending' ORDER BY created_at,external_id LIMIT ?").all(limit),result={accepted:0,held:0,blocked:0,pending:0};
+  const rows=heldId!==undefined ? this.db.prepare("SELECT external_id,payload FROM outbox WHERE state='held' AND external_id=?").all(heldId) : this.db.prepare("SELECT external_id,payload FROM outbox WHERE state='pending' ORDER BY created_at,external_id LIMIT ?").all(limit),result={accepted:0,held:0,blocked:0,pending:0};
   for(const row of rows){let response;try{response=await fetcher(new URL('/api/device-events',url),{method:'POST',headers:{authorization:`Bearer ${token}`,'content-type':'application/json'},body:row.payload,signal:AbortSignal.timeout(10000)})}catch{result.pending++;break}
    const status=response.status;
    if([200,201,202].includes(status)){const state=status===202?'held':'accepted';this.db.prepare('UPDATE outbox SET state=?,last_status=? WHERE external_id=?').run(state,status,row.external_id);result[state]++;continue}
    if(status===401||status===403||status===429||status>=500){result.pending++;break}
    this.db.prepare("UPDATE outbox SET state='blocked',last_status=? WHERE external_id=?").run(status,row.external_id);result.blocked++;
-  }result.pending=Number(this.db.prepare("SELECT COUNT(*) AS count FROM outbox WHERE state='pending'").get().count);return result;
+  }if(heldId!==undefined){if(!rows.length)throw Error("Expected a held event.");return result}result.pending=Number(this.db.prepare("SELECT COUNT(*) AS count FROM outbox WHERE state='pending'").get().count);return result;
  }
  close(){this.db.close()}
 }

@@ -11,6 +11,7 @@ if(!(Test-Path dist/index.html)){throw 'Missing compiled UI'}
 $dir=New-Item -ItemType Directory -Path (Join-Path '.data' ('release-'+[guid]::NewGuid().ToString('N')))
 $files=@('dist','package.json','package-lock.json','docs/DEPLOY.md','scripts/start-prod.mjs',
   'scripts/mssql/install-agent.sql','scripts/mssql/test-recovery.ps1','scripts/mssql/check-local.mjs',
+  'scripts/mssql/test-agent-backup.ps1','scripts/windows/health-mail.mjs','docs/P18.md',
   'scripts/verify-mssql-schema-health.mjs','scripts/rest-gateway.mjs',
   'scripts/windows/install-service.ps1','scripts/windows/InAttendService.cs',
   'scripts/windows/deploy-service.ps1','scripts/windows/monitor.ps1','scripts/windows/register-monitor.ps1',

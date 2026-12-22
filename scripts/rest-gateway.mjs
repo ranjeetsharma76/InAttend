@@ -13,15 +13,15 @@ export function enqueue(queue, event) {
   return queue.enqueue(punch.parse(event))
 }
 
-export async function sync(queue, baseUrl, token) {
+export async function sync(queue, baseUrl, token, heldId) {
   const options = {baseUrl, token, fetcher: (url, init) => fetch(url, {...init, redirect:'error'})}
   await queue.heartbeat(options)
-  return queue.flush(options)
+  return queue.flush({...options,heldId})
 }
 
 async function main(command, env) {
-  if (!['enqueue','status','sync','run'].includes(command)) {
-    console.log('node scripts/rest-gateway.mjs enqueue|status|sync|run (see docs/P7.md)')
+  if (!['enqueue','status','sync','reconcile','run'].includes(command)) {
+    console.log('node scripts/rest-gateway.mjs enqueue|status|sync|reconcile <externalId>|run (see docs/P18.md)')
     process.exitCode = command === '--help' ? 0 : 1
     return
   }
@@ -46,6 +46,12 @@ async function main(command, env) {
     const url = new URL(env.INATTEND_URL)
     const token = env.INATTEND_DEVICE_TOKEN
     if (!token || url.href !== url.origin + '/') throw Error()
+    if (command === 'reconcile') {
+      const result = await sync(queue,url,token,id.parse(process.argv[3]))
+      console.log(JSON.stringify(result))
+      if (!result.accepted) process.exitCode = 2
+      return
+    }
     const stop = new AbortController()
     for (const signal of ['SIGINT','SIGTERM']) process.once(signal, () => stop.abort())
     let seconds = 5

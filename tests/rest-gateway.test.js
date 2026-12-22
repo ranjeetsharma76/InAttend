@@ -19,7 +19,7 @@ test('REST reader survives restart, retries offline delivery and distinguishes h
   queue.close()
   queue = new GatewayQueue(path)
   assert.equal(enqueue(queue,event).duplicate,true)
-  const statuses = [503,201,202,400]
+  const statuses = [503,201,202,400,503,202,200]
   const server = createServer((req,res) => {
     if (req.headers.authorization !== 'Bearer test') res.writeHead(401)
     else if (req.url === '/api/device-events') res.writeHead(statuses.shift())
@@ -33,4 +33,6 @@ test('REST reader survives restart, retries offline delivery and distinguishes h
   assert.equal((await sync(queue,url,'test')).pending,3)
   assert.deepEqual(await sync(queue,url,'test'),{accepted:1,held:1,blocked:1,pending:0})
   assert.equal((await sync(queue,url,'test')).accepted,0)
+  for(const state of ['pending','held','accepted'])assert.equal((await sync(queue,url,'test','B'))[state],1)
+  await assert.rejects(sync(queue,url,'test','B'),/held event/)
 })
