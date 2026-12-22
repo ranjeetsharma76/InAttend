@@ -108,7 +108,7 @@ export function OrganizationPage({params}:{params:URLSearchParams}){
   const tab=allTabs.some(t=>t.id===rawSec)?rawSec:'overview';
 
   const zones=useMemo(()=>{
-    try{return (Intl as unknown as {supportedValuesOf:(k:string)=>string[]}).supportedValuesOf('timeZone')}
+    try{return [...new Set(['Asia/Kolkata','UTC',...(Intl as unknown as {supportedValuesOf:(k:string)=>string[]}).supportedValuesOf('timeZone')])].sort()}
     catch{return ['Asia/Kolkata','UTC','America/New_York','Europe/London','Asia/Singapore']}
   },[]);
 
@@ -700,7 +700,7 @@ export function OrganizationPage({params}:{params:URLSearchParams}){
               </select>
             </label>
           </div>
-          <label>Local time zone (IANA)<select name="timeZone" defaultValue={editSite.time_zone}>{zones.map(z=><option key={z}>{z}</option>)}</select></label>
+          <label>Local time zone (IANA)<select name="timeZone" defaultValue={editSite.time_zone}>{!zones.includes(editSite.time_zone)&&<option value={editSite.time_zone}>{editSite.time_zone}</option>}{zones.map(z=><option key={z}>{z}</option>)}</select></label>
         </div>
 
         <div className="form-section">
