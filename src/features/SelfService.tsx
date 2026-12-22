@@ -30,6 +30,17 @@ type SelfProfile={employee:{id:string;display_name:string;employee_number:string
 
 const initials=(n:string)=>n.split(/\s+/).filter(Boolean).slice(0,2).map(x=>x[0]?.toUpperCase()).join('')||'U';
 const modeTone=(m?:string|null)=>m==='WFH'?'violet':m==='Office'?'info':m==='Site'?'ok':'neutral';
+function geofenceLabel(status:string){
+  switch(status){
+    case 'inside':return 'Inside site';
+    case 'outside':return 'Outside site';
+    case 'missing':return 'Location not provided';
+    case 'unchecked':return 'Geofence not checked';
+    case 'kiosk':return 'Kiosk location not verified';
+    case 'verified':return 'Legacy verification';
+    default:return `Geofence: ${status}`;
+  }
+}
 function weekdayName(iso:string){
   try{return new Date(iso+'T12:00:00').toLocaleDateString('en-IN',{weekday:'short'})}catch{return ''}
 }
@@ -262,7 +273,7 @@ export function MyAttendancePage(){
             {id:'mode',label:'Mode',render:x=>x.work_mode?<Pill tone={modeTone(x.work_mode)}>{x.work_mode}</Pill>:'—'},
             {id:'gps',label:'Coordinates & Geofence',render:x=><>
               {x.latitude!=null&&x.longitude!=null?<span className="mono">{Number(x.latitude).toFixed(4)}, {Number(x.longitude).toFixed(4)}</span>:<span className="muted">No coordinates</span>}
-              {x.geofence_status&&<div style={{marginTop:3}}><Pill tone={x.geofence_status==='inside'?'ok':'warn'}>{x.geofence_status==='inside'?'Inside site':'Outside site'}{x.distance_m!=null?` (${x.distance_m}m)`:''}</Pill></div>}
+              {x.geofence_status&&<div style={{marginTop:3}}><Pill tone={x.geofence_status==='inside'?'ok':x.geofence_status==='outside'||x.geofence_status==='missing'?'warn':'neutral'}>{geofenceLabel(x.geofence_status)}{x.distance_m!=null?` (${x.distance_m}m)`:''}</Pill></div>}
             </>},
             {id:'ev',label:'Evidence & Sync',render:x=><div className="inline-actions">
               {Number(x.has_selfie)===1&&<Pill tone="info"><Camera size={11}/>Selfie</Pill>}
