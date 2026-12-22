@@ -19,7 +19,7 @@ test('overtime approval is scoped, evidence-bound and exception reviews preserve
  const punch=async(at,direction)=>db.query('INSERT INTO punches(id,company_id,employee_id,occurred_at,direction,source,created_at) VALUES(?,?,?,?,?,?,?)',[randomUUID(),company,worker,at,direction,'Test',now]);
  await punch('2020-01-02T03:00:00.000Z','IN');await punch('2020-01-02T12:00:00.000Z','OUT');
  assert.equal((await req('/api/self/overtime','POST',{rosterId:roster,minutes:61,reason:'Work'},w)).status,409);
- const created=await req('/api/self/overtime','POST',{rosterId:roster,minutes:60,reason:'Work'},w);assert.equal(created.status,201);const id=(await created.json()).id;
+ const created=await req('/api/self/overtime','POST',{rosterId:roster,minutes:20,reason:'Work'},w);assert.equal(created.status,201);const id=(await created.json()).id;
  assert.equal((await req('/api/self/overtime','POST',{rosterId:roster,minutes:30,reason:'Duplicate'},w)).status,409);
  assert.equal((await req(`/api/team/overtime/${id}/decision`,'POST',{decision:'Approved',reason:'Checked'},outsider)).status,404);
  await punch('2020-01-02T13:00:00.000Z','IN');assert.equal((await req(`/api/team/overtime/${id}/decision`,'POST',{decision:'Approved',reason:'Checked'},m)).status,409);

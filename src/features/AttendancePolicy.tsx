@@ -119,6 +119,7 @@ export function MyOvertime({from,to}:{from:string;to:string}){
   const roster=useData(()=>api<Roster[]>(`/self/rosters?${new URLSearchParams({from,to})}`),[from,to]);
   const list=useData(()=>api<OT[]>('/self/overtime'),[]);
   const [open,setOpen]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
+  const completedRosters=(roster.data||[]).filter(r=>Number.isFinite(Date.parse(r.captureEnd))&&Date.parse(r.captureEnd)<=Date.now()&&r.workedMinutes>0&&!r.exceptions.length);
 
   async function submit(e:FormEvent<HTMLFormElement>){
     e.preventDefault();const f=e.currentTarget,d=new FormData(f);
@@ -135,14 +136,14 @@ export function MyOvertime({from,to}:{from:string;to:string}){
     <Panel
       title="Overtime requests"
       sub="Claim extra recorded minutes worked beyond a completed assigned shift. Mutually exclusive with Comp-Off on the same date."
-      actions={<button className="button primary sm" disabled={!(roster.data||[]).length} onClick={()=>{setError('');setOpen(true)}}><Plus size={13}/>Request overtime</button>}
+      actions={<button className="button primary sm" disabled={!completedRosters.length} onClick={()=>{setError('');setOpen(true)}}><Plus size={13}/>Request overtime</button>}
     >
       {roster.error&&<ErrorState error={roster.error} retry={roster.reload}/>}
       {list.loading?<Loading/>:list.error?<ErrorState error={list.error} retry={list.reload}/>:(list.data||[]).length===0?
         <div className="empty-state">
           <div className="empty-state-icon"><Clock3 size={18}/></div>
           <h3>No overtime requests</h3>
-          <p>{(roster.data||[]).length?'Submit extra minutes worked beyond a completed shift for manager approval.':'Completed rostered shifts in the selected month will become eligible here.'}</p>
+          <p>{completedRosters.length?'Submit extra minutes worked beyond a completed shift for manager approval.':'Completed shifts with paired punches in the selected month will appear here.'}</p>
         </div>:
         <DataGrid label="My overtime requests" rows={list.data||[]} rowKey={r=>r.id} empty="No overtime requests." columns={[
           {id:'date',label:'Shift date',render:r=><strong className="mono">{r.shift_date}</strong>},
@@ -157,10 +158,10 @@ export function MyOvertime({from,to}:{from:string;to:string}){
         <label>Assigned shift
           <select name="roster" required defaultValue="">
             <option value="" disabled>Select shift</option>
-            {(roster.data||[]).map(r=><option key={r.id} value={r.id}>{r.date} · {hm(r.workedMinutes)} recorded</option>)}
+            {completedRosters.map(r=><option key={r.id} value={r.id}>{r.date} · {hm(r.workedMinutes)} recorded</option>)}
           </select>
         </label>
-        <label>Overtime minutes<input name="minutes" type="number" min="15" max="720" step="15" defaultValue={60} required/></label>
+        <label>Overtime minutes<input name="minutes" type="number" min="1" max="720" step="1" defaultValue={60} required/></label>
         <label>Reason<textarea name="reason" required maxLength={500} placeholder="e.g. Production release support after shift"/></label>
         {error&&<div className="alert error" role="alert">{error}</div>}
       </form>
