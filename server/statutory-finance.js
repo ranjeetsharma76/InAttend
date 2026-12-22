@@ -470,6 +470,16 @@ export function registerStatutoryFinance(app, { db, auth, can, wrap, audit }) {
   }));
 
   // 6. Employee Tax Declarations & HR Proof Verification
+  const taxLock = db.provider === 'mssql' ? ' WITH (UPDLOCK,HOLDLOCK)' : '';
+  function taxYear(value) {
+    const year = Number(String(value).slice(0, 4));
+    const short = year + '-' + String(year + 1).slice(-2);
+    if (!Number.isInteger(year) || year < 1000 || year > 9998 ||
+        (value !== short && value !== year + '-' + (year + 1))) {
+      throw fail('Use consecutive financial years like 2026-27.', 400);
+    }
+    return short;
+  }
   const taxSchema = z.object({
     financialYear: z.string().regex(/^\d{4}-\d{2,4}$/, 'Use financial year format like 2026-27.'),
     regime: z.enum(['new', 'old']),
@@ -494,7 +504,7 @@ export function registerStatutoryFinance(app, { db, auth, can, wrap, audit }) {
       employee: emp,
       annualGross,
       currency: structs[0]?.currency || 'INR',
-      currentRegime: latest.regime || structs[0]?.tax_regime || 'new',
+      currentRegime: structs[0]?.tax_regime || 'new',
       comparison: compareTaxRegimes(annualGross, latest),
       declarations
     });
@@ -502,16 +512,19 @@ export function registerStatutoryFinance(app, { db, auth, can, wrap, audit }) {
 
   app.post('/api/self/tax-declarations', auth, wrap(async (req, res) => {
     const d = taxSchema.parse(req.body);
+    d.financialYear = taxYear(d.financialYear);
+    const year = Number(d.financialYear.slice(0,4));
     const now = new Date().toISOString();
     let declId;
     await requestScopedDb(db,req.user).transaction(async q => {
       const emp = await linked(q, req.user);
-      const existing = await q('SELECT id FROM tax_declarations WHERE company_id = ? AND employee_id = ? AND financial_year = ?', [req.user.company_id, emp.id, d.financialYear]);
+      const existing = await q('SELECT id, status FROM tax_declarations' + taxLock + ' WHERE company_id = ? AND employee_id = ? AND financial_year IN (?,?,?)', [req.user.company_id, emp.id, d.financialYear, year+'-'+(year+1), 'FY '+d.financialYear]);
+      if (existing.some(row => row.status === 'Approved')) throw fail('Approved tax declarations are locked.', 409);
       if (existing.length) {
         declId = existing[0].id;
         await q(
-          `UPDATE tax_declarations SET regime=?, sec_80c=?, sec_80d=?, hra_annual=?, home_loan_interest=?, nps_80ccd=?, other_exemptions=?, proof_reference=?, status='Submitted', review_note=NULL, submitted_at=?, reviewed_by=NULL, reviewed_at=NULL WHERE id=? AND company_id=?`,
-          [d.regime, round2(d.sec80c), round2(d.sec80d), round2(d.hraAnnual), round2(d.homeLoanInterest), round2(d.nps80ccd), round2(d.otherExemptions), d.proofReference || null, now, declId, req.user.company_id]
+          `UPDATE tax_declarations SET financial_year=?, regime=?, sec_80c=?, sec_80d=?, hra_annual=?, home_loan_interest=?, nps_80ccd=?, other_exemptions=?, proof_reference=?, status='Submitted', review_note=NULL, submitted_at=?, reviewed_by=NULL, reviewed_at=NULL WHERE id=? AND company_id=?`,
+          [d.financialYear, d.regime, round2(d.sec80c), round2(d.sec80d), round2(d.hraAnnual), round2(d.homeLoanInterest), round2(d.nps80ccd), round2(d.otherExemptions), d.proofReference || null, now, declId, req.user.company_id]
         );
       } else {
         declId = randomUUID();
@@ -547,19 +560,22 @@ export function registerStatutoryFinance(app, { db, auth, can, wrap, audit }) {
   app.post('/api/payroll/tax-declarations/:id/review', auth, can('payroll.close', 'payroll.prepare'), wrap(async (req, res) => {
     const d = z.object({
       status: z.enum(['Approved', 'Rejected']),
+      submittedAt: z.string().optional(),
       reviewNote: z.string().trim().min(1).max(500)
     }).parse(req.body);
     const now = new Date().toISOString();
     await requestScopedDb(db,req.user).transaction(async q => {
-      const rows = await q('SELECT id, employee_id, regime FROM tax_declarations WHERE id = ? AND company_id = ?', [req.params.id, req.user.company_id]);
+      const rows = await q('SELECT id, employee_id, status, submitted_at FROM tax_declarations' + taxLock + ' WHERE id = ? AND company_id = ?', [req.params.id, req.user.company_id]);
       if (!rows.length) throw fail('Tax declaration not found.', 404);
+      const row = rows[0];
+      if (row.status !== 'Submitted' || (d.submittedAt && row.submitted_at !== d.submittedAt))
+        throw fail('Declaration changed. Refresh before reviewing.', 409);
+      const own = await q('SELECT employee_id FROM employee_accounts WHERE user_id=? AND company_id=? AND employee_id=?', [req.user.id, req.user.company_id, row.employee_id]);
+      if (own.length) throw fail('A different reviewer must verify your declaration.', 403);
       await q(
-        'UPDATE tax_declarations SET status = ?, review_note = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ? AND company_id = ?',
-        [d.status, d.reviewNote, req.user.id, now, req.params.id, req.user.company_id]
+        "UPDATE tax_declarations SET status = ?, review_note = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ? AND company_id = ? AND status='Submitted' AND submitted_at=?",
+        [d.status, d.reviewNote, req.user.id, now, req.params.id, req.user.company_id, row.submitted_at]
       );
-      if (d.status === 'Approved') {
-        await q("UPDATE employee_salary_structures SET tax_regime = ? WHERE company_id = ? AND employee_id = ? AND status = 'Active'", [rows[0].regime, req.user.company_id, rows[0].employee_id]);
-      }
       await audit(q, req.user, `tax.declaration_${d.status.toLowerCase()}`, req.params.id);
     });
     res.json({ status: d.status });
@@ -569,7 +585,7 @@ export function registerStatutoryFinance(app, { db, auth, can, wrap, audit }) {
   async function buildForm16Summary(q, companyId, employeeId, fyParam) {
     const now = new Date();
     const defStartYr = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
-    const fy = fyParam && /^\d{4}-\d{2,4}$/.test(fyParam) ? fyParam : `${defStartYr}-${String(defStartYr + 1).slice(-2)}`;
+    const fy = fyParam ? taxYear(fyParam) : `${defStartYr}-${String(defStartYr + 1).slice(-2)}`;
     const startYear = Number(fy.slice(0, 4));
     const endYear = startYear + 1;
     const fromPeriod = `${startYear}-04`;
@@ -580,7 +596,7 @@ export function registerStatutoryFinance(app, { db, auth, can, wrap, audit }) {
     const slips = await q(
       `SELECT period, status, payable_days, calendar_days, earnings_json, deductions_json, total_earnings, total_deductions, net_pay, bank_snapshot_json, tax_breakdown_json
        FROM payslips
-       WHERE company_id = ? AND employee_id = ? AND period >= ? AND period <= ? AND status != 'Hold'
+       WHERE company_id = ? AND employee_id = ? AND period >= ? AND period <= ? AND status = 'Published'
        ORDER BY period ASC`,
       [companyId, employeeId, fromPeriod, toPeriod]
     );
@@ -626,12 +642,12 @@ export function registerStatutoryFinance(app, { db, auth, can, wrap, audit }) {
       });
     }
 
-    const regime = (decl?.regime || latestTaxBreakdown?.regime || struct.tax_regime || 'new').toLowerCase() === 'old' ? 'old' : 'new';
+    const regime = (latestTaxBreakdown?.regime || decl?.regime || struct.tax_regime || 'new').toLowerCase() === 'old' ? 'old' : 'new';
     const annualGrossForTax = Math.max(0, subExact(grossSalary, exemptReimbursements));
     const annualCalc = computeAnnualTaxWithProofs({
       annualGross: annualGrossForTax,
       regime,
-      declaration: decl,
+      declaration: latestTaxBreakdown && !latestTaxBreakdown.proofsApplied ? null : decl,
       annualPfEmployee: pfTotal,
     });
     const standardDeduction = annualCalc.standardDeduction;
@@ -670,7 +686,7 @@ export function registerStatutoryFinance(app, { db, auth, can, wrap, audit }) {
         uanNumber: struct.uan_number || '—',
       },
       regime,
-      approvedDeclarationId: decl?.id || null,
+      approvedDeclarationId: latestTaxBreakdown ? latestTaxBreakdown.declarationId : decl?.id || null,
       monthsCovered: monthly.length,
       partB: {
         grossSalary: round2(grossSalary),
@@ -678,7 +694,7 @@ export function registerStatutoryFinance(app, { db, auth, can, wrap, audit }) {
         hraExemption: round2(hraExempt),
         netSalary,
         standardDeduction,
-        professionalTax: regime === 'old' ? round2(ptTotal) : 0,
+        professionalTax: round2(ptTotal),
         incomeChargeable,
         chapterVia: { sec80c, sec80d, homeLoan, nps, otherEx, total: chapterViaTotal },
         totalTaxableIncome,

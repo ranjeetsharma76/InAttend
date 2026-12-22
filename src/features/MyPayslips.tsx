@@ -101,7 +101,10 @@ export function MyPayslipsPage(){
   async function openForm16(){
     setForm16Open(true);setForm16Busy(true);setForm16Err('');
     try{
-      setForm16(await api('/self/form16'));
+      setForm16(null);
+      const year=Number(activeFy.slice(3,7));
+      const fy=year ? year+'-'+String(year+1).slice(-2) : '';
+      setForm16(await api('/self/form16'+(fy?'?fy='+fy:'')));
     }catch(ex){setForm16Err((ex as Error).message)}
     finally{setForm16Busy(false)}
   }
@@ -410,7 +413,7 @@ export function MyPayslipsPage(){
       <button type="button" className="button" onClick={()=>setForm16Open(false)}>Close</button>
       {form16&&<button type="button" className="button primary" onClick={()=>window.print()}><Printer size={14}/>Print / Save PDF</button>}
     </>}>
-      {form16Busy?<Loading rows={4}/>:form16Err?<ErrorState error={form16Err}/>:form16&&<div style={{background:'#ffffff',border:'1px solid #e2e8f0',borderRadius:10,padding:20,color:'#0f172a',fontSize:13}}>
+      {form16Busy?<Loading rows={4}/>:form16Err?<ErrorState error={form16Err}/>:form16&&<div className="form16-summary" style={{background:'#ffffff',border:'1px solid #e2e8f0',borderRadius:10,padding:20,color:'#0f172a',fontSize:13}}>
         <div style={{display:'flex',justifyContent:'space-between',borderBottom:'2px solid #0D9488',paddingBottom:10,marginBottom:14}}>
           <div>
             <strong style={{fontSize:16}}>{form16.employer.name}</strong>
@@ -435,7 +438,7 @@ export function MyPayslipsPage(){
               ['Less: Exempt Reimbursements & HRA Exemption',-(form16.partB.exemptReimbursements+form16.partB.hraExemption)],
               ['2. Net Salary',form16.partB.netSalary],
               ['Less: Standard Deduction u/s 16(ia)',-form16.partB.standardDeduction],
-              ['Less: Professional Tax u/s 16(iii)',-form16.partB.professionalTax],
+              ['Professional tax paid (shown for reference only)',form16.partB.professionalTax],
               ['3. Income Chargeable under head Salaries',form16.partB.incomeChargeable],
               ['Less: Chapter VI-A Deductions (80C/80D/80CCD/24b)',-form16.partB.chapterVia.total],
               ['4. Total Taxable Income',form16.partB.totalTaxableIncome],

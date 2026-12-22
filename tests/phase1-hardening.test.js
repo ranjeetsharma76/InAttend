@@ -251,6 +251,21 @@ test('Phase 1.2: Approved 80C/HRA/80D/NPS tax proofs reduce monthly TDS, roll YT
     reviewNote: 'All 80C, HRA rent receipts, and home loan certificate verified.',
   }, admin));
 
+  const submitYear = financialYear => req('/api/self/tax-declarations', 'POST', { financialYear, regime: 'new' }, authCookie);
+  assert.equal((await submitYear('2026-28')).status, 400);
+  assert.equal((await submitYear('2026-2027')).status, 409);
+  assert.equal((await req(`/api/payroll-runs/${aprRun.id}/status`, 'POST', {
+    status: 'Approved', overrideReason: 'Stale tax cannot be overridden'
+  }, admin)).status, 409);
+  const future = await json(submitYear('2027-2028'));
+  assert.equal((await req(`/api/payroll/tax-declarations/${future.id}/review`, 'POST', {
+    status: 'Rejected', submittedAt: 'outdated', reviewNote: 'Stale review'
+  }, admin)).status, 409);
+  await json(req(`/api/payroll/tax-declarations/${future.id}/review`, 'POST', {
+    status: 'Approved', reviewNote: 'Separate year election'
+  }, admin));
+  assert.equal((await json(req('/api/self/tax-declarations', 'GET', undefined, authCookie))).currentRegime, 'old');
+
   // Recalculate April 2026 run -> TDS should drop substantially with proofsApplied=true
   await json(req(`/api/payroll-runs/${aprRun.id}/recalculate`, 'POST', {}, admin));
   aprDetail = await json(req(`/api/payroll-runs/${aprRun.id}`, 'GET', undefined, admin));
@@ -277,6 +292,11 @@ test('Phase 1.2: Approved 80C/HRA/80D/NPS tax proofs reduce monthly TDS, roll YT
 
   // Form 16 Part B reconciles with payslip approved deductions & TDS deducted
   const mayTds = mayDoc.deductions.find(d => d.code === 'TDS')?.amount || 0;
+  const preview = await json(req('/api/self/form16?fy=2026-27', 'GET', undefined, authCookie));
+  assert.equal(preview.monthsCovered, 1);
+  assert.equal(preview.partB.tdsDeductedToDate, reducedTds);
+  assert.equal((await req(`/api/payroll-runs/${mayRun.id}/status`, 'POST', { status: 'Approved', overrideReason }, admin)).status, 204);
+  assert.equal((await req(`/api/payroll-runs/${mayRun.id}/status`, 'POST', { status: 'Published', overrideReason }, admin)).status, 204);
   const form16 = await json(req('/api/self/form16?fy=2026-27', 'GET', undefined, authCookie));
   assert.equal(form16.regime, 'old');
   assert.equal(form16.partB.hraExemption + form16.partB.chapterVia.total, 690000);

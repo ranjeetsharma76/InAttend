@@ -24,6 +24,20 @@
 }
 [data-theme=dark][data-theme=dark][data-theme=dark][data-density=comfortable]{--pad:18px;--row:13px;--gap:18px;font-size:14px}
 
+@media print{
+  body:has(dialog[open] .form16-summary) :has(dialog[open] .form16-summary),
+  body:has(dialog[open] .form16-summary),
+  dialog[open]:has(.form16-summary),dialog[open]:has(.form16-summary) .dlg-body{
+    display:block!important;height:auto!important;max-height:none!important;overflow:visible!important;
+    width:100%!important;max-width:none!important;margin:0!important;padding:0!important;
+    position:static!important;border:none!important;box-shadow:none!important;
+  }
+  body :has(dialog[open] .form16-summary) > :not(:has(.form16-summary)),
+  body:has(dialog[open] .form16-summary) > :not(:has(.form16-summary)),
+  dialog[open]:has(.form16-summary) .dlg-head,
+  dialog[open]:has(.form16-summary)::backdrop{display:none!important}
+  .form16-summary tr{break-inside:avoid}
+}
 *{box-sizing:border-box}body{margin:0;background:var(--bg)}button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer}button:disabled{cursor:not-allowed;opacity:.5}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}a{color:var(--accent)}
 .mono{font-family:var(--mono)}.muted{color:var(--muted)}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}

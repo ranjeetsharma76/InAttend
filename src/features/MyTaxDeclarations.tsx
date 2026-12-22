@@ -1,5 +1,5 @@
 import {Calculator,CheckCircle2,FileText,Scale,ShieldCheck,Wallet} from 'lucide-react';
-import {useMemo,useState,type FormEvent} from 'react';
+import {useEffect,useMemo,useState,type FormEvent} from 'react';
 import {api} from '../api';
 import {DataGrid,ErrorState,Kpis,Loading,Panel,Pill,statusTone,useData} from '../components/ui';
 import {fmtMoney} from '../lib/money';
@@ -41,6 +41,12 @@ function estimateLocal(annualGross:number,f:{sec80c:number;sec80d:number;hraAnnu
   return {newTax,oldTax,newTaxable,oldTaxable,oldDed,recommended:newTax<=oldTax?'new':'old',savings:Math.abs(newTax-oldTax)};
 }
 
+function shortFY(value:string){
+  const fy=value.trim().replace(/^FY /,'');
+  const start=Number(fy.slice(0,4));
+  return fy===start+'-'+(start+1)?start+'-'+fy.slice(-2):fy;
+}
+
 function defaultFY(){
   const d=new Date(),y=d.getMonth()>=3?d.getFullYear():d.getFullYear()-1;
   return `${y}-${String((y+1)%100).padStart(2,'0')}`;
@@ -48,16 +54,26 @@ function defaultFY(){
 
 export function MyTaxDeclarationsPanel(){
   const res=useData(()=>api<TaxPayload>('/self/tax-declarations'),[]);
-  const latest=res.data?.declarations?.[0];
-  const [fy,setFy]=useState(()=>latest?.financial_year||defaultFY());
-  const [regime,setRegime]=useState<'new'|'old'>(()=>latest?.regime||'new');
-  const [sec80c,setSec80c]=useState(()=>String(latest?.sec_80c??150000));
-  const [sec80d,setSec80d]=useState(()=>String(latest?.sec_80d??25000));
-  const [hra,setHra]=useState(()=>String(latest?.hra_annual??0));
-  const [homeLoan,setHomeLoan]=useState(()=>String(latest?.home_loan_interest??0));
-  const [nps,setNps]=useState(()=>String(latest?.nps_80ccd??0));
-  const [other,setOther]=useState(()=>String(latest?.other_exemptions??0));
-  const [proofRef,setProofRef]=useState(()=>latest?.proof_reference||'');
+  const [fy,setFy]=useState(defaultFY);
+  const latest=res.data?.declarations.find(d=>shortFY(d.financial_year)===shortFY(fy));
+  const [regime,setRegime]=useState<'new'|'old'>('new');
+  const [sec80c,setSec80c]=useState('0');
+  const [sec80d,setSec80d]=useState('0');
+  const [hra,setHra]=useState('0');
+  const [homeLoan,setHomeLoan]=useState('0');
+  const [nps,setNps]=useState('0');
+  const [other,setOther]=useState('0');
+  const [proofRef,setProofRef]=useState('');
+  useEffect(()=>{
+    setRegime(latest?.regime||res.data?.currentRegime||'new');
+    setSec80c(String(latest?.sec_80c??0));
+    setSec80d(String(latest?.sec_80d??0));
+    setHra(String(latest?.hra_annual??0));
+    setHomeLoan(String(latest?.home_loan_interest??0));
+    setNps(String(latest?.nps_80ccd??0));
+    setOther(String(latest?.other_exemptions??0));
+    setProofRef(latest?.proof_reference||'');
+  },[fy,latest,res.data?.currentRegime]);
   const [busy,setBusy]=useState(false);
   const [msg,setMsg]=useState('');
   const [err,setErr]=useState('');
@@ -139,11 +155,11 @@ export function MyTaxDeclarationsPanel(){
           <label>Investment proof reference / document link
             <input value={proofRef} onChange={e=>setProofRef(e.target.value)} maxLength={300} placeholder="e.g. Form 12BB + rent receipts & ELSS folio uploaded to HR folder"/>
           </label>
-          <button className="button primary" disabled={busy}><FileText size={14}/>{busy?'Submitting…':'Submit declaration for HR review'}</button>
+          <button className="button primary" disabled={busy||latest?.status==='Approved'}><FileText size={14}/>{busy?'Submitting…':'Submit declaration for HR review'}</button>
         </form>
       </Panel>
 
-      <Panel title="Submission history" sub="Once approved by Payroll, your chosen regime updates your active salary TDS profile.">
+      <Panel title="Submission history" sub="Approved declarations are locked and apply only to the selected financial year.">
         <DataGrid label="My tax declarations" rows={res.data?.declarations||[]} rowKey={d=>d.id} empty="No tax declarations submitted yet." columns={[
           {id:'fy',label:'FY',render:d=><strong className="mono">{d.financial_year}</strong>},
           {id:'reg',label:'Regime',render:d=><Pill tone="info">{d.regime==='new'?'New':'Old'}</Pill>},

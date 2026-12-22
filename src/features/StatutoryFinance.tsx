@@ -138,7 +138,7 @@ export function StatutoryFinanceSection({initialSub}:{initialSub?:string}){
     try{
       await api(`/payroll/tax-declarations/${reviewTax.id}/review`,{
         method:'POST',
-        body:JSON.stringify({status,reviewNote:reviewNote.trim()})
+        body:JSON.stringify({status,submittedAt:reviewTax.submitted_at,reviewNote:reviewNote.trim()})
       });
       setReviewTax(null);setReviewNote('');
       setMsg(`Tax declaration ${status.toLowerCase()}.`);
@@ -268,7 +268,7 @@ export function StatutoryFinanceSection({initialSub}:{initialSub?:string}){
           {id:'claim',label:'Claimed exemptions',render:r=><span className="mono">{fmtMoney(Number(r.sec_80c)+Number(r.sec_80d)+Number(r.hra_annual)+Number(r.home_loan_interest)+Number(r.nps_80ccd)+Number(r.other_exemptions),'INR')}</span>},
           {id:'proof',label:'Proof reference',render:r=><span style={{whiteSpace:'normal',maxWidth:240,display:'block'}}>{r.proof_reference||<span className="muted">Not provided</span>}</span>},
           {id:'status',label:'Status',render:r=><><Pill tone={statusTone(r.status)}>{r.status}</Pill>{r.review_note&&<small>{r.review_note}</small>}</>},
-          {id:'act',label:'Action',render:r=>(can('payroll.close')||can('payroll.prepare'))?<button type="button" className="button sm primary" onClick={()=>{setReviewTax(r);setReviewNote(r.review_note||'')}}>Review</button>:null}
+          {id:'act',label:'Action',render:r=>r.status==='Submitted'&&(can('payroll.close')||can('payroll.prepare'))?<button type="button" className="button sm primary" onClick={()=>{setReviewTax(r);setReviewNote(r.review_note||'')}}>Review</button>:null}
         ]}/>}
     </Panel>}
 

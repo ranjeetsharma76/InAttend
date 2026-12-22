@@ -83,6 +83,13 @@ async function login(username){
 }
 async function run(){
   const admin=await login('localadmin'),reviewer=await login('p8review')
+  if(process.argv.includes('--tax')){
+    browser=await chromium.launch({channel:'chrome'})
+    const {checkTax}=await import('./tax-demo.mjs')
+    await checkTax({admin,reviewer,openPage,button})
+    assert.deepEqual(failures,[])
+    return
+  }
   if(process.argv.includes('--revisions')){
     browser=await chromium.launch({channel:'chrome'})
     const {checkRevisions}=await import('./revisions-demo.mjs')

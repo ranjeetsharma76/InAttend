@@ -1892,6 +1892,16 @@ export function registerSalaryPayroll(app, { db, auth, can, wrap, audit }) {
 
       if (d.status === 'Approved' || d.status === 'Published') {
         revisionRows = await validateRevisionSlips(q, c, cur);
+        const [company] = await q('SELECT fy_start_month FROM companies WHERE id=?', [c]);
+        const fy = fyContextForPeriod(cur.period, Number(company.fy_start_month) || 4);
+        const proofs = await q(
+          "SELECT employee_id, id FROM tax_declarations WHERE company_id=? AND status='Approved' AND financial_year IN (?,?,?) ORDER BY reviewed_at DESC, submitted_at DESC",
+          [c, fy.fyShort, fy.fyLong, fy.fyLabel]);
+        const approved = new Map(proofs.reverse().map(row => [row.employee_id, row.id]));
+        const snapshots = await q("SELECT employee_id, tax_breakdown_json FROM payslips WHERE company_id=? AND payroll_run_id=? AND status!='Hold'", [c,runId]);
+        if (snapshots.some(s => (safeJson(s.tax_breakdown_json,null)?.declarationId || null) !== (approved.get(s.employee_id) || null))) {
+          throw fail('Approved tax declarations changed. Return to draft and sync attendance before closing payroll.', 409);
+        }
         const gate = await evaluatePayrollGovernanceGates(q, c, cur);
         if (!gate.ok) {
           const isSuperAdmin = Array.isArray(req.user.roles) && req.user.roles.includes('system_admin');
