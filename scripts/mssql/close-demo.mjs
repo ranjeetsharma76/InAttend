@@ -83,6 +83,13 @@ async function login(username){
 }
 async function run(){
   const admin=await login('localadmin'),reviewer=await login('p8review')
+  if(process.argv.includes('--revisions')){
+    browser=await chromium.launch({channel:'chrome'})
+    const {checkRevisions}=await import('./revisions-demo.mjs')
+    await checkRevisions({admin,reviewer,openPage,button})
+    assert.deepEqual(failures,[])
+    return
+  }
   if(process.argv.includes('--beneficiaries')){
     browser=await chromium.launch({channel:'chrome'})
     const {checkBeneficiaries}=await import('./beneficiaries-demo.mjs')

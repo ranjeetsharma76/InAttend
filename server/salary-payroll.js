@@ -1,3 +1,4 @@
+import {queuedRevisions, validateRevisionSlips} from './modules/payroll/revisionQueue.js';
 import {recordOverride} from './modules/payroll/overrideAudit.js';
 import {snapshotRows, payoutRows} from './modules/payroll/payout.js';
 import {bankExportAmount} from './modules/payroll/statutoryExportAmounts.js';
@@ -470,7 +471,7 @@ export function computePayslipValues({
   }
 
   const retroArrears = round0(retroArrearsAmount);
-  if (retroArrears > 0) {
+  if (retroArrears !== 0) {
     const pNote = retroArrearsPeriods ? ` (${retroArrearsPeriods})` : '';
     earnings.push({ code: 'RETRO_ARREARS', name: `Retroactive Salary Arrears${pNote}`, fixedAmount: 0, amount: retroArrears });
   }
@@ -596,14 +597,14 @@ export function computePayslipValues({
     });
   }
 
-  const retroPf = fullStatutory ? Math.max(0, round0(retroPfDelta)) : 0;
-  if (retroPf > 0) {
+  const retroPf = fullStatutory ? round0(retroPfDelta) : 0;
+  if (retroPf !== 0) {
     deductions.push({ code: 'RETRO_PF', name: 'Retroactive PF Adjustment', amount: retroPf, statutory: true });
     employerContributions.push({ code: 'RETRO_PF_ER', name: 'Employer Retro PF Adjustment', amount: retroPf });
   }
 
-  const retroTds = fullStatutory ? Math.max(0, round0(retroTdsDelta)) : 0;
-  if (retroTds > 0) {
+  const retroTds = fullStatutory ? round0(retroTdsDelta) : 0;
+  if (retroTds !== 0) {
     deductions.push({ code: 'RETRO_TDS', name: 'Retroactive TDS Adjustment', amount: retroTds, statutory: true });
   }
 
@@ -643,7 +644,7 @@ export function computePayslipValues({
     grossEarnings,
     overtimePay,
     encashmentPay,
-    arrearsPay: addExact([arrearsPay, overtimeArrears, Math.max(0, retroArrears)]),
+    arrearsPay: addExact([arrearsPay, overtimeArrears, retroArrears]),
     shiftAllowancePay: shiftAlw,
     shiftAllowanceDays: Number(shiftAllowanceDays) || 0,
     totalEarnings,
@@ -1316,6 +1317,7 @@ export function registerSalaryPayroll(app, { db, auth, can, wrap, audit }) {
     }
 
     const pfPolicy = await loadCompanyPfPolicy(q, companyId);
+    const queued = await queuedRevisions(q, companyId, period);
     const skippedMissing = [];
     let generatedCount = 0;
 
@@ -1351,7 +1353,7 @@ export function registerSalaryPayroll(app, { db, auth, can, wrap, audit }) {
            AND r.shift_date>=? AND r.shift_date<? AND COALESCE(m.shift_allowance, 0) > 0`,
         [companyId, emp.id, start, next]
       );
-      const retroRows = await q("SELECT source_period, earnings_delta, pf_delta, tds_delta FROM compensation_arrears_queue WHERE company_id=? AND employee_id=? AND status='Queued' ORDER BY source_period ASC", [companyId, emp.id]);
+      const retroRows = queued.get(emp.id) ?? [];
       let shiftAllowancePay = 0;
       let shiftAllowanceDays = 0;
       const allowanceLabels = new Set();
@@ -1417,6 +1419,7 @@ export function registerSalaryPayroll(app, { db, auth, can, wrap, audit }) {
       });
 
       const snapshot = {
+        revisionArrearsIds: retroRows.map(r => r.id),
         employeeNumber: emp.employee_number,
         displayName: emp.display_name,
         email: emp.email,
@@ -1874,9 +1877,12 @@ export function registerSalaryPayroll(app, { db, auth, can, wrap, audit }) {
     let publishedCount = 0;
     await requestScopedDb(db,req.user).transaction(async q => {
       const c = req.user.company_id;
+      // Two runs must not both consume the same queued salary arrears.
+      await q('UPDATE companies SET name=name WHERE id=?', [c]);
       const runs = await q('SELECT * FROM payroll_runs WHERE id=? AND company_id=?', [runId, c]);
       if (!runs.length) throw fail('Pay run not found.', 404);
       const cur = runs[0];
+      let revisionRows;
       const now = new Date().toISOString();
 
       if (cur.status === 'Published') throw fail('Published pay runs are locked and cannot be altered.', 409);
@@ -1885,6 +1891,7 @@ export function registerSalaryPayroll(app, { db, auth, can, wrap, audit }) {
       }
 
       if (d.status === 'Approved' || d.status === 'Published') {
+        revisionRows = await validateRevisionSlips(q, c, cur);
         const gate = await evaluatePayrollGovernanceGates(q, c, cur);
         if (!gate.ok) {
           const isSuperAdmin = Array.isArray(req.user.roles) && req.user.roles.includes('system_admin');
@@ -1934,10 +1941,12 @@ export function registerSalaryPayroll(app, { db, auth, can, wrap, audit }) {
             "UPDATE expense_claims SET status='Paid', paid_in_run_id=? WHERE company_id=? AND employee_id=? AND status='Approved' AND COALESCE(payout_mode,'payroll')='payroll' AND paid_in_run_id IS NULL",
             [runId, c, ps.employee_id]
           );
-          await q(
-            "UPDATE compensation_arrears_queue SET status='Applied', applied_in_run_id=?, applied_at=? WHERE company_id=? AND employee_id=? AND status='Queued'",
-            [runId, now, c, ps.employee_id]
-          );
+          for (const row of revisionRows.get(ps.employee_id) ?? []) {
+            await q(
+              "UPDATE compensation_arrears_queue SET status='Applied', applied_in_run_id=?, applied_at=? WHERE company_id=? AND employee_id=? AND id=? AND status='Queued'",
+              [runId, now, c, ps.employee_id, row.id]
+            );
+          }
           const activeLoans = await q(
             "SELECT id, emi_amount, total_installments, paid_installments, remaining_balance FROM employee_loans WHERE company_id=? AND employee_id=? AND status='Active' AND start_period<=? AND remaining_balance>0",
             [c, ps.employee_id, cur.period]

@@ -1,7 +1,7 @@
 # Restore only a verified InAttend backup recorded on this instance.
-param([string]$BackupName,[switch]$CheckDemoPayroll,[switch]$WithFirstLog,[switch]$Rehearse115,[switch]$WithAllLogs,[switch]$CloseDemo,[switch]$CorrectionsDemo,[switch]$ExportsDemo,[switch]$BeneficiariesDemo)
+param([string]$BackupName,[switch]$CheckDemoPayroll,[switch]$WithFirstLog,[switch]$Rehearse115,[switch]$WithAllLogs,[switch]$CloseDemo,[switch]$CorrectionsDemo,[switch]$ExportsDemo,[switch]$BeneficiariesDemo,[switch]$RevisionsDemo)
 $ErrorActionPreference='Stop'
-$rehearsals=@($CloseDemo,$CorrectionsDemo,$ExportsDemo,$BeneficiariesDemo | Where-Object {$_})
+$rehearsals=@($CloseDemo,$CorrectionsDemo,$ExportsDemo,$BeneficiariesDemo,$RevisionsDemo | Where-Object {$_})
 if($rehearsals.Count -gt 1){throw 'Select one payroll rehearsal.'}
 if($rehearsals.Count -eq 1){$CloseDemo=$true}
 if($CloseDemo){
@@ -119,6 +119,7 @@ if($CloseDemo){
   Push-Location $root
   try{
     $options=@()
+    if($RevisionsDemo){$options+='--revisions'}
     if($BeneficiariesDemo){
       foreach($pass in 1,2){
         & sqlcmd -S localhost -d $scratch -E -C -b -W -v "Target=$scratch" -i scripts/mssql/demo-beneficiaries.sql

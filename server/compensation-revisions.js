@@ -6,7 +6,10 @@ import { getEffectiveManagerEmployeeIds } from './security-governance.js';
 import { round2Exact, round0Exact, decimalToNumberExact, addExact, subExact, mulExact, productDivExact, percentOfExact } from '../shared/finance/exactDecimal.js';
 
 const fail = (message, status) => Object.assign(new Error(message), { status });
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD.');
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD.').refine(value => {
+  const date = new Date(value + 'T00:00:00Z');
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0,10) === value;
+}, 'Choose a valid effective date.');
 const optText = max => z.string().trim().max(max).optional().nullable().or(z.literal('').transform(() => null));
 const round2 = n => round2Exact(n ?? 0);
 const round0 = n => round0Exact(n ?? 0);
@@ -129,11 +132,11 @@ export async function calculateRetroArrearsPreview(q, companyId, employeeId, eff
 
     let pfDelta = 0;
     if (fullStatutory && pfRule.enabled) {
-      const oldProrated = productDivExact([curBasic, ...numeratorDays], divisorDays, 0);
-      const newProrated = productDivExact([propBasic, ...numeratorDays], divisorDays, 0);
-      const oldPfBase = pfRule.capped ? Math.min(oldProrated, pfRule.ceiling) : oldProrated;
-      const newPfBase = pfRule.capped ? Math.min(newProrated, pfRule.ceiling) : newProrated;
-      pfDelta = percentOfExact(subExact(newPfBase, oldPfBase), 12, 0);
+      // Apply the ceiling to the month's combined basic, including pre-revision days.
+      const previousBasic = productDivExact([curBasic, paidDays], calDays, 0);
+      const basicChange = productDivExact([subExact(propBasic, curBasic), ...numeratorDays], divisorDays, 0);
+      const contribution = basic => percentOfExact(pfRule.capped ? Math.min(basic, pfRule.ceiling) : basic, 12, 0);
+      pfDelta = subExact(contribution(addExact([previousBasic, basicChange])), contribution(previousBasic));
     }
 
     let tdsDelta = 0;
@@ -262,11 +265,14 @@ export function registerCompensationRevisions(app, { db, auth, can, wrap, audit 
       statutoryMode,
     };
 
+    // A different proposed template must not reprice the old salary.
+    const savedComponents = safeJson(cur?.components_json, []);
     const currentBreakdown = cur
       ? computeStructureBreakdown({
           annualCtc: currentAnnualCtc,
-          components: templateRules,
+          components: savedComponents.length ? savedComponents : templateRules,
           ...statutoryFlags,
+          pfWageCeiling: Number(cur.tpl_pf_ceiling) || pfPolicy.wageCeiling,
         })
       : {
           annualCtc: 0,
@@ -281,6 +287,11 @@ export function registerCompensationRevisions(app, { db, auth, can, wrap, audit 
           estimatedNetPay: 0,
         };
 
+    if (cur && savedComponents.length) {
+      currentBreakdown.monthlyGross = Number(cur.monthly_gross);
+      currentBreakdown.earnings = savedComponents;
+      currentBreakdown.basicMonthly = Number(savedComponents.find(c => c.code === 'BASIC')?.monthlyAmount ?? currentBreakdown.basicMonthly);
+    }
     const proposedBreakdown = computeStructureBreakdown({
       annualCtc: targetAnnualCtc,
       components: templateRules,
@@ -537,6 +548,9 @@ export function registerCompensationRevisions(app, { db, auth, can, wrap, audit 
       })).min(1).max(200),
     }).parse(req.body);
 
+    if (new Set(d.items.map(item => item.employeeId)).size !== d.items.length) {
+      throw fail('Each employee can appear only once in a revision cycle.', 400);
+    }
     const createdIds = [];
     const now = new Date().toISOString();
     const status = d.submitImmediately ? 'Pending Approval' : 'Draft';
@@ -615,11 +629,13 @@ export function registerCompensationRevisions(app, { db, auth, can, wrap, audit 
 
       await q(
         `UPDATE compensation_revisions SET
+          current_structure_id=?, current_annual_ctc=?, current_monthly_gross=?,
           template_id=?, proposed_annual_ctc=?, proposed_monthly_gross=?, increment_pct=?, increment_amount=?,
           effective_from=?, revision_reason=?, internal_notes=?, proposed_components_json=?,
           approval_chain=?, budget_cap_pct=?, updated_at=?
          WHERE id=? AND company_id=?`,
         [
+          snap.currentStructure?.id || null, snap.currentAnnualCtc, snap.currentMonthlyGross,
           snap.templateId || null, snap.proposedAnnualCtc, snap.proposedMonthlyGross, snap.incrementPct, snap.incrementAmount,
           nextEffective, d.revisionReason || rev.revision_reason, d.internalNotes !== undefined ? d.internalNotes : rev.internal_notes,
           JSON.stringify(snap.proposedBreakdown.earnings), d.approvalChain || rev.approval_chain,
@@ -650,7 +666,9 @@ export function registerCompensationRevisions(app, { db, auth, can, wrap, audit 
       const stage = firstApprovalStage(rev.approval_chain || 'manager_hr_finance');
       await q(
         `UPDATE compensation_revisions
-         SET status='Pending Approval', current_stage=?, submitted_by=?, submitted_at=?, decision_comment=NULL, updated_at=?
+         SET status='Pending Approval', current_stage=?, submitted_by=?, submitted_at=?, decision_comment=NULL,
+             manager_approved_by=NULL, manager_approved_at=NULL, hr_approved_by=NULL, hr_approved_at=NULL,
+             finance_approved_by=NULL, finance_approved_at=NULL, updated_at=?
          WHERE id=? AND company_id=?`,
         [stage, req.user.id, now, now, id, req.user.company_id]
       );
@@ -742,6 +760,8 @@ export function registerCompensationRevisions(app, { db, auth, can, wrap, audit 
 
     await requestScopedDb(db,req.user).transaction(async q => {
       const c = req.user.company_id;
+      // Serialize with pay-run approval and publication before reading queue state.
+      await q('UPDATE companies SET name=name WHERE id=?', [c]);
       const rows = await q('SELECT * FROM compensation_revisions WHERE id=? AND company_id=?', [id, c]);
       if (!rows.length) throw fail('Compensation revision not found.', 404);
       const rev = rows[0];
@@ -759,6 +779,14 @@ export function registerCompensationRevisions(app, { db, auth, can, wrap, audit 
       });
 
       const cur = snap.currentStructure;
+      if ((cur?.id ?? null) !== rev.current_structure_id ||
+          snap.proposedMonthlyGross !== Number(rev.proposed_monthly_gross) ||
+          JSON.stringify(snap.proposedBreakdown.earnings) !== rev.proposed_components_json) {
+        throw fail('Salary or template changed after review. Create a new revision using the current salary.', 409);
+      }
+      if (cur && rev.effective_from < cur.effective_from) {
+        throw fail('Revision predates the current salary structure. Review the effective date.', 409);
+      }
       const newStructId = randomUUID();
 
       // 1. Atomically supersede prior active structure with effective_to = effective_from - 1 day

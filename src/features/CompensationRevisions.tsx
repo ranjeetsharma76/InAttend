@@ -122,6 +122,7 @@ export function CompensationRevisionsSection({initialEmployeeId}:{initialEmploye
 
   const [tab,setTab]=useState<'revisions'|'arrears'>('revisions');
   const [statusFilter,setStatusFilter]=useState<string>('All');
+  const [editing,setEditing]=useState<CompRevisionRow|null>(null);
   const [createOpen,setCreateOpen]=useState(Boolean(initialEmployeeId));
   const [bulkOpen,setBulkOpen]=useState(false);
   const [decideTarget,setDecideTarget]=useState<CompRevisionRow|null>(null);
@@ -171,7 +172,7 @@ export function CompensationRevisionsSection({initialEmployeeId}:{initialEmploye
     try{
       const res=await api<{queuedArrearsCount:number;queuedArrearsTotal:number}>(`/compensation/revisions/${rev.id}/publish`,{method:'POST'});
       const arrNote=res.queuedArrearsCount>0
-        ?` ${res.queuedArrearsCount} retroactive arrear month(s) (${fmtMoney(res.queuedArrearsTotal)}) queued for next open Monthly Pay Run.`
+        ?` ${res.queuedArrearsCount} retroactive arrear month(s) (${fmtMoney(res.queuedArrearsTotal)}) queued. Sync attendance in the next open pay run before approval.`
         :'';
       setMsg(`Published revision for ${rev.display_name}. New structure is Active and Salary Revision Letter saved to Documents & Letters.${arrNote}`);
       await Promise.all([data.reload(),empData.reload()]);
@@ -262,6 +263,7 @@ export function CompensationRevisionsSection({initialEmployeeId}:{initialEmploye
               {['Pending Approval','Manager Approved','HR Approved'].includes(r.status)&&<small className="muted">Next: {r.current_stage}</small>}
             </>},
             {id:'act',label:'Actions',render:r=><span className="inline-actions">
+              {['Draft','Returned'].includes(r.status)&&canEdit&&<button type="button" className="button sm" disabled={busy} onClick={()=>setEditing(r)}>Edit</button>}
               {['Draft','Returned'].includes(r.status)&&canEdit&&<button type="button" className="button sm primary" disabled={busy} onClick={()=>void submitRevision(r.id)}><Send size={12}/>Submit</button>}
               {['Pending Approval','Manager Approved','HR Approved'].includes(r.status)&&<button type="button" className="button sm primary" disabled={busy} onClick={()=>{setDecideTarget(r);setDecideAction('Approve');setDecideComment('');setErr('')}}>Review ({r.current_stage})</button>}
               {r.status==='Approved'&&canPublish&&<button type="button" className="button sm primary" disabled={busy} onClick={()=>void publishRevision(r)}><Sparkles size={12}/>Publish</button>}
@@ -295,12 +297,14 @@ export function CompensationRevisionsSection({initialEmployeeId}:{initialEmploye
       />
     </Panel>}
 
-    {createOpen&&<SingleRevisionDialog
+    {(createOpen||editing)&&<SingleRevisionDialog
+      editing={editing}
+      lockEmployee={!!editing}
       employees={employees}
       templates={templates}
-      initialEmployeeId={initialEmployeeId}
-      onClose={()=>setCreateOpen(false)}
-      onSaved={async text=>{setCreateOpen(false);setMsg(text);await data.reload()}}
+      initialEmployeeId={editing?.employee_id||initialEmployeeId}
+      onClose={()=>{setCreateOpen(false);setEditing(null)}}
+      onSaved={async text=>{setCreateOpen(false);setEditing(null);setMsg(text);await data.reload()}}
     />}
 
     {bulkOpen&&<BulkCycleDialog
@@ -348,6 +352,7 @@ export function CompensationRevisionsSection({initialEmployeeId}:{initialEmploye
 }
 
 export function SingleRevisionDialog({
+  editing,
   employees:propEmployees,
   templates:propTemplates,
   initialEmployeeId,
@@ -356,6 +361,7 @@ export function SingleRevisionDialog({
   onClose,
   onSaved,
 }:{
+  editing?:CompRevisionRow|null;
   employees?:EmpOption[];
   templates?:{id:string;name:string}[];
   initialEmployeeId?:string;
@@ -373,15 +379,15 @@ export function SingleRevisionDialog({
   const templates=useMemo(()=>propTemplates||(fetchedTpls.data||[]).filter(t=>t.status==='Active'),[propTemplates,fetchedTpls.data]);
 
   const [employeeId,setEmployeeId]=useState(()=>initialEmployeeId||propEmployees?.find(e=>e.structure)?.employeeId||propEmployees?.[0]?.employeeId||'');
-  const [mode,setMode]=useState<'pct'|'ctc'>('pct');
+  const [mode,setMode]=useState<'pct'|'ctc'>(editing?'ctc':'pct');
   const [incrementPct,setIncrementPct]=useState('10');
-  const [proposedCtc,setProposedCtc]=useState('');
-  const [templateId,setTemplateId]=useState('');
-  const [effectiveFrom,setEffectiveFrom]=useState(()=>new Date().toISOString().slice(0,8)+'01');
-  const [reason,setReason]=useState<string>(REASONS[0]);
-  const [approvalChain,setApprovalChain]=useState<string>('manager_hr_finance');
-  const [budgetCapPct,setBudgetCapPct]=useState('15');
-  const [notes,setNotes]=useState('');
+  const [proposedCtc,setProposedCtc]=useState(editing?String(editing.proposed_annual_ctc):'');
+  const [templateId,setTemplateId]=useState(editing?.template_id||'');
+  const [effectiveFrom,setEffectiveFrom]=useState(()=>editing?.effective_from||new Date().toISOString().slice(0,8)+'01');
+  const [reason,setReason]=useState<string>(editing?.revision_reason||REASONS[0]);
+  const [approvalChain,setApprovalChain]=useState<string>(editing?.approval_chain||'manager_hr_finance');
+  const [budgetCapPct,setBudgetCapPct]=useState(editing?String(editing.budget_cap_pct??''):'15');
+  const [notes,setNotes]=useState(editing?.internal_notes||'');
   const [preview,setPreview]=useState<PreviewPayload|null>(null);
   const [previewLoading,setPreviewLoading]=useState(false);
   const [err,setErr]=useState('');
@@ -402,7 +408,10 @@ export function SingleRevisionDialog({
   },[selectedEmp?.employeeId,selectedEmp?.structure,proposedCtc]);
 
   useEffect(()=>{
-    if(!employeeId)return;
+    setPreview(null);
+    setPreviewLoading(false);
+    if(!employeeId||!effectiveFrom||(mode==='pct'&&!incrementPct.trim()))return;
+    let current=true;
     const pctNum=mode==='pct'?Number(incrementPct):undefined;
     const ctcNum=mode==='ctc'?Number(proposedCtc):undefined;
     if(mode==='pct'&&(!Number.isFinite(pctNum)||!selectedEmp?.structure)){setPreview(null);return;}
@@ -419,19 +428,19 @@ export function SingleRevisionDialog({
           proposedAnnualCtc:mode==='ctc'?ctcNum:undefined,
           effectiveFrom,
         }),
-      }).then(res=>{setPreview(res);setErr('')}).catch(e=>setErr((e as Error).message)).finally(()=>setPreviewLoading(false));
+      }).then(res=>{if(current){setPreview(res);setErr('')}}).catch(e=>{if(current)setErr((e as Error).message)}).finally(()=>{if(current)setPreviewLoading(false)});
     },260);
-    return ()=>clearTimeout(timer);
+    return ()=>{current=false;clearTimeout(timer)};
   },[employeeId,mode,incrementPct,proposedCtc,templateId,effectiveFrom,selectedEmp?.structure]);
 
   async function save(submitImmediately:boolean){
     setBusy(true);setErr('');
     try{
-      await api('/compensation/revisions',{
-        method:'POST',
+      await api(editing?'/compensation/revisions/'+editing.id:'/compensation/revisions',{
+        method:editing?'PATCH':'POST',
         body:JSON.stringify({
           employeeId,
-          templateId:templateId||undefined,
+          templateId:templateId||(editing?null:undefined),
           incrementPct:mode==='pct'?Number(incrementPct):undefined,
           proposedAnnualCtc:mode==='ctc'?Number(proposedCtc):undefined,
           effectiveFrom,
@@ -442,7 +451,7 @@ export function SingleRevisionDialog({
           submitImmediately,
         }),
       });
-      await onSaved(submitImmediately?'Salary revision created and submitted for approval.':'Salary revision saved as Draft.');
+      await onSaved(editing?'Revision updated. Submit it for a new review.':submitImmediately?'Salary revision created and submitted for approval.':'Salary revision saved as Draft.');
     }catch(ex){setErr((ex as Error).message)}finally{setBusy(false)}
   }
 
@@ -454,15 +463,16 @@ export function SingleRevisionDialog({
     wide
     panelClassName={panelClassName}
     onClose={onClose}
-    title={selectedEmp?`Initiate Salary Increment & Revision · ${selectedEmp.displayName}`:'Initiate Salary Increment & Revision'}
+    title={editing?`Edit salary revision · ${editing.display_name}`:selectedEmp?`Initiate Salary Increment & Revision · ${selectedEmp.displayName}`:'Initiate Salary Increment & Revision'}
     sub="Enter either % Increment or New Annual CTC to auto-calculate component breakdown and preview Current vs. Proposed impact."
     footer={<>
       <button type="button" className="button" onClick={onClose}>Cancel</button>
-      <button type="button" className="button" disabled={busy||!preview} onClick={()=>void save(false)}>Save as Draft</button>
-      <button type="button" className="button primary" disabled={busy||!preview} onClick={()=>void save(true)}><Send size={13}/>{busy?'Submitting…':'Submit for Approval'}</button>
+      <button type="button" className="button" disabled={busy||!preview} onClick={()=>void save(false)}>{editing?'Save changes':'Save as Draft'}</button>
+      {!editing&&<button type="button" className="button primary" disabled={busy||!preview} onClick={()=>void save(true)}><Send size={13}/>{busy?'Submitting…':'Submit for Approval'}</button>}
     </>}
   >
     <div className="stack">
+      {editing?.decision_comment&&<p className="note">Reviewer feedback · {editing.decision_comment}</p>}
       <div className="grid g-2" style={{alignItems:'start'}}>
         <label>Employee
           <select value={employeeId} disabled={Boolean(lockEmployee&&initialEmployeeId)} onChange={e=>{
