@@ -8,6 +8,7 @@ import {spawn} from 'node:child_process';
 import {execFileSync} from 'node:child_process';
 import {createServer} from 'node:net';
 import {parseEnv} from 'node:util';
+import {randomUUID} from 'node:crypto';
 import mssql from 'mssql';
 import express from 'express';
 import {newFixtureNames} from './lib/mssql-p0-harness.mjs';
@@ -21,6 +22,7 @@ import {assertMssqlRuntimeIdentity} from '../server/db-runtime-security.js';
 import {readMssqlStartupState} from '../server/mssql-startup-state.js';
 import {createApp} from '../server/app.js';
 import {resolveSingleIdentityConnection} from '../server/mssql-single-identity-secret.js';
+import {hashPassword} from '../server/security.js';
 
 const [server,scratch,mode]=process.argv.slice(2);if(!server||!scratch||(mode&&mode!=='--real-create'))throw Error('Verified server and fixture directory required.');
 const realCreate=mode==='--real-create';
@@ -42,7 +44,7 @@ const result=await runP0Attempt({names,server,intentPath,minFreeBytes:192*1024*1
   const setupApp=express();setupApp.use(express.json());
   const setupToken='f'.repeat(40);
   registerMssqlSetupRoutes(setupApp,{db:{provider:'sqlite'},setupKey:setupToken,limit:(_req,_res,next)=>next(),wrap:fn=>(req,res,next)=>Promise.resolve(fn(req,res,next)).catch(next),statePath:join(temp,'state.json'),envOutputPath:envPath,singleIdentitySetup:true,singleIdentitySecretDirectory:temp,
-   ...(realCreate?{}:{probe:async()=>({ok:true,databaseName:names.database,willCreateDatabase:true,rlsPolicies:0,userCount:0,companyCount:0}),createAndMigrate:async()=>({createdDatabase:true,schemaVersion:138})})});
+   ...(realCreate?{}:{probe:async()=>({ok:true,databaseName:names.database,willCreateDatabase:true,rlsPolicies:0,userCount:0,companyCount:0}),createAndMigrate:async()=>({createdDatabase:true,schemaVersion:141})})});
   setupHttp=setupApp.listen(0,'127.0.0.1');await once(setupHttp,'listening');
   const saved=await fetch(`http://127.0.0.1:${setupHttp.address().port}/api/setup/mssql/save`,{method:'POST',headers:{'content-type':'application/json','X-InAttend-Setup-Token':setupToken},body:JSON.stringify({...cfg,createDatabaseIfMissing:true,companyName:'Fixture Company',admin})});
   if(saved.status!==201)throw new Error(`Fresh installer returned HTTP ${saved.status}: ${(await saved.text()).slice(0,300)}`);
@@ -63,6 +65,9 @@ const result=await runP0Attempt({names,server,intentPath,minFreeBytes:192*1024*1
   await assertMssqlRuntimeIdentity(db.query);
   const permissions=await db.query("SELECT HAS_PERMS_BY_NAME(N'dbo.schema_migrations',N'OBJECT',N'UPDATE') schema_update,HAS_PERMS_BY_NAME(N'dbo.inattend_company_mapping_write',N'OBJECT',N'EXECUTE') unsafe_mapping_execute,HAS_PERMS_BY_NAME(N'dbo.audit_events',N'OBJECT',N'UPDATE') audit_update,HAS_PERMS_BY_NAME(N'dbo.integration_archive_events',N'OBJECT',N'UPDATE') archive_update,HAS_PERMS_BY_NAME(DB_NAME(),N'DATABASE',N'CREATE TABLE') create_table,HAS_PERMS_BY_NAME(DB_NAME(),N'DATABASE',N'ALTER ANY USER') alter_users,HAS_PERMS_BY_NAME(NULL,NULL,N'ALTER ANY LOGIN') alter_logins,(SELECT COUNT(*) FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id WHERE HAS_PERMS_BY_NAME(QUOTENAME(s.name)+N'.'+QUOTENAME(t.name),N'OBJECT',N'DELETE')=1) delete_tables");
   for(const name of ['schema_update','unsafe_mapping_execute','audit_update','archive_update','create_table','alter_users','alter_logins','delete_tables'])assert.equal(permissions[0][name],0,name);
+  for(const table of ['device_credential_revocations','device_mapping_history','device_site_bindings','module_flag_audit','payroll_reconciliation_events','payroll_site_signoff_withdrawals','payroll_arrears_voids','shift_roster_revisions','payroll_calculation_versions','payroll_sealed_snapshots','sealed_export_runs']){
+   const rows=await db.query(`SELECT HAS_PERMS_BY_NAME(N'dbo.${table}',N'OBJECT',N'UPDATE') AS allowed`);assert.equal(rows[0].allowed,0,table);
+  }
   const setup=await readMssqlStartupState(db,{production:true,setupKey:''});assert.equal(setup.userCount,1);assert.equal(setup.activeSystemAdminCount,1);
   http=createApp(db).listen(0,'127.0.0.1');await once(http,'listening');
   const origin=`http://127.0.0.1:${http.address().port}`;
@@ -76,8 +81,8 @@ const result=await runP0Attempt({names,server,intentPath,minFreeBytes:192*1024*1
   const logout=await fetch(`${origin}/api/logout`,{method:'POST',headers:{origin,cookie}});assert.equal(logout.status,204);
   assert.equal((await fetch(`${origin}/api/session/bootstrap`,{headers:{cookie}})).status,401);
   const probe=createServer();await new Promise((resolve,reject)=>probe.once('error',reject).listen(0,'127.0.0.1',resolve));const port=probe.address().port;await new Promise(resolve=>probe.close(resolve));
-  const env={...process.env,...secretEnv,NODE_ENV:'production',DATABASE_URL:'',INATTEND_TRUSTED_TENANT_ROUTING:'1',INATTEND_SINGLE_SQL_COMPANIES:JSON.stringify(companies),INATTEND_BOOTSTRAP_DATABASE_URL:'',INATTEND_COMPANY_DB_URLS:'',INATTEND_MSSQL_SINGLE_ORG:'',INATTEND_SECRET_KEY:'a'.repeat(64),PORT:String(port),HOST:'127.0.0.1'};
-  child=spawn(process.execPath,['server/index.js'],{cwd:process.cwd(),env,windowsHide:true,stdio:['ignore','pipe','pipe']});
+  const env={...process.env,...secretEnv,NODE_ENV:'production',DATABASE_URL:'',INATTEND_SERVICE_HOST:'1',INATTEND_TRUSTED_TENANT_ROUTING:'1',INATTEND_SINGLE_SQL_COMPANIES:JSON.stringify(companies),INATTEND_BOOTSTRAP_DATABASE_URL:'',INATTEND_COMPANY_DB_URLS:'',INATTEND_MSSQL_SINGLE_ORG:'',INATTEND_SECRET_KEY:'a'.repeat(64),PORT:String(port),HOST:'127.0.0.1'};
+  child=spawn(process.execPath,['scripts/start-prod.mjs'],{cwd:process.cwd(),env,windowsHide:true,stdio:['pipe','pipe','pipe']});
   let output='';child.stdout.on('data',chunk=>{output+=chunk.toString()});child.stderr.on('data',chunk=>{output+=chunk.toString()});
   const target=`http://127.0.0.1:${port}`,deadline=Date.now()+20000;let ready=false;
   while(Date.now()<deadline&&child.exitCode===null){try{const r=await fetch(`${target}/api/status`);if(r.ok){ready=true;break}}catch{}await new Promise(resolve=>setTimeout(resolve,200))}
@@ -94,10 +99,44 @@ const result=await runP0Attempt({names,server,intentPath,minFreeBytes:192*1024*1
   const createdCompany=await companyResponse.json();assert.ok(createdCompany.id);
   const switched=await fetch(`${target}/api/session/bootstrap`,{headers:{cookie:prodCookie,'X-Company-Id':createdCompany.id}});assert.equal(switched.status,200);
   const companyList=await fetch(`${target}/api/org/companies`,{headers:{cookie:prodCookie}});assert.equal(companyList.status,200);assert.equal((await companyList.json()).length,2);
+  const targetUser=randomUUID(),employee=randomUUID(),offboardCase=randomUUID(),deviceForMapping=randomUUID(),date=new Date().toISOString();
+  const seed=await new mssql.ConnectionPool({server:cfg.server,database:cfg.database,user:cfg.username,password:cfg.password,options:{encrypt:true,trustServerCertificate:true}}).connect();
+  try{
+   await seed.request().input('company',companies[0]).input('actor',prodUser.user.id).input('user',targetUser).input('employee',employee).input('case',offboardCase).input('device',deviceForMapping).input('role',randomUUID()).input('manager_role',randomUUID()).input('now',date).input('hash',hashPassword('Fixture-Password#849')).query(`
+    INSERT INTO dbo.employees(id,company_id,employee_number,display_name,email,status,created_at) VALUES(@employee,@company,N'OFF100',N'Offboard Fixture',N'offboard@example.invalid',N'Active',@now);
+    INSERT INTO dbo.users(id,company_id,username,display_name,password_hash,role) VALUES(@user,@company,N'offboard_fixture',N'Offboard Fixture',@hash,N'employee');
+    INSERT INTO dbo.employee_accounts(user_id,company_id,employee_id) VALUES(@user,@company,@employee);
+    INSERT INTO dbo.role_assignments(id,user_id,company_id,role,created_at,created_by) VALUES(@role,@user,@company,N'attendance_admin',@now,@actor);
+    INSERT INTO dbo.role_assignments(id,user_id,company_id,role,created_at,created_by) VALUES(@manager_role,@user,@company,N'manager',@now,@actor);
+    INSERT INTO dbo.user_role_grants(user_id,company_id,role) VALUES(@user,@company,N'manager');
+    INSERT INTO dbo.devices(id,company_id,code,name,vendor,created_at) VALUES(@device,@company,N'OFF001',N'Offboard Device',N'Fixture',@now);
+    INSERT INTO dbo.device_employee_mappings(device_id,company_id,device_employee_code,employee_id) VALUES(@device,@company,N'OFF100',@employee);
+    INSERT INTO dbo.offboarding_cases(id,company_id,employee_id,resignation_date,last_working_day,created_by,created_at,updated_at) VALUES(@case,@company,@employee,N'2020-01-01',N'2020-01-31',@actor,@now,@now);`);
+   const targetLogin=await fetch(`${target}/api/login`,{method:'POST',headers:{'content-type':'application/json',origin:target},body:JSON.stringify({username:'offboard_fixture',password:'Fixture-Password#849'})});assert.equal(targetLogin.status,200);
+   const targetCookie=targetLogin.headers.get('set-cookie').split(';')[0];
+   const managerRevoke=await fetch(`${target}/api/access/manager-revoke`,{method:'POST',headers:{'content-type':'application/json',origin:target,cookie:prodCookie},body:JSON.stringify({userId:targetUser})});
+   if(managerRevoke.status!==204)throw new Error(`Manager revocation returned HTTP ${managerRevoke.status}: ${(await managerRevoke.text()).slice(0,250)}`);
+   const managerCount=await seed.request().input('user',targetUser).input('company',companies[0]).query("SELECT (SELECT COUNT(*) FROM dbo.role_assignments WHERE user_id=@user AND company_id=@company AND role=N'manager')+(SELECT COUNT(*) FROM dbo.user_role_grants WHERE user_id=@user AND company_id=@company AND role=N'manager') AS n");assert.equal(managerCount.recordset[0].n,0);
+   const offboard=await fetch(`${target}/api/offboarding/${offboardCase}/revoke-access`,{method:'POST',headers:{'content-type':'application/json',origin:target,cookie:prodCookie},body:JSON.stringify({clearDeviceMappings:true,note:'Fixture offboarding'})});
+   if(offboard.status!==200)throw new Error(`Offboarding returned HTTP ${offboard.status}: ${(await offboard.text()).slice(0,250)}`);
+   const offboardResult=await offboard.json();assert.equal(offboardResult.userDisabled,true);assert.equal(offboardResult.mappingsRemoved,1);
+   assert.equal((await fetch(`${target}/api/session/bootstrap`,{headers:{cookie:targetCookie}})).status,401);
+   const checked=await seed.request().input('user',targetUser).input('employee',employee).input('company',companies[0]).query("SELECT (SELECT COUNT(*) FROM dbo.role_assignments WHERE user_id=@user AND company_id=@company) AS roles_n,(SELECT COUNT(*) FROM dbo.device_employee_mappings WHERE employee_id=@employee AND company_id=@company) AS mappings_n,(SELECT status FROM dbo.users WHERE id=@user) AS user_status");
+   assert.equal(checked.recordset[0].roles_n,0);assert.equal(checked.recordset[0].mappings_n,0);assert.equal(checked.recordset[0].user_status,'Disabled');
+  }finally{await seed.close()}
   const revokeRole=async role=>fetch(`${target}/api/access/assignments/revoke`,{method:'POST',headers:{'content-type':'application/json',origin:target,cookie:prodCookie},body:JSON.stringify({userId:prodUser.user.id,role})});
   assert.equal((await revokeRole('system_admin')).status,409);
   const roleResult=await revokeRole('hr_admin');if(roleResult.status!==204)throw new Error(`Role revocation returned HTTP ${roleResult.status}: ${(await roleResult.text()).slice(0,250)}`);
-  return {installerCreatedAndMigratedDatabase:realCreate,installerSavedSingleIdentity:true,dpapiProtectedConnection:true,freshAdministratorCreated:true,oneApplicationLoginCreated:true,runtimeIsRestricted:true,noDirectDeleteOrSchemaWrite:true,schemaVerified:true,productionStartupStateVerified:true,administratorSignedIn:true,authenticatedSessionLoaded:true,logoutAndOtherSessionsRevoked:true,roleRevokedAndLastAdminProtected:true,productionEntryPointSignedIn:true,companyEnrolledAndSwitched:true};
+  const device=await fetch(`${target}/api/devices`,{method:'POST',headers:{'content-type':'application/json',origin:target,cookie:prodCookie},body:JSON.stringify({code:'DEV001',name:'Fixture Device',vendor:'Fixture'})});assert.equal(device.status,201);
+  const deviceId=(await device.json()).id;
+  const issue=()=>fetch(`${target}/api/devices/${deviceId}/credential`,{method:'POST',headers:{origin:target,cookie:prodCookie}});
+  const heartbeat=token=>fetch(`${target}/api/device-heartbeat`,{method:'POST',headers:{authorization:`Bearer ${token}`}});
+  const first=await issue();assert.equal(first.status,201);const firstToken=(await first.json()).token;assert.equal((await heartbeat(firstToken)).status,200);
+  const second=await issue();assert.equal(second.status,201);const secondToken=(await second.json()).token;assert.equal((await heartbeat(firstToken)).status,401);assert.equal((await heartbeat(secondToken)).status,200);
+  const revoked=await fetch(`${target}/api/devices/${deviceId}/credential/revoke`,{method:'POST',headers:{'content-type':'application/json',origin:target,cookie:prodCookie},body:JSON.stringify({reason:'Fixture revocation'})});assert.equal(revoked.status,204);assert.equal((await heartbeat(secondToken)).status,401);
+  const devices=await fetch(`${target}/api/devices`,{headers:{cookie:prodCookie}});assert.equal(Number((await devices.json()).find(d=>d.id===deviceId).has_credential),0);
+  const reissued=await issue();assert.equal(reissued.status,201);assert.equal((await heartbeat((await reissued.json()).token)).status,200);
+  return {installerCreatedAndMigratedDatabase:realCreate,installerSavedSingleIdentity:true,dpapiProtectedConnection:true,freshAdministratorCreated:true,oneApplicationLoginCreated:true,runtimeIsRestricted:true,noDirectDeleteOrSchemaWrite:true,schemaVerified:true,productionStartupStateVerified:true,administratorSignedIn:true,authenticatedSessionLoaded:true,logoutAndOtherSessionsRevoked:true,roleRevokedAndLastAdminProtected:true,managerRoleRevoked:true,productionEntryPointSignedIn:true,companyEnrolledAndSwitched:true,deviceCredentialsRotatedAndRevoked:true,offboardingRevokedAccess:true};
  }finally{
   if(child&&child.exitCode===null){child.kill();await once(child,'exit').catch(()=>{})}
   if(http)await new Promise(resolve=>http.close(resolve));

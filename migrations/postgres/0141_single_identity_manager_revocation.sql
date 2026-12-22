@@ -1,0 +1,1 @@
+-- SQL Server-specific shared-login manager revocation; no PostgreSQL changes.

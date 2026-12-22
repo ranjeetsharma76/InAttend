@@ -78,6 +78,9 @@ import {companySyncAndExportMigration} from './modules/integrations/companySyncA
 import {singleIdentityTenantMigration} from './modules/integrations/singleIdentityTenantMigration.js';
 import {singleIdentityCompanyEnrollmentMigration} from './modules/onboarding/singleIdentityCompanyEnrollmentMigration.js';
 import {singleIdentityRoleRevocationMigration} from './modules/onboarding/singleIdentityRoleRevocationMigration.js';
+import {singleIdentityOffboardingMigration} from './modules/onboarding/singleIdentityOffboardingMigration.js';
+import {singleIdentitySessionPruningMigration} from './modules/onboarding/singleIdentitySessionPruningMigration.js';
+import {singleIdentityManagerRevocationMigration} from './modules/onboarding/singleIdentityManagerRevocationMigration.js';
 
 const statements = [
   'CREATE TABLE IF NOT EXISTS setup_lock (id VARCHAR(16) PRIMARY KEY)',
@@ -780,7 +783,10 @@ export const migrations = [
   companySyncAndExportMigration,
   singleIdentityTenantMigration,
   singleIdentityCompanyEnrollmentMigration,
-  singleIdentityRoleRevocationMigration
+  singleIdentityRoleRevocationMigration,
+  singleIdentityOffboardingMigration,
+  singleIdentitySessionPruningMigration,
+  singleIdentityManagerRevocationMigration
 ];
 export const baselineStatements = statements;
 // Default time zone for sites created automatically. Each site's time zone can be changed in Organization.

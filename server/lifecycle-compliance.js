@@ -1,4 +1,5 @@
 import {requestScopedDb} from './db-scoped-view.js';
+import {expireSharedSessions} from './auth-session-scope.js';
 import {publishInitialRoster} from './modules/onboarding/initialRoster.js';
 import {validateBinaryDataUrl} from './upload-validation.js';
 import { randomUUID } from 'node:crypto';
@@ -848,15 +849,18 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
         await q("UPDATE users SET status='Disabled' WHERE id=?", [targetUserId]);
         userDisabled = true;
 
-        const raCnt = await q('SELECT COUNT(*) AS count FROM role_assignments WHERE user_id=?', [targetUserId]);
-        const urgCnt = await q('SELECT COUNT(*) AS count FROM user_role_grants WHERE user_id=?', [targetUserId]);
-        const sCount = await q('SELECT COUNT(*) AS count FROM sessions WHERE user_id=?', [targetUserId]);
-        const rtCount = await q('SELECT COUNT(*) AS count FROM password_reset_tokens WHERE user_id=? AND used_at IS NULL', [targetUserId]);
+        const raCnt = await q(db.singleIdentityRouting?'SELECT COUNT(*) AS count FROM role_assignments WHERE user_id=? AND company_id=?':'SELECT COUNT(*) AS count FROM role_assignments WHERE user_id=?', db.singleIdentityRouting?[targetUserId,c]:[targetUserId]);
+        const urgCnt = await q(db.singleIdentityRouting?'SELECT COUNT(*) AS count FROM user_role_grants WHERE user_id=? AND company_id=?':'SELECT COUNT(*) AS count FROM user_role_grants WHERE user_id=?', db.singleIdentityRouting?[targetUserId,c]:[targetUserId]);
+        const sCount = await q(db.singleIdentityRouting?'SELECT COUNT(*) AS count FROM sessions WHERE user_id=? AND company_id=? AND expires_at>?':'SELECT COUNT(*) AS count FROM sessions WHERE user_id=?', db.singleIdentityRouting?[targetUserId,c,now]:[targetUserId]);
+        const rtCount = await q(db.singleIdentityRouting?'SELECT COUNT(*) AS count FROM password_reset_tokens WHERE user_id=? AND company_id=? AND used_at IS NULL':'SELECT COUNT(*) AS count FROM password_reset_tokens WHERE user_id=? AND used_at IS NULL', db.singleIdentityRouting?[targetUserId,c]:[targetUserId]);
         rolesRevoked = Number(raCnt[0]?.count || 0) + Number(urgCnt[0]?.count || 0);
         sessionsRevoked = Number(sCount[0]?.count || 0);
         resetTokensInvalidated = Number(rtCount[0]?.count || 0);
 
-        if (db.provider === 'mssql') {
+        if (db.singleIdentityRouting) {
+          await expireSharedSessions(q,{companyId:c,userId:targetUserId});
+          await q('UPDATE password_reset_tokens SET used_at=? WHERE user_id=? AND company_id=? AND used_at IS NULL',[now,targetUserId,c]);
+        } else if (db.provider === 'mssql') {
           await q('EXEC dbo.inattend_scoped_revoke_role_assignment ?, ?, NULL', [targetUserId, c]);
           await q('EXEC dbo.inattend_scoped_revoke_user_role_grant ?, ?, NULL', [targetUserId, c]);
           await q('EXEC dbo.inattend_revoke_user_sessions ?, ?', [targetUserId, c]);
@@ -882,10 +886,12 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
         const mCount = await q('SELECT COUNT(*) AS count FROM device_employee_mappings WHERE company_id=? AND employee_id=?', [c, oc.employee_id]);
         mappingsRemoved = Number(mCount[0]?.count || 0);
         if (mappingsRemoved > 0) {
-          if (db.provider === 'mssql') await q('EXEC dbo.inattend_scoped_delete_device_employee_mappings ?, ?', [oc.employee_id, c]);
+          if (db.singleIdentityRouting) { /* handled together with role cleanup below */ }
+          else if (db.provider === 'mssql') await q('EXEC dbo.inattend_scoped_delete_device_employee_mappings ?, ?', [oc.employee_id, c]);
           else await q('DELETE FROM device_employee_mappings WHERE company_id=? AND employee_id=?', [c, oc.employee_id]);
         }
       }
+      if(db.singleIdentityRouting)await q('EXEC dbo.inattend_single_identity_offboard_cleanup ?,?,?,?,?,?,?',[req.sessionTokenHash,req.user.id,c,caseId,oc.employee_id,targetUserId,d.clearDeviceMappings?1:0]);
 
       await q(
         'UPDATE offboarding_cases SET access_revoked=1, access_revoked_at=?, access_revoked_by=?, updated_at=? WHERE id=? AND company_id=?',

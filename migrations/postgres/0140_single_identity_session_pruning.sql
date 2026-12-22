@@ -1,0 +1,1 @@
+-- SQL Server-specific shared-login session cleanup; no PostgreSQL changes.

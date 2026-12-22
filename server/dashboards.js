@@ -113,7 +113,7 @@ export function registerDashboards(app,{db,auth,can,wrap,audit}) {
       await q('SELECT source,COUNT(*) AS count FROM punches WHERE company_id=? AND occurred_at>=? AND occurred_at<? GROUP BY source',[w.from,w.to]),
       await q('SELECT MAX(occurred_at) AS latest FROM punches WHERE company_id=?'),
       await q('SELECT COUNT(*) AS count FROM devices WHERE company_id=?'),
-      await q('SELECT COUNT(*) AS count FROM device_credentials WHERE company_id=?'),
+      await q("SELECT COUNT(*) AS count FROM device_credentials WHERE company_id=? AND token_hash NOT LIKE 'revoked:%'"),
       await q('SELECT COUNT(DISTINCT device_id) AS count FROM device_employee_mappings WHERE company_id=?'),
       await q('SELECT COUNT(*) AS count FROM device_events WHERE company_id=? AND occurred_at>=? AND occurred_at<?',[w.from,w.to]),
       await q('SELECT MAX(created_at) AS latest FROM punches WHERE company_id=? AND source=?',['Device']),
@@ -208,7 +208,8 @@ export function registerDashboards(app,{db,auth,can,wrap,audit}) {
       const cnt=await q('SELECT COUNT(*) AS count FROM sessions s JOIN users u ON u.id=s.user_id WHERE u.company_id=? AND s.expires_at<=?',[c,now]);
       pruned=count(cnt);
       if(pruned>0){
-        if(db.provider==='mssql')await q('EXEC dbo.inattend_prune_expired_sessions ?, ?',[now,c]);
+        if(db.singleIdentityRouting){const result=await q('EXEC dbo.inattend_single_identity_prune_sessions ?, ?',[c,now]);if(result.length!==1||!Number.isSafeInteger(Number(result[0].pruned)))throw new Error('Invalid session cleanup result.');pruned=Number(result[0].pruned)}
+        else if(db.provider==='mssql')await q('EXEC dbo.inattend_prune_expired_sessions ?, ?',[now,c]);
         else await q('DELETE FROM sessions WHERE expires_at<=? AND user_id IN (SELECT id FROM users WHERE company_id=?)',[now,c]);
       }
       if(typeof audit==='function'){
@@ -321,7 +322,7 @@ export function registerDashboards(app,{db,auth,can,wrap,audit}) {
       requestScopedDb(db,req.user).query('SELECT COUNT(*) AS count FROM leave_holidays WHERE company_id=?',[c]),
       requestScopedDb(db,req.user).query("SELECT COUNT(*) AS count FROM leave_types WHERE company_id=? AND status='Active'",[c]),
       requestScopedDb(db,req.user).query('SELECT COUNT(*) AS count FROM devices WHERE company_id=?',[c]),
-      requestScopedDb(db,req.user).query('SELECT COUNT(*) AS count FROM device_credentials WHERE company_id=?',[c]),
+      requestScopedDb(db,req.user).query("SELECT COUNT(*) AS count FROM device_credentials WHERE company_id=? AND token_hash NOT LIKE 'revoked:%'",[c]),
       requestScopedDb(db,req.user).query('SELECT COUNT(*) AS count FROM payroll_period_drafts WHERE company_id=?',[c])
     ]);
     const nSites=count(sites),nMasters=count(masters),nEmps=count(activeEmps),nLogins=count(logins),nMgrs=count(managers);

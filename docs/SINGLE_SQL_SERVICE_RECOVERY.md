@@ -1,0 +1,11 @@
+# Recover the SQL credential under the Windows service identity
+
+The one-login installer uses DPAPI CurrentUser. A credential stored by an interactive Windows account cannot be read by `NT SERVICE\InAttend`. The service startup can restore a signed, encrypted recovery capsule into a protected directory while running as its own identity. Do not put the SQL connection string or passwords in the configuration file.
+
+1. Export the SQL secret using `scripts/windows/recover-org-secret.mjs export` and the existing recovery configuration format. Preserve the capsule off host together with the recipient private key and the independently trusted signer fingerprint.
+2. Provision the recipient certificate's private key in the service identity's CurrentUser `My` certificate store. Create a local secret directory whose write permissions are limited to the service identity, SYSTEM and Administrators. The service must be able to create files there.
+3. Configure the service's `.env.mssql` with the existing `INATTEND_SQL_SECRET_REF`, and set `INATTEND_SQL_SECRET_DIR_B64` to the UTF-8 base64 encoding of that service directory. Set `INATTEND_SQL_RECOVERY_CONFIG` to an absolute local path to an access-controlled JSON file. Only the service identity, SYSTEM and Administrators may have write access to that file or its immediate directory.
+4. The JSON file must contain `reference`, `secretDirectory`, `backupPath`, `recipientFingerprint` and `signerFingerprint`. The reference and directory must exactly match the service environment. The backup path must point to the signed, encrypted capsule; both fingerprints are SHA-256 certificate fingerprints.
+5. On service startup, the application first attempts its normal DPAPI lookup. If unavailable, it verifies the recovery configuration's write permissions and restores the capsule under the service identity, then verifies that the credential can be read. A pre-existing protected secret is never overwritten.
+
+The current-user DPAPI and signed/encrypted restore path is covered by local automated tests. The actual `NT SERVICE\InAttend` account, certificate permissions and a restore on another host still need a deployment-specific drill; this development machine does not have that service installed or elevated service-registration access.

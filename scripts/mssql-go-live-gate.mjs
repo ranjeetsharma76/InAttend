@@ -24,7 +24,7 @@ import {inspectFlagV8Signer} from './lib/mssql-flag-v8-health.mjs';
 import {inspectFlagV9Signer} from './lib/mssql-flag-v9-health.mjs';
 
 export const REQUIRED_MIGRATION_VERSIONS = Object.freeze(
-  Array.from({ length: 138 }, (_, i) => i + 1).filter(v => v !== 68),
+  Array.from({ length: 141 }, (_, i) => i + 1).filter(v => v !== 68),
 );
 
 export const DENIED_PUBLIC_TABLES = Object.freeze([

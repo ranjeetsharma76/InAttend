@@ -1113,7 +1113,7 @@ export function registerOrganization(app,{db,auth,can,canAtSite,canAtSiteRead=ca
       // Security safeguard: revoke company-scoped manager grants immediately; self-service endpoints also enforce status='Active'.
       if(db.provider==='mssql'){
         const linked=await q('SELECT user_id FROM employee_accounts WHERE employee_id=? AND company_id=?',[req.params.id,c]);
-        for(const row of linked)await q('EXEC dbo.inattend_scoped_revoke_role_assignment ?, ?, ?',[row.user_id,c,'manager']);
+        for(const row of linked){if(db.singleIdentityRouting)await q('EXEC dbo.inattend_single_identity_revoke_manager ?,?,?,?',[req.sessionTokenHash,req.user.id,c,row.user_id]);else await q('EXEC dbo.inattend_scoped_revoke_role_assignment ?, ?, ?',[row.user_id,c,'manager']);}
       }else{
         await q('DELETE FROM role_assignments WHERE user_id IN (SELECT user_id FROM employee_accounts WHERE employee_id=? AND company_id=?) AND company_id=? AND role=?',[req.params.id,c,c,'manager']);
       }

@@ -21,6 +21,7 @@ import {requestScopedDb} from '../server/db-scoped-view.js';
 import {openDatabase} from '../server/database.js';
 import {generateSealedExportPackage} from '../server/modules/integrations/exportTemplates.js';
 import {buildSingleIdentityGrantPlan} from '../server/setup-mssql-single-identity.js';
+import {expireSharedSessions} from '../server/auth-session-scope.js';
 import {newFixtureNames} from './lib/mssql-p0-harness.mjs';
 import {createLocalP0Adapter} from './lib/mssql-p0-local-adapter.mjs';
 import {runP0Attempt} from './lib/mssql-p0-attempt.mjs';
@@ -169,6 +170,41 @@ const result=await runP0Attempt({names,server,intentPath,minFreeBytes:192*1024*1
   remote.seedFile('/inbound','exit.csv','employee_number,work_email,full_name,exit_date\nNEW100,new.person@example.invalid,New Fixture Person,2021-01-01\n');remote.seedFile('/inbound','exit.csv.ready','ready');
   const exited=await runConnectionInboundSync(requestScopedDb(db,user),user,activeConnection,{mockStore:remote,auditFn:audit});assert.equal(exited.runs[0].updatedCount,1);
   const sessionAfter=await q('SELECT expires_at FROM sessions WHERE token_hash=?',[importedHash]);assert.equal(sessionAfter[0].expires_at,'1970-01-01T00:00:00.000Z');
+  const offboardCase=randomUUID(),deviceId=randomUUID(),resetId=randomUUID();
+  await q('INSERT INTO offboarding_cases(id,company_id,employee_id,resignation_date,last_working_day,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)',[offboardCase,a,employeeRows[0].id,'2020-12-01','2021-01-01',user.id,data.now,data.now]);
+  await q('INSERT INTO devices(id,company_id,code,name,vendor,created_at) VALUES(?,?,?,?,?,?)',[deviceId,a,'OFF001','Offboard fixture','Fixture',data.now]);
+  await q('INSERT INTO device_employee_mappings(device_id,company_id,device_employee_code,employee_id) VALUES(?,?,?,?)',[deviceId,a,'OFF001',employeeRows[0].id]);
+  await q('INSERT INTO role_assignments(id,user_id,company_id,role,created_at,created_by) VALUES(?,?,?,?,?,?)',[randomUUID(),importedUser,a,'attendance_admin',data.now,user.id]);
+  await q('INSERT INTO user_role_grants(user_id,company_id,role) VALUES(?,?,?)',[importedUser,a,'manager']);
+  await q('INSERT INTO password_reset_tokens(id,company_id,user_id,token_hash,expires_at,created_at) VALUES(?,?,?,?,?,?)',[resetId,a,importedUser,'d'.repeat(64),expires,data.now]);
+  await q('UPDATE sessions SET expires_at=? WHERE token_hash=?',[expires,importedHash]);
+  const cleanupArgs=[sessionTokenHash,user.id,a,offboardCase,employeeRows[0].id,importedUser,1];
+  await assert.rejects(scoped(user,query=>query('EXEC dbo.inattend_single_identity_offboard_cleanup ?,?,?,?,?,?,?',['b'.repeat(64),...cleanupArgs.slice(1)])),/session/i);
+  await scoped(user,async query=>{
+   await query("UPDATE users SET status='Disabled' WHERE id=? AND company_id=?",[importedUser,a]);
+   await expireSharedSessions(query,{companyId:a,userId:importedUser});
+   await query('UPDATE password_reset_tokens SET used_at=? WHERE user_id=? AND company_id=? AND used_at IS NULL',[data.now,importedUser,a]);
+   await query('EXEC dbo.inattend_single_identity_offboard_cleanup ?,?,?,?,?,?,?',cleanupArgs);
+  });
+  assert.equal((await q('SELECT id FROM role_assignments WHERE user_id=? AND company_id=?',[importedUser,a])).length,0);
+  assert.equal((await q('SELECT user_id FROM user_role_grants WHERE user_id=? AND company_id=?',[importedUser,a])).length,0);
+  assert.equal((await q('SELECT employee_id FROM device_employee_mappings WHERE company_id=? AND employee_id=?',[a,employeeRows[0].id])).length,0);
+  assert.equal((await q('SELECT expires_at FROM sessions WHERE token_hash=?',[importedHash]))[0].expires_at,'1970-01-01T00:00:00.000Z');
+  assert.ok((await q('SELECT used_at FROM password_reset_tokens WHERE id=?',[resetId]))[0].used_at);
+  const limitedHr=randomUUID(),limitedHash='f'.repeat(64),adminCase=randomUUID();
+  await q('INSERT INTO users(id,company_id,username,display_name,password_hash,role) VALUES(?,?,?,?,?,?)',[limitedHr,a,'limited-hr','Limited HR','unused','employee']);
+  await q('INSERT INTO role_assignments(id,user_id,company_id,role,created_at,created_by) VALUES(?,?,?,?,?,?)',[randomUUID(),limitedHr,a,'hr_admin',data.now,user.id]);
+  await q('INSERT INTO sessions(token_hash,user_id,company_id,expires_at,session_id,created_at,last_seen_at) VALUES(?,?,?,?,?,?,?)',[limitedHash,limitedHr,a,expires,randomUUID(),data.now,data.now]);
+  await q('INSERT INTO offboarding_cases(id,company_id,employee_id,resignation_date,last_working_day,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)',[adminCase,a,data.employees[0],'2020-12-01','2021-01-01',user.id,data.now,data.now]);
+  const hrIdentity={id:limitedHr,company_id:a,companies:[a],tenant_id:data.tenant};
+  await assert.rejects(scoped(hrIdentity,async query=>{await query("UPDATE users SET status='Disabled' WHERE id=? AND company_id=?",[user.id,a]);await query('EXEC dbo.inattend_single_identity_offboard_cleanup ?,?,?,?,?,?,?',[limitedHash,limitedHr,a,adminCase,data.employees[0],user.id,1])}),/system administrator/i);
+  assert.equal((await q('SELECT status FROM users WHERE id=?',[user.id]))[0].status,'Active');
+  const foreignExpired='e'.repeat(64);
+  await q('INSERT INTO sessions(token_hash,user_id,company_id,expires_at,session_id,created_at,last_seen_at) VALUES(?,?,?,?,?,?,?)',[foreignExpired,data.users[2],b,'1970-01-01T00:00:00.000Z',randomUUID(),data.now,data.now]);
+  const pruned=await scoped(user,query=>query('EXEC dbo.inattend_single_identity_prune_sessions ?,?',[a,new Date().toISOString()]));assert.equal(Number(pruned[0].pruned),1);
+  assert.equal((await q('SELECT token_hash FROM sessions WHERE token_hash=?',[importedHash])).length,0);
+  assert.equal((await q('SELECT token_hash FROM sessions WHERE token_hash=?',[foreignExpired])).length,1);
+  await assert.rejects(scoped(user,query=>query('EXEC dbo.inattend_single_identity_prune_sessions ?,?',[a,new Date(Date.now()+3600000).toISOString()])),/session cleanup/i);
   const raw=await new mssql.ConnectionPool(config).connect();
   try{
    assert.equal((await raw.request().query('SELECT id FROM dbo.integration_sync_runs')).recordset.length,5);
@@ -181,7 +217,7 @@ const result=await runP0Attempt({names,server,intentPath,minFreeBytes:192*1024*1
    await rejectWithoutContext('EXEC dbo.inattend_single_identity_revoke_role @hash,@actor,@company,@target,@role',{hash:sessionTokenHash,actor:user.id,company:a,target:user.id,role:'system_admin'});
   }finally{await raw.close()}
   assert.equal(pools.size,2);
-  return {oneLoginForTwoCompanies:true,automaticCompanyInventory:true,applicationMembershipChecked:true,companyScopedQueryRead:true,companyMappingReads:true,connectionHistoryAndQuarantineReads:true,auditedMappingAndConnectionWrites:true,auditedCompanyAndOrganizationArchive:true,sealedExportGeneratedAndRecorded:true,sftpQuarantineAndDuplicateTested:true,validEmployeeImportedAndExitRevokedSession:true,quarantineRetryAndDismissal:true,revokedSessionAndStaleAndCrossCompanyWritesRejected:true,tenantMismatchRejected:true,companyPoolsSeparated:true,sharedLoginCanReadBothCompanies:true};
+  return {oneLoginForTwoCompanies:true,automaticCompanyInventory:true,applicationMembershipChecked:true,companyScopedQueryRead:true,companyMappingReads:true,connectionHistoryAndQuarantineReads:true,auditedMappingAndConnectionWrites:true,auditedCompanyAndOrganizationArchive:true,sealedExportGeneratedAndRecorded:true,sftpQuarantineAndDuplicateTested:true,validEmployeeImportedAndExitRevokedSession:true,restrictedLoginOffboardingCleanup:true,scopedExpiredSessionPruning:true,quarantineRetryAndDismissal:true,revokedSessionAndStaleAndCrossCompanyWritesRejected:true,tenantMismatchRejected:true,companyPoolsSeparated:true,sharedLoginCanReadBothCompanies:true};
  }finally{for(const pool of pools.values())await pool.close();await admin.close()}
 }});
 await unlink(intentPath);console.log(JSON.stringify(result,null,2));

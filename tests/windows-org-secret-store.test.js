@@ -9,6 +9,7 @@ import {resolveOrgArchiveCredentialsFromStore} from '../server/modules/integrati
 import {createWindowsOrgSecretRecovery} from '../server/modules/integrations/windowsOrgSecretRecovery.js';
 import {fileURLToPath} from 'node:url';
 import {protectSingleIdentityConnection,resolveSingleIdentityConnection} from '../server/mssql-single-identity-secret.js';
+import {prepareServiceSqlCredential} from '../server/mssql-service-recovery.js';
 
 test('Windows DPAPI store protects secrets, binds references and refuses overwrite',{skip:process.platform!=='win32'},async t=>{
  const directory=await mkdtemp(join(tmpdir(),'inattend-org-secret-test-'));t.after(()=>rm(directory,{recursive:true,force:true}));
@@ -25,6 +26,9 @@ test('Windows DPAPI store protects secrets, binds references and refuses overwri
  await assert.rejects(store.put('admin-a','replacement'),/protected secret operation failed/i);
  await assert.rejects(store.get('../admin-a'),/protected secret operation failed/i);
  await assert.rejects(store.get('missing'),/protected secret operation failed/i);
+ const unsafeConfig=join(directory,'unsafe-recovery.json');await writeFile(unsafeConfig,'{}');
+ execFileSync('icacls.exe',[unsafeConfig,'/grant','*S-1-1-0:M'],{stdio:'ignore'});
+ await assert.rejects(prepareServiceSqlCredential({INATTEND_SERVICE_HOST:'1',INATTEND_SQL_SECRET_REF:'admin-a',INATTEND_SQL_RECOVERY_CONFIG:unsafeConfig},{resolveConnection:async()=>{throw Error('missing')}}),/recovery failed/i);
  execFileSync('icacls.exe',[directory,'/grant','*S-1-1-0:(OI)(CI)M'],{stdio:'ignore'});
  await assert.rejects(store.put('unsafe-directory','another-secret'),/protected secret operation failed/i);
 });
@@ -50,6 +54,13 @@ test('signed encrypted recovery capsule restores a secret into a new protected s
  assert.equal(sqlBackup.includes(Buffer.from('FixtureSecret!')),false);
  await importer.restoreSecret(vars.INATTEND_SQL_SECRET_REF,sqlBackup);
  assert.equal(await resolveSingleIdentityConnection({...vars,DB_PROVIDER:'mssql',INATTEND_SQL_SECRET_DIR_B64:Buffer.from(secondDirectory).toString('base64')},()=>restored),'Server=fixture;Password=FixtureSecret!;');
+ const serviceDirectory=await mkdtemp(join(directory,'service-'));
+ const serviceConfig=join(directory,'service-recovery.json'),serviceBackup=join(directory,'service-recovery.cms');
+ await writeFile(serviceBackup,sqlBackup);
+ await writeFile(serviceConfig,JSON.stringify({reference:vars.INATTEND_SQL_SECRET_REF,secretDirectory:serviceDirectory,backupPath:serviceBackup,recipientFingerprint:certs.recipientHash,signerFingerprint:certs.signerHash}));
+ const serviceEnv={...vars,DB_PROVIDER:'mssql',INATTEND_SERVICE_HOST:'1',INATTEND_SQL_SECRET_DIR_B64:Buffer.from(serviceDirectory).toString('base64'),INATTEND_SQL_RECOVERY_CONFIG:serviceConfig};
+ await prepareServiceSqlCredential(serviceEnv);
+ assert.equal(await resolveSingleIdentityConnection(serviceEnv),'Server=fixture;Password=FixtureSecret!;');
  const untrusted=createWindowsOrgSecretRecovery({store:restored,recipientFingerprint:certs.recipientHash,signerFingerprint:'a'.repeat(64)});
  await assert.rejects(untrusted.restoreSecret('original',capsule),/recovery operation failed/i);
  const wrongRecipient=createWindowsOrgSecretRecovery({store:restored,recipientFingerprint:'b'.repeat(64),signerFingerprint:certs.signerHash});

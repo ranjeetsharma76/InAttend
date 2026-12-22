@@ -46,6 +46,10 @@ export async function pruneExpiredSessions(db,cutoff=new Date().toISOString()){
  for(const company of companies){
   try{
    const scoped=scheduledCompanyDb(db,company.id);
+   if(db.singleIdentityRouting){
+    await scoped.query('EXEC dbo.inattend_single_identity_prune_sessions ?, ?',[company.id,cutoff]);
+    continue;
+   }
    if(db.provider==='mssql'){
     await scoped.query('EXEC dbo.inattend_prune_expired_sessions ?, ?',[cutoff,company.id]);
     continue;

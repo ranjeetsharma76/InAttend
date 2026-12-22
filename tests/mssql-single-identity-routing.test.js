@@ -42,6 +42,10 @@ test('single identity grant plan excludes direct DELETE and DDL grants',()=>{
  assert.ok(!plan.includes('UPDATE:dbo.schema_migrations'));
  assert.ok(!plan.includes('EXECUTE:dbo.inattend_company_mapping_write'));
  assert.ok(!plan.includes('UPDATE:dbo.sealed_export_runs'));
+ assert.ok(!plan.some(entry=>/^EXECUTE:dbo\.inattend_(?:company_|person_|org_archive_|list_company_)/.test(entry)));
+ assert.ok(plan.includes('EXECUTE:dbo.inattend_single_identity_prune_sessions'));
+ for(const name of ['inattend_prune_expired_sessions','inattend_revoke_session','inattend_revoke_other_sessions','inattend_revoke_session_by_id','inattend_revoke_user_sessions','inattend_scoped_delete_device_employee_mappings','inattend_scoped_invalidate_password_resets','inattend_scoped_revoke_role_assignment','inattend_scoped_revoke_user_role_grant'])assert.ok(!plan.includes(`EXECUTE:dbo.${name}`));
+ for(const table of ['device_credential_revocations','device_mapping_history','device_site_bindings','module_flag_audit','payroll_reconciliation_events','payroll_site_signoff_withdrawals','payroll_arrears_voids','shift_roster_revisions','payroll_calculation_versions','payroll_sealed_snapshots'])assert.ok(!plan.includes(`UPDATE:dbo.${table}`));
  assert.equal(new Set(plan).size,plan.length);
  assert.ok(plan.every(entry=>!/^(DELETE|ALTER|CONTROL|CREATE|DROP):/i.test(entry)));
  assert.throws(()=>buildSingleIdentityGrantPlan({boot:['DELETE:dbo.employees'],runtime:[],company:[]}),/invalid/i);

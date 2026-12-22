@@ -1,0 +1,1 @@
+-- SQL Server-specific shared-login offboarding; no PostgreSQL changes.
