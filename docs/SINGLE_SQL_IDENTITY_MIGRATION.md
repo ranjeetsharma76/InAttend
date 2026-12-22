@@ -10,6 +10,7 @@ The requested model uses one application SQL login for one InAttend installation
 - The configured initial company anchors the organization. The application refreshes its company inventory from active tenant memberships and excludes unassigned or other-tenant companies. An authorized HR administrator can create and enroll a company in the same transaction.
 - The reviewed fresh-install grant plan removes schema writes, UPDATE on selected append-only histories, and obsolete company/person integration and session/offboarding procedure grants. Some remaining legacy procedures and broad table permissions still need review; see [SINGLE_SQL_IDENTITY_GRANTS.md](SINGLE_SQL_IDENTITY_GRANTS.md).
 - Shared-login device credentials use a non-authenticating tombstone on revocation and are rotated in a transaction. Offboarding disables the linked account and uses a scoped procedure for role and mapping cleanup. The cleanup requires the target account's home company to match the offboarding company.
+- Shared-login MFA disable and administrator reset clear the stored secret and recovery codes without a runtime DELETE grant. The setup wizard reports which SQL account model is configured, and checks the DPAPI directory before database creation.
 - Service startup supports recovery of a signed, encrypted SQL credential capsule under its Windows identity; see [SINGLE_SQL_SERVICE_RECOVERY.md](SINGLE_SQL_SERVICE_RECOVERY.md).
 - Unit tests cover routing, company membership, company-specific connection pools, malformed configuration and grant-plan validation.
 

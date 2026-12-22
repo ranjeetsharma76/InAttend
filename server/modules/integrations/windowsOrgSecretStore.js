@@ -22,6 +22,7 @@ export function createWindowsOrgSecretStore({directory}){
   child.stdin.end(input);
  });
  return Object.freeze({
+  async check(){if(await run('check','preflight')!=='ok')throw failed()},
   async put(reference,secret){if(typeof secret!=='string'||!secret||Buffer.byteLength(secret)>4096)throw failed();if(await run('put',reference,Buffer.from(secret,'utf8').toString('base64'))!=='ok')throw failed()},
   async get(reference){const value=await run('get',reference);if(!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value))throw failed();const result=Buffer.from(value,'base64');if(!result.length||result.length>4096)throw failed();return result.toString('utf8')}
  });

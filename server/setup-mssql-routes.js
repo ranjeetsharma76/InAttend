@@ -8,6 +8,7 @@ import { translateSqlForProvider } from './db-dialect.js';
 import { defaultMssqlProvisionIdentities } from './setup-mssql-identities.js';
 import { provisionSingleMssqlIdentity } from './setup-mssql-single-identity-provision.js';
 import { protectSingleIdentityConnection } from './mssql-single-identity-secret.js';
+import { createWindowsOrgSecretStore } from './modules/integrations/windowsOrgSecretStore.js';
 import { hashPassword } from './security.js';
 import { seedNewTenantModuleFlags } from './modules/flags/flagsStore.js';
 import {
@@ -351,6 +352,7 @@ export function registerMssqlSetupRoutes(app, { db, setupKey = '', limit, wrap, 
       activeTokenSource: getTokenSource(),
       canGenerateLocalToken: !locked && !hasEnvKey && isLoopbackReq(req),
       mssqlSetupEnabled: true,
+      mssqlIdentityModel: singleIdentitySetup ? 'single' : 'legacy',
       hasExternalState: Boolean(state),
     });
   }));
@@ -407,8 +409,8 @@ export function registerMssqlSetupRoutes(app, { db, setupKey = '', limit, wrap, 
       return res.status(400).json({error:'Single-identity setup requires a protected Windows secret directory for the service account.'});
     }
     if(singleIdentitySetup){
-      try{const directory=lstatSync(singleIdentitySecretDirectory);if(!directory.isDirectory()||directory.isSymbolicLink()||(process.platform!=='win32'&&!secretStoreFactory))throw new Error('Invalid directory.');}
-      catch{return res.status(400).json({error:'The protected Windows secret directory is unavailable.'})}
+      try{const directory=lstatSync(singleIdentitySecretDirectory);if(!directory.isDirectory()||directory.isSymbolicLink()||(process.platform!=='win32'&&!secretStoreFactory))throw new Error('Invalid directory.');const store=(secretStoreFactory||createWindowsOrgSecretStore)({directory:singleIdentitySecretDirectory});if(typeof store.check!=='function')throw new Error('Secret-store preflight unavailable.');await store.check();}
+      catch{return res.status(400).json({error:'The protected Windows secret directory is unavailable or has unsafe permissions.'})}
     }
     let createdDb = { createdDatabase: false, schemaVersion: info.schemaVersion };
     if (cfg.createDatabaseIfMissing && info.willCreateDatabase) {

@@ -34,15 +34,18 @@ test('single identity routing keeps SQL Server company contexts in separately ke
 
 test('single identity grant plan excludes direct DELETE and DDL grants',()=>{
  const plan=buildSingleIdentityGrantPlan();
- assert.ok(plan.includes('EXECUTE:dbo.inattend_discover_login'));
+ assert.ok(plan.includes('EXECUTE:dbo.inattend_bootstrap_setup_state'));
  assert.ok(plan.includes('SELECT:dbo.inattend_company_scope_authorized'));
  assert.ok(plan.includes('SELECT:dbo.employees'));
  assert.ok(plan.includes('EXECUTE:dbo.inattend_single_identity_tenant_lookup'));
  assert.ok(!plan.includes('INSERT:dbo.schema_migrations'));
  assert.ok(!plan.includes('UPDATE:dbo.schema_migrations'));
+ assert.ok(!plan.includes('INSERT:dbo.setup_lock'));
+ assert.ok(!plan.includes('UPDATE:dbo.setup_lock'));
  assert.ok(!plan.includes('EXECUTE:dbo.inattend_company_mapping_write'));
  assert.ok(!plan.includes('UPDATE:dbo.sealed_export_runs'));
  assert.ok(!plan.some(entry=>/^EXECUTE:dbo\.inattend_(?:company_|person_|org_archive_|list_company_)/.test(entry)));
+ assert.ok(!plan.some(entry=>entry.startsWith('EXECUTE:dbo.inattend_discover_')));
  assert.ok(plan.includes('EXECUTE:dbo.inattend_single_identity_prune_sessions'));
  for(const name of ['inattend_prune_expired_sessions','inattend_revoke_session','inattend_revoke_other_sessions','inattend_revoke_session_by_id','inattend_revoke_user_sessions','inattend_scoped_delete_device_employee_mappings','inattend_scoped_invalidate_password_resets','inattend_scoped_revoke_role_assignment','inattend_scoped_revoke_user_role_grant'])assert.ok(!plan.includes(`EXECUTE:dbo.${name}`));
  for(const table of ['device_credential_revocations','device_mapping_history','device_site_bindings','module_flag_audit','payroll_reconciliation_events','payroll_site_signoff_withdrawals','payroll_arrears_voids','shift_roster_revisions','payroll_calculation_versions','payroll_sealed_snapshots'])assert.ok(!plan.includes(`UPDATE:dbo.${table}`));
@@ -61,7 +64,7 @@ test('single identity mode rejects mixed database configurations before opening 
 test('single identity setup plan names one application login and binds its initial company',()=>{
  const plan=buildSingleIdentityProvisionPlan({databaseName:'InAttend-Test',companyId:a,tenantId:b});
  assert.equal(plan.applicationLogin,'inattend_test_app');assert.equal(plan.companyId,a);assert.equal(plan.tenantId,b);
- assert.ok(plan.grants.includes('EXECUTE:dbo.inattend_discover_login'));
+ assert.ok(plan.grants.includes('EXECUTE:dbo.inattend_bootstrap_setup_state'));
  assert.equal('password' in plan,false);
  assert.throws(()=>buildSingleIdentityProvisionPlan({databaseName:'unsafe; DROP DATABASE x',companyId:a,tenantId:b}),/invalid/i);
  assert.throws(()=>buildSingleIdentityProvisionPlan({databaseName:'InAttend',companyId:'unknown',tenantId:b}),/invalid/i);

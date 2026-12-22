@@ -10,6 +10,7 @@ type LifecycleInfo={
   setupTokenConfigured:boolean;
   activeTokenSource:'env'|'local'|'none';
   canGenerateLocalToken:boolean;
+  mssqlIdentityModel?:'single'|'legacy';
 };
 
 type MssqlProbeResult={
@@ -36,7 +37,7 @@ type MssqlSaveResult={
   initialAdminProvisioned?:boolean;
   organizationProvisioned?:boolean;
   organizationName?:string|null;
-  identities?:{bootLogin:string;runtimeLogin:string;companyLogin:string;tenantRoutingEnabled:boolean}|null;
+  identities?:{applicationLogin?:string;bootLogin?:string;runtimeLogin?:string;companyLogin?:string;tenantRoutingEnabled:boolean}|null;
   note:string;
 };
 
@@ -357,7 +358,7 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
         <label>Database name<input value={sqlDatabase} onChange={e=>{setSqlDatabase(e.target.value);setProbe(null)}} required maxLength={128} placeholder="e.g. inattendE"/></label>
         <label>Named instance (optional)<input value={sqlInstance} onChange={e=>{setSqlInstance(e.target.value);setProbe(null)}} maxLength={64} placeholder="e.g. SQLEXPRESS"/></label>
       </div>
-      <label className="setup-toggle"><input type="checkbox" checked={createDbIfMissing} onChange={e=>{setCreateDbIfMissing(e.target.checked);setProbe(null)}}/><span><strong>Create database if it does not exist</strong><small>Creates the database and applies schema migrations (v135, 0068 deferred) during Finish.</small></span></label>
+      <label className="setup-toggle"><input type="checkbox" checked={createDbIfMissing} onChange={e=>{setCreateDbIfMissing(e.target.checked);setProbe(null)}}/><span><strong>Create database if it does not exist</strong><small>Creates the database and applies the current schema migrations during Finish.</small></span></label>
       <label>Authentication<select value={sqlAuthMode} onChange={e=>{setSqlAuthMode(e.target.value as 'sql'|'windows');setProbe(null)}}>
         <option value="windows">Windows Integrated Auth</option>
         <option value="sql">SQL Login</option>
@@ -400,6 +401,7 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
       <p>Confirm the details below. Finishing {probe?.willCreateDatabase?'creates and migrates the database, ':'saves protected .env.mssql, '}provisions any new admin/org atomically, and locks the setup token.</p>
       <dl className="setup-summary">
         <div><dt>Database</dt><dd>{sqlDatabase} on {sqlInstance?`${sqlServer}\\${sqlInstance}`:`${sqlServer}:${sqlPort}`} {probe?.willCreateDatabase?'(will create)':''}</dd></div>
+        <div><dt>Application SQL accounts</dt><dd>{!probe?.willCreateDatabase?'Existing connection':lifecycle.mssqlIdentityModel==='single'?'One account (experimental)':lifecycle.mssqlIdentityModel==='legacy'?'Three accounts (existing setup)':'Checking configuration'}</dd></div>
         <div><dt>Auth mode</dt><dd>{sqlAuthMode==='windows'?'Windows Integrated':'SQL Login'}</dd></div>
         <div><dt>TLS</dt><dd>{sqlEncrypt?(sqlTrustCert?'Encrypted (trust cert — dev only)':'Encrypted (CA verified)'):'Disabled'}</dd></div>
         <div><dt>Administrator</dt><dd>{mssqlNeedsAdmin?`${displayName} (${username})`:'Keep existing users'}</dd></div>

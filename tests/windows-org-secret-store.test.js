@@ -16,6 +16,7 @@ test('Windows DPAPI store protects secrets, binds references and refuses overwri
  const sid=execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command','[Security.Principal.WindowsIdentity]::GetCurrent().User.Value'],{encoding:'utf8'}).trim();
  execFileSync('icacls.exe',[directory,'/inheritance:r','/grant:r',`*${sid}:(OI)(CI)F`],{stdio:'ignore'});
  const store=createWindowsOrgSecretStore({directory}),secret='fixture-secret-78!09';
+ await store.check();
  await store.put('admin-a',secret);
  const bytes=await readFile(join(directory,'admin-a.dpapi'));assert.equal(bytes.includes(Buffer.from(secret)),false);
  assert.equal(await store.get('admin-a'),secret);
@@ -30,6 +31,7 @@ test('Windows DPAPI store protects secrets, binds references and refuses overwri
  execFileSync('icacls.exe',[unsafeConfig,'/grant','*S-1-1-0:M'],{stdio:'ignore'});
  await assert.rejects(prepareServiceSqlCredential({INATTEND_SERVICE_HOST:'1',INATTEND_SQL_SECRET_REF:'admin-a',INATTEND_SQL_RECOVERY_CONFIG:unsafeConfig},{resolveConnection:async()=>{throw Error('missing')}}),/recovery failed/i);
  execFileSync('icacls.exe',[directory,'/grant','*S-1-1-0:(OI)(CI)M'],{stdio:'ignore'});
+ await assert.rejects(store.check(),/protected secret operation failed/i);
  await assert.rejects(store.put('unsafe-directory','another-secret'),/protected secret operation failed/i);
 });
 

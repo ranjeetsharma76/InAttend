@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][ValidateSet('put','get')][string]$Operation,
+param([Parameter(Mandatory=$true)][ValidateSet('put','get','check')][string]$Operation,
       [Parameter(Mandatory=$true)][string]$Directory,
       [Parameter(Mandatory=$true)][string]$Reference)
 $ErrorActionPreference='Stop'
@@ -12,6 +12,7 @@ try {
   foreach($entry in [IO.Directory]::GetAccessControl($dir.FullName).GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
     if ($entry.AccessControlType -eq [Security.AccessControl.AccessControlType]::Allow -and $entry.IdentityReference.Value -notin $allowed -and ($entry.FileSystemRights -band $writeRights)) { throw 'Secret directory is writable by another identity' }
   }
+  if ($Operation -eq 'check') { [Console]::Out.Write('ok');exit 0 }
   $path=Join-Path $dir.FullName ($Reference+'.dpapi')
   $entropy=[Text.Encoding]::UTF8.GetBytes('InAttend/org-admin/'+$Reference)
   Add-Type -AssemblyName System.Security

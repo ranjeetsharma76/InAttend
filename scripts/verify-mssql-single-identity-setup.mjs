@@ -1,6 +1,6 @@
 // Isolated setup/startup exercise. Only marker-owned fixtures are modified.
 import assert from 'node:assert/strict';
-import {unlink,mkdtemp,readFile,readdir,rmdir} from 'node:fs/promises';
+import {unlink,mkdtemp,readFile,readdir,rmdir,mkdir,writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {once} from 'node:events';
@@ -9,6 +9,7 @@ import {execFileSync} from 'node:child_process';
 import {createServer} from 'node:net';
 import {parseEnv} from 'node:util';
 import {randomUUID} from 'node:crypto';
+import {fileURLToPath} from 'node:url';
 import mssql from 'mssql';
 import express from 'express';
 import {newFixtureNames} from './lib/mssql-p0-harness.mjs';
@@ -23,6 +24,11 @@ import {readMssqlStartupState} from '../server/mssql-startup-state.js';
 import {createApp} from '../server/app.js';
 import {resolveSingleIdentityConnection} from '../server/mssql-single-identity-secret.js';
 import {hashPassword} from '../server/security.js';
+import {generateTotp} from '../server/security-governance.js';
+import {buildSingleIdentityGrantPlan} from '../server/setup-mssql-single-identity.js';
+import {reviewSingleIdentityGrants} from './lib/mssql-single-identity-grant-review.mjs';
+import {createWindowsOrgSecretStore} from '../server/modules/integrations/windowsOrgSecretStore.js';
+import {createWindowsOrgSecretRecovery} from '../server/modules/integrations/windowsOrgSecretRecovery.js';
 
 const [server,scratch,mode]=process.argv.slice(2);if(!server||!scratch||(mode&&mode!=='--real-create'))throw Error('Verified server and fixture directory required.');
 const realCreate=mode==='--real-create';
@@ -39,7 +45,9 @@ const result=await runP0Attempt({names,server,intentPath,minFreeBytes:192*1024*1
  const temp=await mkdtemp(join(tmpdir(),'inattend-single-setup-')),envPath=join(temp,'.env.mssql');
  const sid=execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command','[Security.Principal.WindowsIdentity]::GetCurrent().User.Value'],{encoding:'utf8'}).trim();
  execFileSync('icacls.exe',[temp,'/inheritance:r','/grant:r',`*${sid}:(OI)(CI)F`],{stdio:'ignore'});
- let created,db,http,loginSid,child,setupHttp,secretRef;
+ let created,db,http,loginSid,child,setupHttp,secretRef,certs,restoredDirectory;
+ const certHelper=fileURLToPath(new URL('../tests/fixtures/org-recovery-certs.ps1',import.meta.url));
+ const certEnv={...process.env,PSModulePath:join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','Modules')};
  try{
   const setupApp=express();setupApp.use(express.json());
   const setupToken='f'.repeat(40);
@@ -61,8 +69,27 @@ const result=await runP0Attempt({names,server,intentPath,minFreeBytes:192*1024*1
   const secretEnv={DB_PROVIDER:'mssql',INATTEND_SINGLE_SQL_IDENTITY:'1',INATTEND_SQL_SECRET_DIR_B64:getEnv('INATTEND_SQL_SECRET_DIR_B64'),INATTEND_SQL_SECRET_REF:secretRef};
   const url=await resolveSingleIdentityConnection(secretEnv);assert.ok(url);
   assert.equal((await readFile(join(temp,`${secretRef}.dpapi`))).includes(Buffer.from(url)),false);
+  certs=JSON.parse(execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-File',certHelper,'create',temp],{encoding:'utf8',env:certEnv}));
+  const store=createWindowsOrgSecretStore({directory:temp});
+  const recovery=createWindowsOrgSecretRecovery({store,recipientFingerprint:certs.recipientHash,signerFingerprint:certs.signerHash});
+  const capsule=await recovery.exportSecret(secretRef,join(temp,'recovery.cer'));
+  assert.equal(capsule.includes(Buffer.from(url)),false);
+  restoredDirectory=join(temp,'service-secrets');await mkdir(restoredDirectory);
+  const backupPath=join(temp,'service-recovery.cms'),recoveryConfig=join(temp,'service-recovery.json');
+  await writeFile(backupPath,capsule);
+  await writeFile(recoveryConfig,JSON.stringify({reference:secretRef,secretDirectory:restoredDirectory,backupPath,recipientFingerprint:certs.recipientHash,signerFingerprint:certs.signerHash}));
   db=await openDatabase({provider:'mssql',url,schemaMode:'verify',trustedTenantRouting:true,singleIdentityCompanyIds:companies});
   await assertMssqlRuntimeIdentity(db.query);
+  const reviewPool=await new mssql.ConnectionPool({server:cfg.server,database:cfg.database,user:cfg.username,password:cfg.password,options:{encrypt:true,trustServerCertificate:true}}).connect();
+  let grantReview;
+  try{
+   const visibility=await reviewPool.request().query("SELECT IS_ROLEMEMBER(N'db_owner') AS owner_role,HAS_PERMS_BY_NAME(DB_NAME(),N'DATABASE',N'VIEW DEFINITION') AS visible");
+   assert.equal(visibility.recordset[0].owner_role,1);assert.equal(visibility.recordset[0].visible,1);
+   const objects=(await reviewPool.request().query("SELECT s.name schema_name,o.name object_name FROM sys.objects o JOIN sys.schemas s ON s.schema_id=o.schema_id WHERE s.name=N'dbo' AND o.is_ms_shipped=0")).recordset;
+   const grants=(await reviewPool.request().input('principal',created.applicationLogin).query("SELECT p.class_desc,p.permission_name,p.state,OBJECT_SCHEMA_NAME(p.major_id) schema_name,OBJECT_NAME(p.major_id) object_name,c.name column_name FROM sys.database_permissions p LEFT JOIN sys.columns c ON c.object_id=p.major_id AND c.column_id=p.minor_id AND p.minor_id>0 WHERE p.grantee_principal_id=DATABASE_PRINCIPAL_ID(@principal)")).recordset;
+   const roles=(await reviewPool.request().input('principal',created.applicationLogin).query("SELECT r.name role_name FROM sys.database_role_members m JOIN sys.database_principals r ON r.principal_id=m.role_principal_id WHERE m.member_principal_id=DATABASE_PRINCIPAL_ID(@principal)")).recordset;
+   grantReview=reviewSingleIdentityGrants({plan:buildSingleIdentityGrantPlan(),objects,directGrants:grants,roles});assert.ok(grantReview.directGrants>0);
+  }finally{await reviewPool.close()}
   const permissions=await db.query("SELECT HAS_PERMS_BY_NAME(N'dbo.schema_migrations',N'OBJECT',N'UPDATE') schema_update,HAS_PERMS_BY_NAME(N'dbo.inattend_company_mapping_write',N'OBJECT',N'EXECUTE') unsafe_mapping_execute,HAS_PERMS_BY_NAME(N'dbo.audit_events',N'OBJECT',N'UPDATE') audit_update,HAS_PERMS_BY_NAME(N'dbo.integration_archive_events',N'OBJECT',N'UPDATE') archive_update,HAS_PERMS_BY_NAME(DB_NAME(),N'DATABASE',N'CREATE TABLE') create_table,HAS_PERMS_BY_NAME(DB_NAME(),N'DATABASE',N'ALTER ANY USER') alter_users,HAS_PERMS_BY_NAME(NULL,NULL,N'ALTER ANY LOGIN') alter_logins,(SELECT COUNT(*) FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id WHERE HAS_PERMS_BY_NAME(QUOTENAME(s.name)+N'.'+QUOTENAME(t.name),N'OBJECT',N'DELETE')=1) delete_tables");
   for(const name of ['schema_update','unsafe_mapping_execute','audit_update','archive_update','create_table','alter_users','alter_logins','delete_tables'])assert.equal(permissions[0][name],0,name);
   for(const table of ['device_credential_revocations','device_mapping_history','device_site_bindings','module_flag_audit','payroll_reconciliation_events','payroll_site_signoff_withdrawals','payroll_arrears_voids','shift_roster_revisions','payroll_calculation_versions','payroll_sealed_snapshots','sealed_export_runs']){
@@ -81,12 +108,14 @@ const result=await runP0Attempt({names,server,intentPath,minFreeBytes:192*1024*1
   const logout=await fetch(`${origin}/api/logout`,{method:'POST',headers:{origin,cookie}});assert.equal(logout.status,204);
   assert.equal((await fetch(`${origin}/api/session/bootstrap`,{headers:{cookie}})).status,401);
   const probe=createServer();await new Promise((resolve,reject)=>probe.once('error',reject).listen(0,'127.0.0.1',resolve));const port=probe.address().port;await new Promise(resolve=>probe.close(resolve));
-  const env={...process.env,...secretEnv,NODE_ENV:'production',DATABASE_URL:'',INATTEND_SERVICE_HOST:'1',INATTEND_TRUSTED_TENANT_ROUTING:'1',INATTEND_SINGLE_SQL_COMPANIES:JSON.stringify(companies),INATTEND_BOOTSTRAP_DATABASE_URL:'',INATTEND_COMPANY_DB_URLS:'',INATTEND_MSSQL_SINGLE_ORG:'',INATTEND_SECRET_KEY:'a'.repeat(64),PORT:String(port),HOST:'127.0.0.1'};
+  const env={...process.env,...secretEnv,NODE_ENV:'production',DATABASE_URL:'',INATTEND_SERVICE_HOST:'1',INATTEND_SQL_SECRET_DIR_B64:Buffer.from(restoredDirectory).toString('base64'),INATTEND_SQL_RECOVERY_CONFIG:recoveryConfig,INATTEND_TRUSTED_TENANT_ROUTING:'1',INATTEND_SINGLE_SQL_COMPANIES:JSON.stringify(companies),INATTEND_BOOTSTRAP_DATABASE_URL:'',INATTEND_COMPANY_DB_URLS:'',INATTEND_MSSQL_SINGLE_ORG:'',INATTEND_SECRET_KEY:'a'.repeat(64),PORT:String(port),HOST:'127.0.0.1'};
   child=spawn(process.execPath,['scripts/start-prod.mjs'],{cwd:process.cwd(),env,windowsHide:true,stdio:['pipe','pipe','pipe']});
   let output='';child.stdout.on('data',chunk=>{output+=chunk.toString()});child.stderr.on('data',chunk=>{output+=chunk.toString()});
   const target=`http://127.0.0.1:${port}`,deadline=Date.now()+20000;let ready=false;
   while(Date.now()<deadline&&child.exitCode===null){try{const r=await fetch(`${target}/api/status`);if(r.ok){ready=true;break}}catch{}await new Promise(resolve=>setTimeout(resolve,200))}
   if(!ready)throw new Error(`Production entry point did not start: ${output.slice(-800)}`);
+  assert.equal(await resolveSingleIdentityConnection(env),url);
+  assert.equal((await readFile(join(restoredDirectory,`${secretRef}.dpapi`))).includes(Buffer.from(url)),false);
   const prodLogin=await fetch(`${target}/api/login`,{method:'POST',headers:{'content-type':'application/json',origin:target},body:JSON.stringify({username:admin.username,password:admin.password})});assert.equal(prodLogin.status,200);
   const prodUser=await prodLogin.json();assert.ok(prodUser.user?.id);
   const prodCookie=prodLogin.headers.get('set-cookie').split(';')[0];
@@ -114,6 +143,13 @@ const result=await runP0Attempt({names,server,intentPath,minFreeBytes:192*1024*1
     INSERT INTO dbo.offboarding_cases(id,company_id,employee_id,resignation_date,last_working_day,created_by,created_at,updated_at) VALUES(@case,@company,@employee,N'2020-01-01',N'2020-01-31',@actor,@now,@now);`);
    const targetLogin=await fetch(`${target}/api/login`,{method:'POST',headers:{'content-type':'application/json',origin:target},body:JSON.stringify({username:'offboard_fixture',password:'Fixture-Password#849'})});assert.equal(targetLogin.status,200);
    const targetCookie=targetLogin.headers.get('set-cookie').split(';')[0];
+   const jsonPost=(path,cookie,body)=>fetch(`${target}${path}`,{method:'POST',headers:{'content-type':'application/json',origin:target,cookie},body:JSON.stringify(body)});
+   const enroll=async()=>{const setup=await jsonPost('/api/self/mfa/setup',targetCookie,{});if(setup.status!==200)throw new Error(`MFA setup returned HTTP ${setup.status}`);const secret=(await setup.json()).secret;assert.equal((await jsonPost('/api/self/mfa/enable',targetCookie,{code:generateTotp(secret)})).status,200);return secret};
+   const mfaSecret=await enroll();
+   const disable=await jsonPost('/api/self/mfa/disable',targetCookie,{currentPassword:'Fixture-Password#849',code:generateTotp(mfaSecret)});assert.equal(disable.status,204);
+   let mfaState=await seed.request().input('user',targetUser).query('SELECT enabled,secret_base32 FROM dbo.user_mfa WHERE user_id=@user');assert.equal(mfaState.recordset[0].enabled,0);assert.equal(mfaState.recordset[0].secret_base32,'');
+   await enroll();const reset=await jsonPost(`/api/security/users/${targetUser}/mfa-reset`,prodCookie,{reason:'Fixture MFA recovery'});assert.equal(reset.status,204);
+   mfaState=await seed.request().input('user',targetUser).query('SELECT enabled,secret_base32 FROM dbo.user_mfa WHERE user_id=@user');assert.equal(mfaState.recordset[0].enabled,0);assert.equal(mfaState.recordset[0].secret_base32,'');
    const managerRevoke=await fetch(`${target}/api/access/manager-revoke`,{method:'POST',headers:{'content-type':'application/json',origin:target,cookie:prodCookie},body:JSON.stringify({userId:targetUser})});
    if(managerRevoke.status!==204)throw new Error(`Manager revocation returned HTTP ${managerRevoke.status}: ${(await managerRevoke.text()).slice(0,250)}`);
    const managerCount=await seed.request().input('user',targetUser).input('company',companies[0]).query("SELECT (SELECT COUNT(*) FROM dbo.role_assignments WHERE user_id=@user AND company_id=@company AND role=N'manager')+(SELECT COUNT(*) FROM dbo.user_role_grants WHERE user_id=@user AND company_id=@company AND role=N'manager') AS n");assert.equal(managerCount.recordset[0].n,0);
@@ -136,12 +172,13 @@ const result=await runP0Attempt({names,server,intentPath,minFreeBytes:192*1024*1
   const revoked=await fetch(`${target}/api/devices/${deviceId}/credential/revoke`,{method:'POST',headers:{'content-type':'application/json',origin:target,cookie:prodCookie},body:JSON.stringify({reason:'Fixture revocation'})});assert.equal(revoked.status,204);assert.equal((await heartbeat(secondToken)).status,401);
   const devices=await fetch(`${target}/api/devices`,{headers:{cookie:prodCookie}});assert.equal(Number((await devices.json()).find(d=>d.id===deviceId).has_credential),0);
   const reissued=await issue();assert.equal(reissued.status,201);assert.equal((await heartbeat((await reissued.json()).token)).status,200);
-  return {installerCreatedAndMigratedDatabase:realCreate,installerSavedSingleIdentity:true,dpapiProtectedConnection:true,freshAdministratorCreated:true,oneApplicationLoginCreated:true,runtimeIsRestricted:true,noDirectDeleteOrSchemaWrite:true,schemaVerified:true,productionStartupStateVerified:true,administratorSignedIn:true,authenticatedSessionLoaded:true,logoutAndOtherSessionsRevoked:true,roleRevokedAndLastAdminProtected:true,managerRoleRevoked:true,productionEntryPointSignedIn:true,companyEnrolledAndSwitched:true,deviceCredentialsRotatedAndRevoked:true,offboardingRevokedAccess:true};
+  return {installerCreatedAndMigratedDatabase:realCreate,installerSavedSingleIdentity:true,dpapiProtectedConnection:true,localServiceStartupRecoveredCredential:true,freshAdministratorCreated:true,oneApplicationLoginCreated:true,runtimeIsRestricted:true,directGrantsMatchedPlan:grantReview.directGrants,noDirectDeleteOrSchemaWrite:true,schemaVerified:true,productionStartupStateVerified:true,administratorSignedIn:true,authenticatedSessionLoaded:true,logoutAndOtherSessionsRevoked:true,roleRevokedAndLastAdminProtected:true,managerRoleRevoked:true,mfaDisableAndReset:true,productionEntryPointSignedIn:true,companyEnrolledAndSwitched:true,deviceCredentialsRotatedAndRevoked:true,offboardingRevokedAccess:true};
  }finally{
   if(child&&child.exitCode===null){child.kill();await once(child,'exit').catch(()=>{})}
   if(http)await new Promise(resolve=>http.close(resolve));
   if(setupHttp)await new Promise(resolve=>setupHttp.close(resolve));
   if(db)await db.close();
+  if(certs)execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-File',certHelper,'cleanup',temp,certs.signerThumb,certs.recipientThumb],{stdio:'ignore',env:certEnv});
   if(realCreate){
    await runLocalP0Sqlcmd(`${guard} IF DB_ID(N'${freshDatabase}') IS NOT NULL BEGIN
     IF NOT EXISTS(SELECT 1 FROM sys.databases WHERE name=N'${freshDatabase}' AND database_id>4 AND owner_sid=SUSER_SID(N'${names.migration}') AND create_date>=DATEADD(minute,-30,GETDATE())) THROW 51000,'Fresh database ownership could not be verified',1;
@@ -155,7 +192,8 @@ const result=await runP0Attempt({names,server,intentPath,minFreeBytes:192*1024*1
    await runLocalP0Sqlcmd(`${guard} IF SUSER_SID(N'${created.applicationLogin}')<>CONVERT(varbinary(85),'${loginSid}',1) THROW 51000,'Fixture login identity changed',1; DROP LOGIN [${created.applicationLogin}]; IF SUSER_ID(N'${created.applicationLogin}') IS NOT NULL THROW 51000,'Fixture login remains',1;`);
   }
   const protectedFiles=(await readdir(temp)).filter(file=>/^sql-app-[a-f0-9]{32}\.dpapi$/.test(file)).map(file=>join(temp,file));
-  for(const file of [envPath,join(temp,'state.json'),...protectedFiles])await unlink(file).catch(error=>{if(error.code!=='ENOENT')throw error});
+  if(restoredDirectory){if(secretRef)await unlink(join(restoredDirectory,`${secretRef}.dpapi`)).catch(error=>{if(error.code!=='ENOENT')throw error});await rmdir(restoredDirectory)}
+  for(const file of [envPath,join(temp,'state.json'),join(temp,'recovery.cer'),join(temp,'synthetic-recovery.pfx'),join(temp,'service-recovery.cms'),join(temp,'service-recovery.json'),...protectedFiles])await unlink(file).catch(error=>{if(error.code!=='ENOENT')throw error});
   await rmdir(temp);
  }
 }});
