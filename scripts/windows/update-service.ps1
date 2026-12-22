@@ -1,11 +1,26 @@
 # Run from an extracted, trusted release, never the live scripts directory.
 [CmdletBinding()]
 param([ValidateSet('Check','Upgrade','Rollback')][string]$Mode='Check',
-      [ValidatePattern('^[0-9a-f]{32}$')][string]$Snapshot)
+      [ValidatePattern('^[0-9a-f]{32}$')][string]$Snapshot,
+      [ValidateSet('InAttend','InAttendProduction')][string]$Database='InAttend')
 $ErrorActionPreference='Stop'
 $root=Join-Path $env:ProgramFiles 'InAttend'
 $release=(Resolve-Path "$PSScriptRoot\..\..").Path
 $history=Join-Path $root 'versions'
+# The first production build used an explicitly targeted monitor. New releases
+# store just the database name alongside it, readable by the scheduled task.
+$marker=Join-Path $root 'scripts\windows\monitor.database'
+$installedMonitor=Join-Path $root 'scripts\windows\monitor.ps1'
+if(Test-Path -LiteralPath $marker){
+  $installed=([IO.File]::ReadAllText($marker)).Trim()
+}elseif([IO.File]::ReadAllText($installedMonitor).Contains('-d InAttendProduction ')){
+  $installed='InAttendProduction'
+}else{
+  $installed='InAttend'
+}
+if($installed -cnotin @('InAttend','InAttendProduction')){throw 'Unexpected installed monitor target'}
+if(!$PSBoundParameters.ContainsKey('Database')){$Database=$installed}
+if($Database -cne $installed){throw 'The requested database differs from the installed monitor target.'}
 $parts='dist','server','shared','scripts'
 if($release.StartsWith("$root\",[StringComparison]::OrdinalIgnoreCase) -or $release -eq $root){throw 'Use an extracted release outside the installed tree.'}
 if(($Mode -eq 'Rollback') -ne [bool]$Snapshot){throw 'Specify -Snapshot only for rollback.'}
@@ -38,7 +53,7 @@ function Confirm-InAttendRunning {
     try{if((Invoke-RestMethod 'http://127.0.0.1:3000/api/health' -TimeoutSec 2 -MaximumRedirection 0).ok){break}}catch{}
   }
   if($i -eq 30){throw 'Startup timeout'}
-  & node.exe "$release\scripts\mssql\check-local.mjs"
+  & node.exe "$release\scripts\mssql\check-local.mjs" $Database
   if($LASTEXITCODE){throw 'Schema or API validation failed'}
   if(Test-Path "$root\lan-private"){
     & node.exe "$release\scripts\windows\check-lan.mjs" "$root\InAttend-LAN.cer" --allow-renewal-window
@@ -50,6 +65,14 @@ try{
   if($Mode -ne 'Check'){
     if(!([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Elevation required'}
     $lock=[IO.File]::Open("$root\update.lock",'OpenOrCreate','ReadWrite','None')
+    # The office service reads this protected file. Never print connection details.
+    try {
+      $lines=@([IO.File]::ReadAllLines("$root\.env.mssql") | Where-Object {$_ -match '^\s*DATABASE_URL\s*='})
+      if($lines.Count -ne 1){throw 'Ambiguous configuration'}
+      $value=($lines[0] -split '=',2)[1].Trim().Trim([char]39,[char]34)
+      $connection=[System.Data.SqlClient.SqlConnectionStringBuilder]::new($value)
+      if($connection.InitialCatalog -cne $Database -or $connection.DataSource -notin @('127.0.0.1,1433','localhost','localhost,1433','127.0.0.1')){throw 'Target mismatch'}
+    } catch {throw 'Cannot confirm the selected local database against the service configuration. No files changed.'}
   }
   $boundary=Get-InAttendBoundary $root
   $source=$release
@@ -68,9 +91,15 @@ try{
   $failed="$history\failed-$id"
   foreach($path in $stage,$old){New-Item -ItemType Directory -Path $path -Force | Out-Null}
   foreach($part in $parts){Copy-Item -LiteralPath "$source\$part" -Destination $stage -Recurse -Force}
+  $monitor=Join-Path $stage 'scripts\windows\monitor.ps1'
+  if([IO.File]::ReadAllText($monitor).Contains('monitor.database')){
+    [IO.File]::WriteAllText("$stage\scripts\windows\monitor.database",$Database)
+  }elseif($Database -eq 'InAttendProduction' -and !([IO.File]::ReadAllText($monitor).Contains('-d InAttendProduction '))){
+    throw 'Snapshot monitor does not support the production database.'
+  }
   Confirm-InAttendTree $stage
   if($Mode -eq 'Upgrade'){
-    & powershell.exe -NoProfile -File "$release\scripts\mssql\backup-database.ps1" -Database InAttend -CopyOnly
+    & powershell.exe -NoProfile -File "$release\scripts\mssql\backup-database.ps1" -Database $Database -CopyOnly
     if($LASTEXITCODE){throw 'Verified backup required'}
   }
   Write-Output "Previous application snapshot $id"

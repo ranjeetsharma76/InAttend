@@ -1,5 +1,12 @@
-param([switch]$RequireService,[switch]$EventLog,[switch]$TestFailure,[switch]$RequireOffsite)
+param([switch]$RequireService,[switch]$EventLog,[switch]$TestFailure,[switch]$RequireOffsite,[ValidateSet('InAttend','InAttendProduction')][string]$Database)
 $ErrorActionPreference='Stop'
+$marker=Join-Path $PSScriptRoot 'monitor.database'
+if(Test-Path -LiteralPath $marker){
+  $installed=([IO.File]::ReadAllText($marker)).Trim()
+  if($installed -cnotin @('InAttend','InAttendProduction') -or ($Database -and $Database -ne $installed)){throw 'Monitor target mismatch'}
+  $Database=$installed
+}
+if(!$Database){$Database='InAttend'}
 $issues=@()
 $timer=[Diagnostics.Stopwatch]::StartNew()
 try {
@@ -54,7 +61,8 @@ WHERE NOT EXISTS(SELECT 1 FROM msdb.dbo.backupset WHERE database_name=N'InAttend
  AND is_copy_only=0 AND has_backup_checksums=1 AND is_damaged=0 AND backup_finish_date>=DATEADD(minute,-b.minutes,GETDATE()));
 '@
 try {
-  $result=& sqlcmd -S localhost -d InAttend -E -C -x -b -W -h -1 -l 5 -t 10 -Q "DECLARE @requireOffsite bit=$offsite; $sql"
+  $sql=$sql.Replace('InAttend',$Database)
+  $result=& sqlcmd -S localhost -d $Database -E -C -x -b -W -h -1 -l 5 -t 10 -Q "DECLARE @requireOffsite bit=$offsite; $sql"
   if($LASTEXITCODE){throw 'SQL check failed'}
   $issues+=@($result | Where-Object {$_ -match '^(Check job|Stale backup)'})
 } catch {$issues+='SQL monitoring unavailable'}

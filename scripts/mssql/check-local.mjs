@@ -4,6 +4,9 @@ import {inspectMssqlSchemaHealth} from '../verify-mssql-schema-health.mjs'
 import assert from 'node:assert/strict'
 import {migrations} from '../../server/database.js'
 
+const database=process.argv[2]??'InAttend'
+assert.ok(['InAttend','InAttendProduction'].includes(database),'Unrecognized InAttend database')
+console.log('Checking',database)
 async function query(sql, params=[]) {
   let index=0
   const statement=sql.replace(/\?/g,()=>{
@@ -13,13 +16,13 @@ async function query(sql, params=[]) {
   })
   assert.equal(index,params.length)
   const output=execFileSync('sqlcmd',[
-    '-S','localhost','-E','-C','-b','-x','-d','InAttend','-y','0','-w','65535',
+    '-S','localhost','-E','-C','-b','-x','-d',database,'-y','0','-w','65535',
     '-Q','SET NOCOUNT ON; SELECT ('+statement+' FOR JSON PATH) AS result'
   ],{encoding:'utf8',windowsHide:true})
   return output.trim()==='NULL' ? [] : JSON.parse(output.trim())
 }
 
-const [db]=await query("SELECT compatibility_level AS level FROM sys.databases WHERE name=DB_NAME() AND name=N'InAttend'")
+const [db]=await query("SELECT compatibility_level AS level FROM sys.databases WHERE name=DB_NAME() AND name=?",[database])
 assert.equal(db?.level,160)
 const ledger=await query('SELECT version,name FROM dbo.schema_migrations ORDER BY version')
 assert.deepEqual(ledger,migrations.map(({version,name})=>({version,name})).sort((a,b)=>a.version-b.version),'Migration ledger does not match release')

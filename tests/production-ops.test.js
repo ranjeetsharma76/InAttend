@@ -1,0 +1,36 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {spawnSync} from 'node:child_process'
+import {readFileSync} from 'node:fs'
+
+const windows={skip:process.platform!=='win32'}
+function ps(...args){
+  const p=spawnSync('powershell.exe',['-NoProfile','-NonInteractive',...args],{encoding:'utf8',windowsHide:true,timeout:20000})
+  if(p.error)throw p.error
+  return {code:p.status,text:p.stdout+p.stderr}
+}
+
+test('production recovery refuses demo workflows before opening SQL',windows,()=>{
+  for(const [script,flag] of [['test-recovery','-QuarterDemo'],['test-recovery','-CheckDemoPayroll'],['test-recovery','-Rehearse115'],['test-agent-backup','-CheckDemoPayroll']]){
+    const r=ps('-File','scripts/mssql/'+script+'.ps1','-Database','InAttendProduction',flag)
+    assert.notEqual(r.code,0)
+    assert.match(r.text,/demo fixtures/i)
+    assert.doesNotMatch(r.text,/Recovery target/)
+  }
+})
+
+test('production and demo backup names cannot be crossed',windows,()=>{
+  for(const db of ['InAttend','InAttendProduction']){
+    const wrong=db==='InAttend'?'InAttendProduction':'InAttend'
+    const result=ps('-File','scripts/mssql/test-recovery.ps1','-Database',db,'-BackupName',wrong+'_inattend_managed_20261010_100000_'+'a'.repeat(32)+'.bak')
+    assert.notEqual(result.code,0)
+    assert.match(result.text,/Expected a managed/)
+  }
+})
+
+test('Windows deployment and recovery scripts parse without executing them',windows,()=>{
+  const paths=['mssql/production-backups','mssql/test-recovery','mssql/configure-retention','mssql/test-agent-backup','windows/monitor','windows/update-service']
+  for(const path of paths)assert.ok(readFileSync('scripts/'+path+'.ps1','utf8').length)
+  const check=ps('-Command',"$ErrorActionPreference='Stop';foreach($f in @("+paths.map(p=>"'scripts/"+p+".ps1'").join(',')+")){[void][scriptblock]::Create((Get-Content $f -Raw))}")
+  assert.equal(check.code,0,check.text)
+})

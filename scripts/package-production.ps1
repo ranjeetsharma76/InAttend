@@ -9,7 +9,7 @@ if(!$SkipBuild){
 if(!(Test-Path dist/index.html)){throw 'Missing compiled UI'}
 [IO.Directory]::CreateDirectory((Join-Path $PWD '.data')) | Out-Null
 $dir=New-Item -ItemType Directory -Path (Join-Path '.data' ('release-'+[guid]::NewGuid().ToString('N')))
-$files=@('dist','package.json','package-lock.json','docs/DEPLOY.md','scripts/start-prod.mjs',
+$files=@('dist','package.json','package-lock.json','docs/DEPLOY.md','docs/P28.md','docs/P28-STATUTORY.md','scripts/mssql/production-backups.ps1','scripts/start-prod.mjs',
   'scripts/mssql/install-agent.sql','scripts/mssql/test-recovery.ps1','scripts/mssql/check-local.mjs',
   'scripts/mssql/test-agent-backup.ps1','scripts/windows/health-mail.mjs','docs/P18.md',
   'scripts/verify-mssql-schema-health.mjs','scripts/rest-gateway.mjs',
