@@ -11,7 +11,7 @@ type Item={id:string;display_name:string;source_period:string;target_period:stri
 export function PayrollArrears({draftId,period,state,versionId}:{draftId:string;period:string;state:string;versionId:string}){
   const {can}=useApp();
   const list=useData(()=>api<Item[]>(`/payroll/drafts/${draftId}/arrears`),[draftId]);
-  const drafts=useData(()=>api<Draft[]>('/payroll/drafts'),[]);
+  const drafts=useData(()=>api<Draft[]>('/payroll/drafts?arrearsTarget=1'),[draftId,state]);
   const [open,setOpen]=useState(false);
   const [selected,setSelected]=useState<Item|null>(null);
   const [reason,setReason]=useState('');
@@ -66,7 +66,7 @@ export function PayrollArrears({draftId,period,state,versionId}:{draftId:string;
       wide
       onClose={()=>setOpen(false)}
       title="Submit arrears adjustment"
-      sub="Carries a payable-day or overtime correction from this sealed month into a later payroll month."
+      sub="Carries a payable-day or overtime correction from this sealed month into a later open period. Sync attendance in the target draft after approval or voiding."
       footer={<>
         <button type="button" className="button" onClick={()=>setOpen(false)}>Cancel</button>
         <button className="button primary" form="arrears-form" disabled={busy}>{busy?'Submitting…':'Submit for review'}</button>

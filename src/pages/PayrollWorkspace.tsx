@@ -292,6 +292,7 @@ function PeriodDetailView({period,step,onStep,onBack,onRefreshOverview}:{
   const [busy,setBusy]=useState(false);
 
   const currentState=recon.data?.state||period.state;
+  const reopening=currentState==='Closing'||currentState==='Sealed';
   const latestVersionId=recon.data?.versions?.[0]?.id||'';
   const allEmployees=breakdown.data?.employees||[];
   const availableSites=useMemo(()=>{
@@ -314,13 +315,13 @@ function PeriodDetailView({period,step,onStep,onBack,onRefreshOverview}:{
   const empPg=usePaged(empRows,pageSize);
 
   function dlFilteredBreakdownCsv(){
-    const headers=['Employee Code','Employee Name','Site','Calendar Days','Rostered Shifts','Punches','Unpaid Leave (LOP)','Confirmed Absences','Approved OT (Hours)','Arrears Days','Encashment Days','Payable Days'];
+    const headers=['Employee Code','Employee Name','Site','Calendar Days','Rostered Shifts','Punches','Unpaid Leave (LOP)','Confirmed Absences','Approved OT (Hours)','Arrears Days','Arrears OT (Minutes)','Encashment Days','Payable Days'];
     const lines=[
       headers.map(csvSafe).join(','),
       ...empRows.map(r=>[
         r.employeeNumber,r.displayName,r.siteName,r.calendarDays,r.rosteredShifts,r.punchCount,
         r.unpaidLeaveDays,r.confirmedAbsenceDays,(r.approvedOvertimeMinutes/60).toFixed(2),
-        r.arrearsPayableDays,r.encashmentDays,r.payableDays
+        r.arrearsPayableDays,r.arrearsOvertimeMinutes,r.encashmentDays,r.payableDays
       ].map(csvSafe).join(','))
     ];
     const suffix=siteFilter?`-${siteFilter.toLowerCase().replace(/[^a-z0-9]+/g,'-')}`:'';
@@ -529,8 +530,8 @@ function PeriodDetailView({period,step,onStep,onBack,onRefreshOverview}:{
           {can('payroll.close')&&<div className="form-section" style={{marginBottom:0}}>
             <h4>Workflow state transition</h4>
             <form className="roster-form" style={{padding:0}} onSubmit={transitionState}>
-              <label>Reason type<select name="code" defaultValue="review"><option value="review">Ready for review</option><option value="correction">Correction needed</option><option value="other">Other</option></select></label>
-              <label>Audit note<input name="reason" required maxLength={500} placeholder={currentState==='Closing'?'Reopening to fix attendance':'Moving period to closing review'}/></label>
+              <label>Reason type<select key={currentState} name="code" defaultValue={reopening?'correction':'review'}>{!reopening&&<option value="review">Ready for review</option>}<option value="correction">Correction needed</option><option value="other">Other</option></select></label>
+              <label>Audit note<input name="reason" required maxLength={500} placeholder={reopening?'Reopening to fix attendance':'Moving period to closing review'}/></label>
               <button className="button" disabled={busy}>{currentState==='Sealed'?'Reopen sealed month':currentState==='Closing'?'Reopen to Draft':'Start Closing'}</button>
             </form>
           </div>}
@@ -578,7 +579,7 @@ function PeriodDetailView({period,step,onStep,onBack,onRefreshOverview}:{
                 {id:'unpaid',label:'LOP days',minWidth:95,sortBy:r=>r.unpaidLeaveDays,render:r=><span className="mono">{r.unpaidLeaveDays}</span>},
                 {id:'abs',label:'Absences',minWidth:95,sortBy:r=>r.confirmedAbsenceDays,render:r=><span className={`mono ${r.confirmedAbsenceDays?'tone-warn':''}`}>{r.confirmedAbsenceDays}</span>},
                 {id:'ot',label:'Approved OT',minWidth:110,sortBy:r=>r.approvedOvertimeMinutes,render:r=><span className="mono">{(r.approvedOvertimeMinutes/60).toFixed(1)} h</span>},
-                {id:'arr',label:'Arrears',minWidth:90,sortBy:r=>r.arrearsPayableDays,render:r=><span className="mono">{r.arrearsPayableDays} d</span>},
+                {id:'arr',label:'Arrears',minWidth:90,sortBy:r=>r.arrearsPayableDays,render:r=><span className="mono">{r.arrearsPayableDays} d · {r.arrearsOvertimeMinutes} min</span>},
                 {id:'enc',label:'Encash',minWidth:90,sortBy:r=>r.encashmentDays,render:r=><span className="mono">{r.encashmentDays} d</span>},
                 {id:'pay',label:'Payable days',sticky:'right',width:130,sortBy:r=>r.payableDays,render:r=><strong className="mono tone-ok">{r.payableDays} / {r.calendarDays}</strong>}
               ]}

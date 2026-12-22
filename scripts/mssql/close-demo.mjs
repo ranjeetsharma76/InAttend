@@ -81,8 +81,16 @@ async function login(username){
   assert.equal((await call('me')).company.name,'InAttend Demo')
   return call
 }
-try{
+async function run(){
   const admin=await login('localadmin'),reviewer=await login('p8review')
+  const corrections=process.argv.includes('--corrections')
+  let sessions
+  if(corrections){
+    browser??=await chromium.launch({channel:'chrome'})
+    const {exerciseCorrections}=await import('./corrections-demo.mjs')
+    sessions=await exerciseCorrections({admin,reviewer,openPage,button,failures})
+    assert.deepEqual(failures,[])
+  }
   const sites=await admin('org/sites'),users=await admin('access/assignments')
   const templates=await admin('salary/templates'),masters=await admin('shifts/masters')
   const staff=await admin('employees')
@@ -136,7 +144,7 @@ try{
     assert.equal(row.evidenceIssues,0)
   }
   await admin(draft+'/seal',seal,403)
-  browser=await chromium.launch({channel:'chrome'})
+  browser??=await chromium.launch({channel:'chrome'})
   for(const entry of operators){
     const {operator,siteId,employeeNumber,username}=entry
     const other=operators.find(s=>s.siteId!==siteId)
@@ -186,14 +194,42 @@ try{
     await site.getByText(employeeNumber,{exact:true}).first().waitFor()
     await site.close()
   }
-  const page=await openPage('p8review','hr/payroll')
+  const page=sessions?.checker??await openPage('p8review','hr/payroll')
+  if(sessions){
+    await page.reload()
+    await page.getByRole('tab',{name:'Pay Runs & Payslips'}).click()
+  }
   await page.locator('tr').filter({hasText:'October 2026'}).getByRole('button',{name:'Open pay run'}).click()
   await button(page,'Approve pay run').click()
+  if(corrections){
+    await button(page,'Reopen draft').click()
+    await page.getByText(/Pay run reopened to Draft/).waitFor()
+    const reopened=await admin(path)
+    assert.equal(reopened.run.status,'Draft')
+    assert.ok(reopened.payslips.every(p=>p.status==='Draft'))
+    const preparer=sessions.maker
+    await preparer.reload()
+    await preparer.getByRole('tab',{name:'Pay Runs & Payslips'}).click()
+    await button(preparer.locator('tr').filter({hasText:'October 2026'}),'Open pay run').click()
+    await button(preparer.locator('tr').filter({hasText:operators[0].employeeNumber}),'Adjust').click()
+    await preparer.getByLabel(/Expense reimbursement/).fill('100')
+    await preparer.getByLabel(/Adjustment note/).fill('P21 omitted travel expense')
+    await button(preparer,'Save adjustments').click()
+    await preparer.getByText(/Updated payslip adjustments/).waitFor()
+    operators[0].net+=100
+    assert.equal((await reviewer(path)).run.total_net_pay,102500)
+    await preparer.close()
+    await page.reload()
+    await button(page.locator('tr').filter({hasText:'October 2026'}),'Open pay run').click()
+    await button(page,'Approve pay run').click()
+    console.log('Reopened approved October run, corrected reimbursement and requested re-approval')
+  }
   await button(page,'Publish payslips').click()
   await page.getByText(/Locked · Published/).first().waitFor()
   const result=await admin(path)
   assert.equal(result.run.status,'Published')
-  assert.equal(result.run.total_net_pay,102400)
+  assert.equal(result.run.total_net_pay,corrections?102500:102400)
+  await admin(path+'/status',{status:'Draft'},409)
   assert.ok(result.payslips.every(p=>p.status==='Published'&&p.payableDays===31))
   for(const {employeeNumber,recipient,net} of operators){
     const employee=await openPage(recipient,'my/payslips')
@@ -208,5 +244,6 @@ try{
     console.log(employeeNumber,'retrieved October payslip',net)
   }
   assert.deepEqual(failures,[])
-  console.log('Two site sign-offs, independent seal and publication passed. Two payslips, INR 102400.')
-}finally{try{await browser?.close()}finally{await stop()}}
+  console.log('Two site sign-offs, independent seal and publication passed. Two payslips, INR',result.run.total_net_pay)
+}
+try{await run()}finally{try{await browser?.close()}finally{await stop()}}

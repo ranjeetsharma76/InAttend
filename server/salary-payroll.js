@@ -1,3 +1,4 @@
+import {arrearsByEmployee} from './approved-arrears.js';
 import {requestScopedDb} from './db-scoped-view.js';
 import {loadPayrollStateRules,welfareForSite} from './payroll-state-rules.js';
 import {neutralizeCsvCell as csvCell} from '../shared/imports/csvUtils.js';
@@ -297,6 +298,7 @@ export function computePayslipValues({
   approvedOvertimeMinutes = 0,
   overtimeTiers = null,
   arrearsDays = 0,
+  arrearsOvertimeMinutes = 0,
   encashmentDays = 0,
   bonusAmount = 0,
   reimbursementAmount = 0,
@@ -422,13 +424,23 @@ export function computePayslipValues({
     }
   }
 
-  const arrearsPay = arrearsDays > 0 ? productDivExact([arrearsDays, fixedGross], calDays, 0) : 0;
-  if (arrearsPay > 0) {
+  const arrearsPay = Number(arrearsDays) !== 0 ? productDivExact([arrearsDays, fixedGross], calDays, 0) : 0;
+  if (Number(arrearsDays) !== 0) {
     earnings.push({
       code: 'ARREARS',
-      name: `Attendance Arrears (${arrearsDays} day${arrearsDays === 1 ? '' : 's'})`,
+      name: `Attendance Arrears (${arrearsDays} day${Math.abs(arrearsDays) === 1 ? '' : 's'})`,
       fixedAmount: 0,
       amount: arrearsPay,
+    });
+  }
+
+  // Price signed corrections at the target period rate, outside current OT tiers.
+  const minutes = Number(arrearsOvertimeMinutes);
+  const overtimeArrears = minutes ? productDivExact([minutes, fixedGross, defaultOtMultiplier], calDays * 8 * 60, 0) : 0;
+  if (minutes) {
+    earnings.push({
+      code: 'OT_ARREARS', minutes, fixedAmount: 0, amount: overtimeArrears,
+      name: `Overtime arrears (${minutes} min @ ${defaultOtMultiplier}×)`,
     });
   }
 
@@ -628,7 +640,7 @@ export function computePayslipValues({
     grossEarnings,
     overtimePay,
     encashmentPay,
-    arrearsPay: addExact([arrearsPay, Math.max(0, retroArrears)]),
+    arrearsPay: addExact([arrearsPay, overtimeArrears, Math.max(0, retroArrears)]),
     shiftAllowancePay: shiftAlw,
     shiftAllowanceDays: Number(shiftAllowanceDays) || 0,
     totalEarnings,
@@ -651,7 +663,7 @@ export async function ensureDefaultSalaryComponents(q, companyId) {
   }
 }
 
-async function fetchEmployeeAttendanceMetrics(q, companyId, employeeId, period, draftId, defaultOtMultiplier = 1.5) {
+async function fetchEmployeeAttendanceMetrics(q, companyId, employeeId, period, defaultOtMultiplier = 1.5) {
   const start = period + '-01';
   const next = new Date(Date.UTC(Number(period.slice(0, 4)), Number(period.slice(5, 7)), 1)).toISOString().slice(0, 10);
   const calendarDays = Math.round((Date.parse(next + 'T00:00:00Z') - Date.parse(start + 'T00:00:00Z')) / 86400000);
@@ -660,9 +672,6 @@ async function fetchEmployeeAttendanceMetrics(q, companyId, employeeId, period, 
   const otReqRows = await q("SELECT r.shift_date, o.requested_minutes FROM overtime_requests o JOIN active_shift_rosters r ON r.id=o.roster_id WHERE o.company_id=? AND o.employee_id=? AND o.status='Approved' AND r.shift_date>=? AND r.shift_date<?", [companyId, employeeId, start, next]);
   const otApprovalRows = await q("SELECT work_date, approved_ot_minutes, multiplier FROM overtime_approvals WHERE company_id=? AND employee_id=? AND status='Approved' AND work_date>=? AND work_date<?", [companyId, employeeId, start, next]);
   const holidayRows = await q('SELECT holiday_date FROM leave_holidays WHERE company_id=? AND holiday_date>=? AND holiday_date<?', [companyId, start, next]);
-  const arrears = draftId
-    ? await q("SELECT COALESCE(SUM(a.payable_day_delta),0) AS days FROM payroll_arrears a WHERE a.company_id=? AND a.target_draft_id=? AND a.employee_id=? AND a.status='Approved' AND NOT EXISTS (SELECT 1 FROM payroll_arrears_voids v WHERE v.arrears_id=a.id)", [companyId, draftId, employeeId])
-    : [{ days: 0 }];
   const encash = await q("SELECT COALESCE(SUM(days),0) AS n FROM leave_encashment_requests WHERE company_id=? AND employee_id=? AND period=? AND status='Approved'", [companyId, employeeId, period]);
 
   const holidayDates = new Set(holidayRows.map((h) => h.holiday_date));
@@ -699,7 +708,6 @@ async function fetchEmployeeAttendanceMetrics(q, companyId, employeeId, period, 
     confirmedAbsenceDays: round2(Number(absences[0].n)),
     approvedOvertimeMinutes,
     overtimeTiers,
-    arrearsDays: Number(arrears[0].days),
     encashmentDays: Number(encash[0].n),
   };
 }
@@ -1266,6 +1274,9 @@ export function registerSalaryPayroll(app, { db, auth, can, wrap, audit }) {
   }
 
   async function buildRunPayslips(q, { companyId, runId, period, draftId, statutoryMode, preserveAdjustments = false }) {
+    const blockers = [];
+    const arrears = await arrearsByEmployee(q, companyId, draftId, blockers);
+    if (blockers.length) throw fail(blockers[0], 409);
     const start = period + '-01';
     const next = new Date(Date.UTC(Number(period.slice(0, 4)), Number(period.slice(5, 7)), 1)).toISOString().slice(0, 10);
     const now = new Date().toISOString();
@@ -1325,7 +1336,7 @@ export function registerSalaryPayroll(app, { db, auth, can, wrap, audit }) {
         continue;
       }
 
-      const att = await fetchEmployeeAttendanceMetrics(q, companyId, emp.id, period, draftId, Number(structure.ot_multiplier) || 1.5);
+      const att = await fetchEmployeeAttendanceMetrics(q, companyId, emp.id, period, Number(structure.ot_multiplier) || 1.5);
       const taxCtx = await loadEmployeeTaxContext(q, companyId, emp.id, period, fyStartMonth);
       const expRows = await q("SELECT COALESCE(SUM(amount),0) AS amt FROM expense_claims WHERE company_id=? AND employee_id=? AND status='Approved' AND COALESCE(payout_mode,'payroll')='payroll' AND paid_in_run_id IS NULL", [companyId, emp.id]);
       const loanRows = await q("SELECT id, emi_amount, remaining_balance FROM employee_loans WHERE company_id=? AND employee_id=? AND status='Active' AND start_period<=? AND remaining_balance>0", [companyId, emp.id, period]);
@@ -1375,6 +1386,7 @@ export function registerSalaryPayroll(app, { db, auth, can, wrap, audit }) {
         structure,
         period,
         ...att,
+        ...arrears.get(emp.id),
         bonusAmount,
         reimbursementAmount,
         otherDeductionAmount,
@@ -1428,14 +1440,14 @@ export function registerSalaryPayroll(app, { db, auth, can, wrap, audit }) {
             status=?,salary_structure_id=?,currency=?,calendar_days=?,payable_days=?,lop_days=?,overtime_minutes=?,
             arrears_days=?,encashment_days=?,annual_ctc=?,monthly_ctc=?,earnings_json=?,deductions_json=?,employer_contrib_json=?,
             gross_earnings=?,overtime_pay=?,encashment_pay=?,arrears_pay=?,shift_allowance_pay=?,shift_allowance_days=?,total_earnings=?,total_deductions=?,total_employer_contrib=?,
-            net_pay=?,bank_snapshot_json=?,tax_breakdown_json=?,ot_breakdown_json=?,updated_at=?
+            net_pay=?,reimbursement_amount=?,bank_snapshot_json=?,tax_breakdown_json=?,ot_breakdown_json=?,updated_at=?
            WHERE id=? AND company_id=?`,
           [
             slipStatus, structure.id, structure.currency || 'INR', calc.calendarDays, calc.payableDays, calc.lopDays, calc.overtimeMinutes,
             calc.arrearsDays, calc.encashmentDays, calc.annualCtc, calc.monthlyCtc,
             JSON.stringify(calc.earnings), JSON.stringify(calc.deductions), JSON.stringify(calc.employerContributions),
             calc.grossEarnings, calc.overtimePay, calc.encashmentPay, calc.arrearsPay, calc.shiftAllowancePay, calc.shiftAllowanceDays,
-            calc.totalEarnings, calc.totalDeductions, calc.totalEmployerContrib, calc.netPay,
+            calc.totalEarnings, calc.totalDeductions, calc.totalEmployerContrib, calc.netPay, reimbursementAmount,
             JSON.stringify(snapshot), JSON.stringify(calc.taxBreakdown), JSON.stringify(calc.otBreakdown), now, prev.id, companyId,
           ]
         );
@@ -1651,6 +1663,9 @@ export function registerSalaryPayroll(app, { db, auth, can, wrap, audit }) {
       const nextStatus = d.status ?? slip.status;
 
       const snap = safeJson(slip.bank_snapshot_json, {});
+      const savedEarnings = safeJson(slip.earnings_json, []);
+      const savedDeductions = safeJson(slip.deductions_json, []);
+      const deduction = code => savedDeductions.find(row => row.code === code)?.amount ?? 0;
       const existingOtBreakdown = safeJson(slip.ot_breakdown_json, null);
       await ensureDefaultPtSlabs(q, c);
       const pfPolicy = await loadCompanyPfPolicy(q, c);
@@ -1670,6 +1685,11 @@ export function registerSalaryPayroll(app, { db, auth, can, wrap, audit }) {
         approvedOvertimeMinutes: Number(slip.overtime_minutes),
         overtimeTiers: Array.isArray(existingOtBreakdown) && existingOtBreakdown.length ? existingOtBreakdown : null,
         arrearsDays: Number(slip.arrears_days),
+        arrearsOvertimeMinutes: savedEarnings.find(row => row.code === 'OT_ARREARS')?.minutes ?? 0,
+        loanEmiAmount: deduction('LOAN_EMI'),
+        retroArrearsAmount: savedEarnings.find(row => row.code === 'RETRO_ARREARS')?.amount ?? 0,
+        retroPfDelta: deduction('RETRO_PF'),
+        retroTdsDelta: deduction('RETRO_TDS'),
         encashmentDays: Number(slip.encashment_days),
         bonusAmount,
         reimbursementAmount,
@@ -1746,10 +1766,23 @@ export function registerSalaryPayroll(app, { db, auth, can, wrap, audit }) {
 
     // Load active payslips in this run for site sign-off & variance blocker verification
     const runSlips = await q(
-      `SELECT id, employee_id, status, total_earnings, total_deductions, net_pay, adjustment_note, bank_snapshot_json, deductions_json
+      `SELECT id, employee_id, status, arrears_days, earnings_json, total_earnings, total_deductions, net_pay, adjustment_note, bank_snapshot_json, deductions_json
        FROM payslips WHERE company_id=? AND payroll_run_id=? AND status!='Hold'`,
       [companyId, run.id]
     );
+
+    const expected = await arrearsByEmployee(q, companyId, draft?.id, blockers);
+    for (const slip of runSlips) {
+      const delta = expected.get(slip.employee_id);
+      const earnings = safeJson(slip.earnings_json, []);
+      const minutes = earnings.find(row => row.code === 'OT_ARREARS')?.minutes ?? 0;
+      if (Number(slip.arrears_days || 0) !== (delta?.arrearsDays ?? 0) ||
+          minutes !== (delta?.arrearsOvertimeMinutes ?? 0) ||
+          (delta?.arrearsDays && !earnings.some(row => row.code === 'ARREARS'))) {
+        blockers.push('Approved arrears differ from payslips. Sync attendance before approving or publishing.');
+        break;
+      }
+    }
 
     // Gate 2: Required payroll_site_signoffs for all sites represented in this run
     if (draft) {

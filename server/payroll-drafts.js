@@ -6,7 +6,13 @@ import {previewShift} from './domain/attendance.js';
 import {payrollCoverage} from './payroll-coverage.js';
 const period=z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
 export function registerPayrollDrafts(app,{db,auth,can,wrap,audit}){
- app.get('/api/payroll/drafts',auth,can('attendance.read'),wrap(async(req,res)=>res.json(await requestScopedDb(db,req.user).query('SELECT id,period,created_at FROM payroll_period_drafts WHERE company_id=? ORDER BY period DESC',[req.user.company_id]))));
+ app.get('/api/payroll/drafts',auth,can('attendance.read'),wrap(async(req,res)=>res.json(await requestScopedDb(db,req.user).query(req.query.arrearsTarget==='1'
+   ? `SELECT d.id,d.period,d.created_at FROM payroll_period_drafts d
+      LEFT JOIN payroll_reconciliation r ON r.draft_id=d.id AND r.company_id=d.company_id
+      WHERE d.company_id=? AND COALESCE(r.state,'Open') IN ('Open','Reopened')
+      AND NOT EXISTS (SELECT 1 FROM payroll_runs p WHERE p.company_id=d.company_id AND p.period=d.period AND p.status IN ('Approved','Published'))
+      ORDER BY d.period DESC`
+   : 'SELECT id,period,created_at FROM payroll_period_drafts WHERE company_id=? ORDER BY period DESC',[req.user.company_id]))));
  app.get('/api/payroll/drafts/:id/coverage',auth,can('attendance.read'),wrap(async(req,res)=>{
   if(!['sqlite','mssql'].includes(db.provider))throw Object.assign(new Error('Coverage review requires a verified transaction provider.'),{status:409});
   const result=await requestScopedDb(db,req.user).transaction(async q=>{const rows=await q('SELECT period FROM payroll_period_drafts WHERE id=? AND company_id=?',[req.params.id,req.user.company_id]);if(!rows.length)throw Object.assign(new Error('Draft not found.'),{status:404});return payrollCoverage(q,req.user.company_id,rows[0].period)});res.json(result);

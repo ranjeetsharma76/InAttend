@@ -1,6 +1,8 @@
 # Restore only a verified InAttend backup recorded on this instance.
-param([string]$BackupName,[switch]$CheckDemoPayroll,[switch]$WithFirstLog,[switch]$Rehearse115,[switch]$WithAllLogs,[switch]$CloseDemo)
+param([string]$BackupName,[switch]$CheckDemoPayroll,[switch]$WithFirstLog,[switch]$Rehearse115,[switch]$WithAllLogs,[switch]$CloseDemo,[switch]$CorrectionsDemo)
 $ErrorActionPreference='Stop'
+if($CorrectionsDemo -and $CloseDemo){throw 'Select one payroll rehearsal.'}
+if($CorrectionsDemo){$CloseDemo=$true}
 if($CloseDemo){
   if($Rehearse115){throw 'Use a current demo backup for closing.'}
   $CheckDemoPayroll=$true
@@ -115,7 +117,9 @@ if($LASTEXITCODE){throw "Recovery drill failed. Inspect $scratch before cleanup.
 if($CloseDemo){
   Push-Location $root
   try{
-    & node.exe scripts/mssql/close-demo.mjs $scratch
+    $options=@()
+    if($CorrectionsDemo){$options+='--corrections'}
+    & node.exe scripts/mssql/close-demo.mjs $scratch @options
     if($LASTEXITCODE){throw 'Demo closing checks failed.'}
   }finally{
     Pop-Location
