@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import {approvalTeamPredicate} from './modules/attendance/approvalTeamScope.js';
 import {approvalPage} from './modules/attendance/approvalPagination.js';
 import { z } from 'zod';
-import { getOvertimePolicy } from './plant-shift-contractors.js';
+import {checkOvertimeLimits} from './overtime-limits.js';
 import { previewShift } from './domain/attendance.js';
 import { siteDay } from './domain/site-time.js';
 import { triggerTransactionalEvent } from './analytics-alerts.js';
@@ -1289,6 +1289,7 @@ export function registerShiftMastersAndOutcomes(app, { db, auth, can, canAtSiteR
     const id = randomUUID();
     await requestScopedDb(db,req.user).transaction(async q => {
       const c = req.user.company_id;
+      await q('UPDATE companies SET name=name WHERE id=?',[c]);
       let targetEmpId = d.employeeId;
       const canWrite = req.user.permissions.includes('attendance.write');
       if (!targetEmpId) {
@@ -1308,19 +1309,7 @@ export function registerShiftMastersAndOutcomes(app, { db, auth, can, canAtSiteR
       if (dup.length) throw fail(`An overtime request already exists for ${d.workDate} (${dup[0].status}).`, 409);
       const compOffDup = await q("SELECT id, status FROM comp_off_requests WHERE company_id=? AND employee_id=? AND work_date=? AND status IN ('Pending','Approved')", [c, targetEmpId, d.workDate]);
       if (compOffDup.length) throw fail(`Comp-off is already ${compOffDup[0].status.toLowerCase()} for ${d.workDate}; the same shift cannot also be paid as overtime.`, 409);
-      const otPol = await getOvertimePolicy(q, c);
-      if (d.recordedOtMinutes > otPol.dailyCapMinutes) {
-        throw fail(`Requested overtime (${d.recordedOtMinutes} min) exceeds company daily cap of ${otPol.dailyCapMinutes} min.`, 400);
-      }
-      const monthPrefix = d.workDate.slice(0, 7);
-      const monthRows = await q(
-        "SELECT COALESCE(SUM(CASE WHEN status='Approved' THEN approved_ot_minutes ELSE recorded_ot_minutes END), 0) AS total FROM overtime_approvals WHERE company_id=? AND employee_id=? AND work_date LIKE ? AND status IN ('Pending','Approved')",
-        [c, targetEmpId, `${monthPrefix}-%`]
-      );
-      const monthUsed = Number(monthRows[0]?.total || 0);
-      if (monthUsed + d.recordedOtMinutes > otPol.monthlyCapMinutes) {
-        throw fail(`Monthly overtime cap (${otPol.monthlyCapMinutes} min) would be exceeded (already ${monthUsed} min in ${monthPrefix}).`, 400);
-      }
+      const otPol = await checkOvertimeLimits(q,c,targetEmpId,d.workDate,d.recordedOtMinutes,'logged');
       const mult = d.multiplier ?? otPol.defaultMultiplier;
       await q(
         "INSERT INTO overtime_approvals(id,company_id,employee_id,work_date,recorded_ot_minutes,approved_ot_minutes,multiplier,status,reason,created_at) VALUES(?,?,?,?,?,0,?,'Pending',?,?)",

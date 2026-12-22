@@ -210,6 +210,7 @@ export function registerPlantShiftContractors(app, { db, auth, can, canAtSite, w
     }).parse(req.body);
     const now = new Date().toISOString();
     await requestScopedDb(db,req.user).transaction(async q => {
+      await q('UPDATE companies SET name=name WHERE id=?',[req.user.company_id]);
       const existing = await q('SELECT company_id FROM overtime_policies WHERE company_id=?', [req.user.company_id]);
       if (existing.length) {
         await q(

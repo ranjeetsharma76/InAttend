@@ -7,7 +7,7 @@ import {EditPolicyModal,PolicySettingsFields,punchModeLabel,type AttendancePolic
 import type {Roster} from './Rosters';
 
 type Policy=AttendancePolicyRow;
-type OT={id:string;shift_date:string;display_name?:string;requested_minutes:number;reason:string;status:string;decision_reason:string|null};
+type OT={id:string;shift_date:string;display_name?:string;requested_minutes:number;pay_multiplier:number|string|null;reason:string;status:string;decision_reason:string|null};
 type Reviews={exceptions:string[];reviews:{id:string;disposition:string;reason:string;created_at:string;current:boolean}[]};
 
 export function ExceptionReview({roster,onClose}:{roster:Roster|null;onClose:()=>void}){
@@ -148,6 +148,7 @@ export function MyOvertime({from,to}:{from:string;to:string}){
         <DataGrid label="My overtime requests" rows={list.data||[]} rowKey={r=>r.id} empty="No overtime requests." columns={[
           {id:'date',label:'Shift date',render:r=><strong className="mono">{r.shift_date}</strong>},
           {id:'minutes',label:'Duration',render:r=><span className="mono">{hm(r.requested_minutes)} ({r.requested_minutes}m)</span>},
+          {id:'rate',label:'Rate',render:r=>r.pay_multiplier==null?'Legacy rate':`${Number(r.pay_multiplier).toFixed(2)}×`},
           {id:'reason',label:'Reason',render:r=><span style={{whiteSpace:'normal',display:'block',maxWidth:280}}>{r.reason}</span>},
           {id:'status',label:'Status',render:r=><><Pill tone={statusTone(r.status)}>{r.status}</Pill>{r.decision_reason&&<small>{r.decision_reason}</small>}</>}
         ]}/>}
@@ -214,6 +215,7 @@ export function TeamOvertime({onDecided}:{onDecided?:()=>void}){
           {id:'employee',label:'Employee',render:r=><strong>{r.display_name}</strong>},
           {id:'date',label:'Shift date',render:r=><span className="mono">{r.shift_date}</span>},
           {id:'minutes',label:'Duration',render:r=><strong className="mono">{hm(r.requested_minutes)}</strong>},
+          {id:'rate',label:'Rate',render:r=>r.pay_multiplier==null?'Legacy rate':`${Number(r.pay_multiplier).toFixed(2)}×`},
           {id:'reason',label:'Reason',render:r=><span style={{whiteSpace:'normal',display:'block',maxWidth:280}}>{r.reason}</span>},
           {id:'status',label:'Status',render:r=><><Pill tone={statusTone(r.status)}>{r.status}</Pill>{r.decision_reason&&<small>{r.decision_reason}</small>}</>},
           {id:'review',label:'',render:r=>r.status==='Pending'?<span className="inline-actions">
@@ -224,7 +226,7 @@ export function TeamOvertime({onDecided}:{onDecided?:()=>void}){
       {list.data&&<div className="inline-actions"><button className="button sm" disabled={page<=1} onClick={()=>setPage(page-1)}>Previous</button><span>Page {page} of {Math.max(1,list.data.totalPages)} · {list.data.total} requests</span><button className="button sm" disabled={!list.data.hasMore} onClick={()=>setPage(page+1)}>Next</button></div>}
     </Panel>
 
-    <Dialog open={!!selected} onClose={()=>{setSelected(null);setError('');setReason('')}} title={`${selected?.decision==='Approved'?'Approve':'Reject'} overtime`} sub={selected?`${selected.ot.display_name} · ${selected.ot.shift_date} · ${hm(selected.ot.requested_minutes)}`:''} footer={<>
+    <Dialog open={!!selected} onClose={()=>{setSelected(null);setError('');setReason('')}} title={`${selected?.decision==='Approved'?'Approve':'Reject'} overtime`} sub={selected?`${selected.ot.display_name} · ${selected.ot.shift_date} · ${hm(selected.ot.requested_minutes)} · ${selected.ot.pay_multiplier==null?'Legacy rate':`${Number(selected.ot.pay_multiplier).toFixed(2)}×`}`:''} footer={<>
       <button className="button" onClick={()=>setSelected(null)}>Cancel</button>
       <button className={`button ${selected?.decision==='Approved'?'primary':'danger'}`} disabled={busy||!reason.trim()} onClick={()=>void decide()}>{busy?'Saving…':selected?.decision==='Approved'?'Approve overtime':'Reject'}</button>
     </>}>

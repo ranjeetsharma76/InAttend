@@ -89,6 +89,40 @@ test('state editor keeps the default, rejects invalid months and preserves exist
   assert.deepEqual(await json(req(pt,'GET',undefined,admin)),before);
 });
 
+test('self-service and logged overtime share caps and preserve the approved policy rate in payroll',async t=>{
+ const ctx=await createTestHarness(t);
+ const {db,req,json,admin,companyId,adminUserId,tpl}=ctx;
+ const worker=await hireEmployee(ctx,{employeeNumber:'SELF-OT',displayName:'Demo Worker',email:'ot.worker@example.test',username:'otworker'});
+ const manager=await hireEmployee(ctx,{employeeNumber:'SELF-MGR',displayName:'Demo Manager',email:'ot.manager@example.test',username:'otmanager',roleCode:'manager'});
+ assert.equal((await req('/api/reporting-lines','PUT',{employeeId:worker.emp.id,managerEmployeeId:manager.emp.id},admin)).status,204);
+ await json(req('/api/salary/employees/'+worker.emp.id,'POST',{templateId:tpl.id,annualCtc:1200000,effectiveFrom:'2026-04-01',taxRegime:'new',pfEnabled:true,pfCapped:true,esiEnabled:false,ptEnabled:true},admin));
+ await json(req('/api/overtime/policy','PUT',{requirePreApproval:true,dailyCapMinutes:120,monthlyCapMinutes:180,defaultMultiplier:2},admin));
+ const now=new Date().toISOString(),policy=randomUUID(),roster=randomUUID();
+ await db.query('INSERT INTO attendance_policies(id,company_id,effective_from,max_overtime_minutes,reason,created_at,created_by) VALUES(?,?,?,?,?,?,?)',[policy,companyId,'2026-01-01',180,'Demo test',now,adminUserId]);
+ await db.query('INSERT INTO shift_rosters(id,company_id,employee_id,shift_date,shift_start,shift_end,capture_start,capture_end,grace_minutes,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?)',[roster,companyId,worker.emp.id,'2026-05-12','2026-05-12T03:00:00.000Z','2026-05-12T11:00:00.000Z','2026-05-12T02:00:00.000Z','2026-05-12T15:00:00.000Z',0,now,adminUserId]);
+ for(const [direction,at] of [['IN','2026-05-12T03:00:00.000Z'],['OUT','2026-05-12T14:00:00.000Z']])await db.query('INSERT INTO punches(id,company_id,employee_id,occurred_at,direction,source,created_at) VALUES(?,?,?,?,?,?,?)',[randomUUID(),companyId,worker.emp.id,at,direction,'Demo',now]);
+ const logged=await json(req('/api/overtime/approvals','POST',{employeeId:worker.emp.id,workDate:'2026-05-10',recordedOtMinutes:90,reason:'Demo logged overtime'},admin));
+ const submit=minutes=>req('/api/self/overtime','POST',{rosterId:roster,minutes,reason:'Demo self overtime'},worker.authCookie);
+ assert.equal((await submit(121)).status,400);
+ assert.equal((await submit(91)).status,400);
+ const created=await submit(90);assert.equal(created.status,201);const self=await created.json();
+ const employeeRows=await json(req('/api/self/overtime','GET',undefined,worker.authCookie));
+ assert.equal(Number(employeeRows.find(row=>row.id===self.id).pay_multiplier),2);
+ const managerRows=await json(req('/api/team/overtime','GET',undefined,manager.authCookie));
+ assert.equal(Number(managerRows.find(row=>row.id===self.id).pay_multiplier),2);
+ assert.equal((await req('/api/overtime/approvals','POST',{employeeId:worker.emp.id,workDate:'2026-05-13',recordedOtMinutes:15,reason:'Exceeds shared monthly cap'},admin)).status,400);
+ assert.equal((await req('/api/overtime/approvals','POST',{employeeId:worker.emp.id,workDate:'2026-05-12',recordedOtMinutes:15,reason:'Duplicate workflow'},admin)).status,409);
+ assert.equal((await req('/api/team/overtime/'+self.id+'/decision','POST',{decision:'Approved',reason:'Demo reviewed'},manager.authCookie)).status,204);
+ await json(req('/api/overtime/approvals/'+logged.id+'/decision','POST',{decision:'Approved',reviewNote:'Demo reviewed'},admin));
+ await json(req('/api/overtime/policy','PUT',{requirePreApproval:true,dailyCapMinutes:120,monthlyCapMinutes:180,defaultMultiplier:1.5},admin));
+ const run=await json(req('/api/payroll-runs','POST',{period:'2026-05',payDate:'2026-05-31'},admin));
+ const details=await json(req('/api/payroll-runs/'+run.id,'GET',undefined,admin));
+ const slip=details.payslips.find(row=>row.employeeId===worker.emp.id);assert.equal(slip.overtimeMinutes,180);
+ const doc=await json(req(`/api/payroll-runs/${run.id}/payslips/${slip.id}`,'GET',undefined,admin));
+ assert.equal(doc.otBreakdown.length,1);assert.equal(doc.otBreakdown[0].multiplier,2);assert.equal(doc.otBreakdown[0].minutes,180);
+ assert.ok(doc.earnings.some(row=>row.code==='OT_2X'&&row.amount>0));
+});
+
 async function hireEmployee({ db, req, json, admin, site }, { employeeNumber, displayName, email, username, hireDate = '2020-01-01', roleCode = 'employee' }) {
   const parts = displayName.split(' ');
   const firstName = parts[0];

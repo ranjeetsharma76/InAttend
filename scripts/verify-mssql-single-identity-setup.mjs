@@ -52,7 +52,7 @@ const result=await runP0Attempt({names,server,intentPath,minFreeBytes:192*1024*1
   const setupApp=express();setupApp.use(express.json());
   const setupToken='f'.repeat(40);
   registerMssqlSetupRoutes(setupApp,{db:{provider:'sqlite'},setupKey:setupToken,limit:(_req,_res,next)=>next(),wrap:fn=>(req,res,next)=>Promise.resolve(fn(req,res,next)).catch(next),statePath:join(temp,'state.json'),envOutputPath:envPath,singleIdentitySetup:true,singleIdentitySecretDirectory:temp,
-   ...(realCreate?{}:{probe:async()=>({ok:true,databaseName:names.database,willCreateDatabase:true,rlsPolicies:0,userCount:0,companyCount:0}),createAndMigrate:async()=>({createdDatabase:true,schemaVersion:141})})});
+   ...(realCreate?{}:{probe:async()=>({ok:true,databaseName:names.database,willCreateDatabase:true,rlsPolicies:0,userCount:0,companyCount:0}),createAndMigrate:async()=>({createdDatabase:true,schemaVersion:142})})});
   setupHttp=setupApp.listen(0,'127.0.0.1');await once(setupHttp,'listening');
   const saved=await fetch(`http://127.0.0.1:${setupHttp.address().port}/api/setup/mssql/save`,{method:'POST',headers:{'content-type':'application/json','X-InAttend-Setup-Token':setupToken},body:JSON.stringify({...cfg,createDatabaseIfMissing:true,companyName:'Fixture Company',admin})});
   if(saved.status!==201)throw new Error(`Fresh installer returned HTTP ${saved.status}: ${(await saved.text()).slice(0,300)}`);

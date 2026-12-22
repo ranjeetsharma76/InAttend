@@ -1,6 +1,7 @@
 import {outcomeVoidMigration} from './modules/attendance/outcomeVoidMigration.js';
 import {outcomeConfirmationMigration} from './modules/attendance/outcomeMigration.js';
 import {siteWeeklyOffMigration} from './modules/onboarding/siteMigration.js';
+import {selfOvertimeMultiplierMigration} from './modules/attendance/selfOvertimeMultiplierMigration.js';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
@@ -786,7 +787,8 @@ export const migrations = [
   singleIdentityRoleRevocationMigration,
   singleIdentityOffboardingMigration,
   singleIdentitySessionPruningMigration,
-  singleIdentityManagerRevocationMigration
+  singleIdentityManagerRevocationMigration,
+  selfOvertimeMultiplierMigration
 ];
 export const baselineStatements = statements;
 // Default time zone for sites created automatically. Each site's time zone can be changed in Organization.

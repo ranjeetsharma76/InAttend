@@ -673,7 +673,7 @@ async function fetchEmployeeAttendanceMetrics(q, companyId, employeeId, period, 
   const calendarDays = Math.round((Date.parse(next + 'T00:00:00Z') - Date.parse(start + 'T00:00:00Z')) / 86400000);
   const unpaidLeave = await q("SELECT COALESCE(SUM(r.leave_days),0) AS n FROM leave_requests r JOIN leave_types t ON t.id=r.leave_type_id WHERE r.company_id=? AND r.employee_id=? AND r.status='Approved' AND t.paid=0 AND r.start_date<? AND r.end_date>=?", [companyId, employeeId, next, start]);
   const absences = await q('SELECT COALESCE(SUM(COALESCE(day_fraction, 1)), 0) AS n FROM payroll_confirmed_absences WHERE company_id=? AND employee_id=? AND absence_date>=? AND absence_date<? AND revoked_at IS NULL', [companyId, employeeId, start, next]);
-  const otReqRows = await q("SELECT r.shift_date, o.requested_minutes FROM overtime_requests o JOIN active_shift_rosters r ON r.id=o.roster_id WHERE o.company_id=? AND o.employee_id=? AND o.status='Approved' AND r.shift_date>=? AND r.shift_date<?", [companyId, employeeId, start, next]);
+  const otReqRows = await q("SELECT r.shift_date, o.requested_minutes, o.pay_multiplier FROM overtime_requests o JOIN active_shift_rosters r ON r.id=o.roster_id WHERE o.company_id=? AND o.employee_id=? AND o.status='Approved' AND r.shift_date>=? AND r.shift_date<?", [companyId, employeeId, start, next]);
   const otApprovalRows = await q("SELECT work_date, approved_ot_minutes, multiplier FROM overtime_approvals WHERE company_id=? AND employee_id=? AND status='Approved' AND work_date>=? AND work_date<?", [companyId, employeeId, start, next]);
   const holidayRows = await q('SELECT holiday_date FROM leave_holidays WHERE company_id=? AND holiday_date>=? AND holiday_date<?', [companyId, start, next]);
   const encash = await q("SELECT COALESCE(SUM(days),0) AS n FROM leave_encashment_requests WHERE company_id=? AND employee_id=? AND period=? AND status='Approved'", [companyId, employeeId, period]);
@@ -699,7 +699,7 @@ async function fetchEmployeeAttendanceMetrics(q, companyId, employeeId, period, 
   for (const row of otReqRows) {
     if (row.shift_date && approvalDates.has(row.shift_date)) continue;
     const isSunday = row.shift_date ? new Date(row.shift_date + 'T00:00:00Z').getUTCDay() === 0 : false;
-    const mult = holidayDates.has(row.shift_date) || isSunday ? 2.0 : defaultOtMultiplier;
+    const mult = row.pay_multiplier != null ? Number(row.pay_multiplier) : (holidayDates.has(row.shift_date) || isSunday ? 2.0 : defaultOtMultiplier);
     addTierEntry(mult, row.requested_minutes);
   }
 
