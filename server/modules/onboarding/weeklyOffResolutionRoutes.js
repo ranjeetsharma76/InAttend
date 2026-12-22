@@ -10,13 +10,13 @@ const fail=(message,status=400)=>Object.assign(new Error(message),{status});
 export function registerWeeklyOffResolutionRoutes(app,{db,auth,canAtSite,wrap,audit}){
  app.post('/api/rosters/:id/weekly-off-cancel',auth,canAtSite('attendance.write'),wrap(async(req,res)=>{
   const d=z.object({policyId:z.string().uuid(),fingerprint:z.string().regex(/^[a-f0-9]{64}$/),reason:z.string().trim().min(3).max(500)}).strict().parse(req.body);
-  if(db.provider!=='sqlite')throw fail('Roster cancellation requires the verified SQLite provider.',409);
+  if(!['sqlite','mssql'].includes(db.provider))throw fail('Roster cancellation is unavailable for this database provider.',409);
   res.json(await requestScopedDb(db,req.user).transaction(q=>cancelWeeklyOffConflict(q,{company:req.user.company_id,user:req.user,siteScope:req.siteScope,rosterId:req.params.id,...d,audit})));
  }));
  app.post('/api/rosters/:id/weekly-off-reschedule',auth,canAtSite('attendance.write'),wrap(async(req,res)=>{
   const date=z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(s=>{const d=new Date(s+'T00:00:00Z');return Number.isFinite(+d)&&d.toISOString().slice(0,10)===s},'Invalid date');
   const d=z.object({policyId:z.string().uuid(),fingerprint:z.string().regex(/^[a-f0-9]{64}$/),reason:z.string().trim().min(3).max(500),targetDate:date}).strict().parse(req.body);
-  if(db.provider!=='sqlite')throw fail('Roster rescheduling requires the verified SQLite provider.',409);
+  if(!['sqlite','mssql'].includes(db.provider))throw fail('Roster rescheduling is unavailable for this database provider.',409);
   const result=await requestScopedDb(db,req.user).transaction(q=>rescheduleWeeklyOffConflict(q,{company:req.user.company_id,user:req.user,siteScope:req.siteScope,rosterId:req.params.id,...d,audit}));res.json(result);
  }));
  app.get('/api/rosters/weekly-off-conflicts',auth,canAtSite('attendance.write'),wrap(async(req,res)=>{

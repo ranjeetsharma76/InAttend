@@ -114,11 +114,9 @@ function routeApp(provider,standalone,register){
  return {app,calls};
 }
 
-test('weekly-off cancel/reschedule and import rollback stay closed on SQL Server',async()=>{
+test('import rollback stays closed on SQL Server',async()=>{
  const uuid='00000000-0000-4000-8000-000000000002',fp='a'.repeat(64);
  const requests=[
-  [registerWeeklyOffResolutionRoutes,`/api/rosters/${uuid}/weekly-off-cancel`,{policyId:uuid,fingerprint:fp,reason:'Weekly off'}],
-  [registerWeeklyOffResolutionRoutes,`/api/rosters/${uuid}/weekly-off-reschedule`,{policyId:uuid,fingerprint:fp,reason:'Weekly off',targetDate:'2027-01-05'}],
   [registerBatchImportRoutes,`/api/imports/batches/${uuid}/rollback`,{rollbackNote:'Wrong file imported'}],
  ];
  for(const [register,path,body] of requests){
@@ -129,5 +127,16 @@ test('weekly-off cancel/reschedule and import rollback stay closed on SQL Server
     assert.equal(r.status,expected,`${path} ${provider} standalone=${standalone}`);
    });
   }
+ }
+});
+
+test('weekly-off cancellation and rescheduling reach the scoped transaction on SQL Server',async()=>{
+ const uuid='00000000-0000-4000-8000-000000000002';
+ for(const [action,extra] of [['cancel',{}],['reschedule',{targetDate:'2027-01-05'}]]){
+  const {app,calls}=routeApp('mssql',true,registerWeeklyOffResolutionRoutes);
+  await serve(app,async base=>{
+   const r=await fetch(`${base}/api/rosters/${uuid}/weekly-off-${action}`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({policyId:uuid,fingerprint:'a'.repeat(64),reason:'Weekly off',...extra})});
+   assert.equal(r.status,418);assert.equal(calls.length,1);
+  });
  }
 });

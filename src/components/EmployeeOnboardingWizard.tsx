@@ -52,20 +52,6 @@ function suggestUsername(email:string,firstName:string,lastName:string):string{
   return base.length>=3?base.slice(0,40):`${base||'emp'}${Math.floor(100+Math.random()*900)}`;
 }
 
-function buildShiftDates(startIso:string):string[]{
-  const start=new Date(`${startIso}T00:00:00Z`);
-  if(!Number.isFinite(start.getTime()))return [];
-  const out:string[]=[];
-  const d=new Date(start);
-  let guard=0;
-  while(out.length<7&&guard<14){
-    if(d.getUTCDay()!==0)out.push(d.toISOString().slice(0,10));
-    d.setUTCDate(d.getUTCDate()+1);
-    guard++;
-  }
-  return out;
-}
-
 const ACCESS_OPTIONS:{id:AccessMode;title:string;sub:string;badge:string}[]=[
   {id:'ess_now',title:'Activate ESS Login Now',sub:'Active immediately with self-service portal login.',badge:'Immediate'},
   {id:'preboarding_doj',title:'Preboarding (Activate on DOJ)',sub:'Starts in Upcoming Joiners; auto-activates on joining date.',badge:'Preboarding'},
@@ -437,16 +423,14 @@ export function EmployeeOnboardingWizard({
 
       // 3. Initial shift roster (7 working days from DOJ)
       if(canShift&&shiftMasterId&&autoPublishShift){
-        const dates=buildShiftDates(hireDate||ymd(new Date()));
-        if(dates.length){
           try{
-            await api('/rosters/from-master',{
+            const roster=await api<{created:number}>('/rosters/initial',{
               method:'POST',
-              body:JSON.stringify({employeeId:res.id,dates,shiftMasterId,status:'Published'}),
+              body:JSON.stringify({employeeId:res.id,startDate:hireDate||ymd(new Date()),shiftMasterId}),
             });
-            flags.shift=true;
+            flags.shift=roster.created>0;
+            if(!roster.created)warnings.push('No initial working days were available for the shift roster.');
           }catch(x){warnings.push(`Shift roster skipped: ${(x as Error).message}`)}
-        }
       }
 
       setCreated({

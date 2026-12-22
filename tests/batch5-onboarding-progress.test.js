@@ -84,6 +84,13 @@ test('onboarding drafts resume with version checks and administrator scope', asy
   const phoneImport={...imp,starterShiftAssignments:true,csvText:'EmployeeCode,FullName,MobileOrEmail,Department,ShiftCode,SiteCode\nE102,Phone Person,+919812345678,Operations,,'+siteCode+'\nE103,Other Person,+919812345679,Operations,,'+siteCode+'\n',mapping:{EmployeeCode:{target:'employee_number'},FullName:{target:'full_name'},MobileOrEmail:{target:'work_email'},Department:{target:'department_name'},SiteCode:{target:'work_site_code'}}};
   const phoneResult=await req('/api/imports/mapper/commit','POST',phoneImport,cookie,{'Idempotency-Key':'starter-phone-import-key-001'});assert.equal(phoneResult.status,201,await phoneResult.clone().text());
   const phones=await db.query("SELECT employee_number,email,phone FROM employees WHERE company_id=? AND employee_number IN ('E102','E103') ORDER BY employee_number",[company]);assert.equal(phones.length,2);assert.equal(phones[0].email,'');assert.equal(phones[0].phone,'+919812345678');assert.equal(phones[1].phone,'+919812345679');
+  const initialEmployee=(await db.query("SELECT id FROM employees WHERE company_id=? AND employee_number='E102'",[company]))[0];
+  const initialRequest={employeeId:initialEmployee.id,shiftMasterId:created.shiftId,startDate:'2097-01-01'};
+  assert.equal((await req('/api/rosters/initial','POST',initialRequest)).status,401);
+  const initial=await req('/api/rosters/initial','POST',initialRequest,cookie);assert.equal(initial.status,201,await initial.clone().text());assert.equal((await initial.json()).created,7);
+  const initialDates=await db.query('SELECT shift_date FROM shift_rosters WHERE company_id=? AND employee_id=?',[company,initialEmployee.id]);
+  assert.equal(initialDates.length,7);assert.ok(initialDates.every(r=>![0,6].includes(new Date(r.shift_date+'T12:00:00Z').getUTCDay())));
+  assert.equal((await db.query("SELECT id FROM audit_events WHERE company_id=? AND action='roster.initial_published' AND target_id=?",[company,initialEmployee.id])).length,1);
   const phoneUpdate={...phoneImport,csvText:'EmployeeCode,FullName,MobileOrEmail,Department,ShiftCode,SiteCode\nE99,Valid Person,+919899999999,Operations,,'+siteCode+'\n'};
   const updateResponse=await req('/api/imports/mapper/commit','POST',phoneUpdate,cookie,{'Idempotency-Key':'starter-phone-update-key-001'});assert.equal(updateResponse.status,201,await updateResponse.clone().text());
   assert.equal((await db.query("SELECT email FROM employees WHERE company_id=? AND employee_number='E99'",[company]))[0].email,'valid@example.test');

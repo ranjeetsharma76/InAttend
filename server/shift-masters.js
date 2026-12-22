@@ -12,6 +12,7 @@ import { CF_SLOTS, maskSensitiveValue } from '../shared/imports/customFieldValid
 import { getExportableCustomFields, isManagerWorkspaceScope } from './modules/customFields/employeeCustomFieldsHelper.js';
 import {assertRosterSlotAvailable} from './modules/attendance/rosterSlot.js';
 import {validateSwapDestination} from './modules/attendance/swapGuards.js';
+import {publishInitialRoster} from './modules/onboarding/initialRoster.js';
 
 const fail = (message, status) => Object.assign(new Error(message), { status });
 const text = (min, max) => z.string().trim().min(min).max(max);
@@ -515,6 +516,20 @@ export function registerShiftMastersAndOutcomes(app, { db, auth, can, canAtSiteR
     res.set('Content-Type', 'application/vnd.ms-excel; charset=utf-8');
     res.set('Content-Disposition', `attachment; filename="inattend-roster-${grid.from}-to-${grid.to}.xls"`);
     res.send(xml);
+  }));
+
+  app.post('/api/rosters/initial', auth, wrap(async (req, res) => {
+    const d=z.object({employeeId:z.string().uuid(),shiftMasterId:z.string().uuid(),startDate:isoDate}).strict().parse(req.body);
+    const created=await requestScopedDb(db,req.user).transaction(async q=>{
+      if(!req.user.permissions.includes('attendance.write'))throw fail('Attendance administrator permission is required to publish rosters.',403);
+      const employees=await q('SELECT id FROM employees WHERE company_id=? AND id=? AND status=?',[req.user.company_id,d.employeeId,'Active']);
+      if(!employees.length)throw fail('Employee not found.',404);
+      await q('UPDATE companies SET name=name WHERE id=?',[req.user.company_id]);
+      const count=await publishInitialRoster(q,{company:req.user.company_id,employeeId:d.employeeId,shiftId:d.shiftMasterId,startDate:d.startDate,user:req.user,siteScope:req.siteScope});
+      if(count)await audit(q,req.user,'roster.initial_published',d.employeeId);
+      return count;
+    });
+    res.status(201).json({created});
   }));
 
   app.post('/api/rosters/from-master', auth, wrap(async (req, res) => {
