@@ -53,7 +53,7 @@ export async function evaluatePunchGeofence(q, companyId, employeeId, workMode, 
   }
 
   const hasSiteGeo = site && site.latitude !== null && site.latitude !== undefined && site.longitude !== null && site.longitude !== undefined && Number(site.geofence_radius_m) > 0;
-  const isSitePunch = !workMode || workMode === 'Site';
+  const isSitePunch = !workMode || workMode === 'Site' || workMode === 'Office';
 
   if (!hasSiteGeo || !isSitePunch) {
     return {

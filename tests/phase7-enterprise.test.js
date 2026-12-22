@@ -115,6 +115,16 @@ test('Phase 7 E2E: Geofence, Kiosk PIN, Statutory/Bank/F&F/Tax, Analytics, Alert
   }, worker);
   assert.equal(blockedGeo.status, 403, 'Outside geofence must be blocked when requireGeofence is true');
 
+  const blockedOffice = await req('/api/self/punches', 'POST', {
+    direction: 'IN', workMode: 'Office', latitude: 13.05, longitude: 77.65, accuracyM: 15,
+  }, worker);
+  assert.equal(blockedOffice.status, 403, 'Office punches must also obey the strict geofence');
+
+  const missingOffice = await req('/api/self/punches', 'POST', {
+    direction: 'IN', workMode: 'Office',
+  }, worker);
+  assert.equal(missingOffice.status, 403, 'Office punches must provide a location when the geofence is strict');
+
   const okGeo = await json(req('/api/self/punches', 'POST', {
     direction: 'IN', workMode: 'Site', latitude: 12.9717, longitude: 77.5947, accuracyM: 10,
   }, worker));
