@@ -2,6 +2,16 @@ import {discoveredCompanyIdentity,requestScopedDb} from './db-scoped-view.js';
 import {scheduledCompanyDb} from './modules/digest/scheduledCompanyDb.js';
 import {discover} from './bootstrap-discovery.js';
 
+// Expiring a session invalidates it immediately without a runtime DELETE grant.
+export async function expireSharedSessions(q,{companyId,userId,sessionId,exceptTokenHash}={}){
+ if(typeof companyId!=='string'||(!userId&&!sessionId))throw new Error('A scoped session target is required.');
+ const where=['company_id=?'],args=['1970-01-01T00:00:00.000Z',companyId];
+ if(userId){where.push('user_id=?');args.push(userId)}
+ if(sessionId){where.push('session_id=?');args.push(sessionId)}
+ if(exceptTokenHash){where.push('token_hash<>?');args.push(exceptTokenHash)}
+ await q(`UPDATE sessions SET expires_at=? WHERE ${where.join(' AND ')}`,args);
+}
+
 // SQL Server sessions carry an explicit company_id. Reject legacy null or
 // inconsistent assignments rather than authenticating across company scopes.
 export function sessionAuthSql(provider){
@@ -17,6 +27,10 @@ export async function revokeSessionByHash(db,hash){
  const user=rows[0];
  const identity=await discoveredCompanyIdentity(db,user.company_id);
  const scoped=requestScopedDb(db,identity);
+ if(db.provider==='mssql'&&db.singleIdentityRouting){
+  await scoped.query('UPDATE sessions SET expires_at=? WHERE token_hash=? AND user_id=? AND company_id=?',['1970-01-01T00:00:00.000Z',hash,user.id,user.company_id]);
+  return;
+ }
  if(db.provider==='mssql'){
   await scoped.query('EXEC dbo.inattend_revoke_session ?, ?',[hash,user.id]);
   return;

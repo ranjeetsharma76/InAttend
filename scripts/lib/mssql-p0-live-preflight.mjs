@@ -14,9 +14,9 @@ function parseOutput(output){
  try{return JSON.parse(matches[0].slice(7))}catch{throw new Error('Invalid fixture preflight metadata.')}
 }
 
-export async function collectP0Preflight(names,{server,minFreeBytes,execute=runLocalP0Sqlcmd,scratch}){
+export async function collectP0Preflight(names,{server,minFreeBytes,execute=runLocalP0Sqlcmd,scratch,allowIdleMasterSessions=false}){
  assertFixtureNames(names);
- const guard=buildP0CreationGuardSql(names,server);
+ const guard=buildP0CreationGuardSql(names,server,{allowIdleMasterSessions});
  let scratchInfo;
  if(scratch){
   const root=resolve('.inattend-p0-fixtures'),directory=win32.resolve(scratch.directory||''),sentinel=win32.resolve(scratch.sentinel||'');
@@ -40,6 +40,7 @@ SELECT 'P0JSON:'+(SELECT
  (SELECT COUNT(*) FROM sys.databases WHERE name=N'${names.database}') databaseNameCollisions,
  (SELECT COUNT(*) FROM sys.server_principals WHERE name IN (N'${names.migration}',N'${names.bootstrap}',N'${names.runtime}')) loginNameCollisions,
  (SELECT COUNT(*) FROM sys.dm_exec_sessions WHERE is_user_process=1 AND session_id<>@@SPID) otherUserSessions,
+ (SELECT COUNT(*) FROM sys.dm_exec_sessions WHERE is_user_process=1 AND session_id<>@@SPID AND ISNULL(DB_NAME(database_id),N'')<>N'master') otherNonMasterSessions,
  (SELECT COUNT(*) FROM sys.dm_exec_requests r JOIN sys.dm_exec_sessions s ON s.session_id=r.session_id WHERE s.is_user_process=1 AND r.session_id<>@@SPID) otherActiveUserRequests,
  (SELECT COUNT(*) FROM sys.dm_exec_requests WHERE command LIKE 'BACKUP%' OR command LIKE 'RESTORE%') backupRestoreRequests,
  (SELECT physical_name FROM sys.master_files WHERE database_id=DB_ID(N'model') AND file_id=1) dataKnown,
@@ -62,5 +63,5 @@ SELECT 'P0JSON:'+(SELECT (SELECT TOP 1 file_exists FROM @known) knownExists,(SEL
   return {knownExists:p.knownExists===1,absentExists:p.candidateExists===1,parentExists:p.parentExists===1,knownPath,candidatePath,parentPath};
  };
  const facts={...m,metadataVisible:m.modelSecurity===1&&m.modelDefinition===1,canCreateDatabase:m.canCreateDatabase===1,canManageLogins:m.canManageLogins===1,sqlAuthenticationEnabled:m.sqlAuthenticationEnabled===1,dataFileProbe:await probe(m.dataKnown,'.mdf'),logFileProbe:await probe(m.logKnown,'_log.ldf')};
- assertP0Preflight(facts,{expectedServer:server,minFreeBytes});return facts;
+ assertP0Preflight(facts,{expectedServer:server,minFreeBytes,allowIdleMasterSessions});return facts;
 }

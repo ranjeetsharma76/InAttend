@@ -5,8 +5,8 @@ import {assertFixtureNames,assertP0Preflight} from './mssql-p0-harness.mjs';
 import {buildP0CreationGuardSql} from './mssql-p0-create-guard.mjs';
 
 const sqlString=value=>`N'${value.replaceAll("'","''")}'`;
-export function buildP0ProvisionSql({names,server,facts,minFreeBytes,marker,passwords,loginSids}){
- assertFixtureNames(names);assertP0Preflight(facts,{expectedServer:server,minFreeBytes});
+export function buildP0ProvisionSql({names,server,facts,minFreeBytes,marker,passwords,loginSids,allowIdleMasterSessions=false}){
+ assertFixtureNames(names);assertP0Preflight(facts,{expectedServer:server,minFreeBytes,allowIdleMasterSessions});
  if(minFreeBytes<192*1024*1024)throw new Error('Fixture capacity threshold must cover the configured maximum file sizes.');
  if(typeof marker!=='string'||!/^[a-f0-9]{48}$/.test(marker))throw new Error('Invalid fixture marker.');
  const paths=[facts.dataFileProbe,facts.logFileProbe];
@@ -30,7 +30,7 @@ IF (SELECT COUNT(*) FROM sys.master_files mf CROSS APPLY sys.dm_os_volume_stats(
  }
  const create=`CREATE DATABASE [${db}] ON PRIMARY (NAME=N'${db}_data',FILENAME=${dataPath},SIZE=16MB,MAXSIZE=128MB,FILEGROWTH=8MB) LOG ON (NAME=N'${db}_log',FILENAME=${logPath},SIZE=8MB,MAXSIZE=64MB,FILEGROWTH=8MB)`;
  const loginKeys=['migration','bootstrap','runtime'];
- return `${buildP0CreationGuardSql(names,server)}
+ return `${buildP0CreationGuardSql(names,server,{allowIdleMasterSessions})}
 IF ISNULL(HAS_PERMS_BY_NAME(N'model',N'DATABASE',N'VIEW SECURITY DEFINITION'),0)<>1 OR ISNULL(HAS_PERMS_BY_NAME(N'model',N'DATABASE',N'VIEW DEFINITION'),0)<>1 THROW 51000,'STOP_MODEL_VISIBILITY',1;
 IF CONVERT(int,SERVERPROPERTY('IsIntegratedSecurityOnly'))<>0 THROW 51000,'STOP_SQL_AUTH',1;
 IF EXISTS (SELECT 1 FROM model.sys.objects WHERE is_ms_shipped=0 AND type IN ('U','V','P','TR','FN','IF','TF','SN')) THROW 51000,'STOP_MODEL_OBJECTS',1;

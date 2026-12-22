@@ -68,7 +68,7 @@ export function registerBatchImportRoutes(app, { db, auth, can, wrap, audit }) {
     const cfDefs = await loadCompanyCustomFieldDefs(requestScopedDb(db,req.user).query, req.user.company_id);
 
     const ctx = {
-      companyId: req.user.company_id, provider: db.provider, user: req.user, batchId: 'preview', starterShiftAssignments:d.starterShiftAssignments,
+      companyId: req.user.company_id, provider: db.provider, singleIdentityRouting:db.singleIdentityRouting, user: req.user, batchId: 'preview', starterShiftAssignments:d.starterShiftAssignments,
       importMode: d.importMode, sourceSystem: d.sourceSystem, dateFormat: d.dateFormat,
       cutoverDate: d.cutoverDate, overrideCutover: d.overrideCutover, attendanceMode: d.attendanceMode, purgeMode: d.purgeMode,
     };
@@ -111,7 +111,7 @@ export function registerBatchImportRoutes(app, { db, auth, can, wrap, audit }) {
 
       const cfDefs = await loadCompanyCustomFieldDefs(q, c);
       const ctx = {
-        companyId: c, provider: db.provider, user: req.user, batchId, starterShiftAssignments:d.starterShiftAssignments, importMode: d.importMode, sourceSystem: d.sourceSystem,
+        companyId: c, provider: db.provider, singleIdentityRouting:db.singleIdentityRouting, user: req.user, batchId, starterShiftAssignments:d.starterShiftAssignments, importMode: d.importMode, sourceSystem: d.sourceSystem,
         dateFormat: d.dateFormat, cutoverDate: d.cutoverDate, overrideCutover: d.overrideCutover,
         attendanceMode: d.attendanceMode, purgeMode: d.purgeMode,
       };

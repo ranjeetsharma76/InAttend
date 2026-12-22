@@ -8,6 +8,7 @@ import {createWindowsOrgSecretStore} from '../server/modules/integrations/window
 import {resolveOrgArchiveCredentialsFromStore} from '../server/modules/integrations/orgArchiveCredentials.js';
 import {createWindowsOrgSecretRecovery} from '../server/modules/integrations/windowsOrgSecretRecovery.js';
 import {fileURLToPath} from 'node:url';
+import {protectSingleIdentityConnection,resolveSingleIdentityConnection} from '../server/mssql-single-identity-secret.js';
 
 test('Windows DPAPI store protects secrets, binds references and refuses overwrite',{skip:process.platform!=='win32'},async t=>{
  const directory=await mkdtemp(join(tmpdir(),'inattend-org-secret-test-'));t.after(()=>rm(directory,{recursive:true,force:true}));
@@ -43,6 +44,12 @@ test('signed encrypted recovery capsule restores a secret into a new protected s
  const secondDirectory=await mkdtemp(join(directory,'restored-'));
  const restored=createWindowsOrgSecretStore({directory:secondDirectory});
  const importer=createWindowsOrgSecretRecovery({store:restored,recipientFingerprint:certs.recipientHash,signerFingerprint:certs.signerHash});
+ const protectedSql=await protectSingleIdentityConnection({applicationLogin:'fixture_app',envLines:['INATTEND_SINGLE_SQL_IDENTITY=1','DATABASE_URL=Server=fixture;Password=FixtureSecret!;']},directory,()=>first);
+ const vars=Object.fromEntries(protectedSql.envLines.map(line=>{const index=line.indexOf('=');return [line.slice(0,index),line.slice(index+1)]}));
+ const sqlBackup=await recovery.exportSecret(vars.INATTEND_SQL_SECRET_REF,join(directory,'recovery.cer'));
+ assert.equal(sqlBackup.includes(Buffer.from('FixtureSecret!')),false);
+ await importer.restoreSecret(vars.INATTEND_SQL_SECRET_REF,sqlBackup);
+ assert.equal(await resolveSingleIdentityConnection({...vars,DB_PROVIDER:'mssql',INATTEND_SQL_SECRET_DIR_B64:Buffer.from(secondDirectory).toString('base64')},()=>restored),'Server=fixture;Password=FixtureSecret!;');
  const untrusted=createWindowsOrgSecretRecovery({store:restored,recipientFingerprint:certs.recipientHash,signerFingerprint:'a'.repeat(64)});
  await assert.rejects(untrusted.restoreSecret('original',capsule),/recovery operation failed/i);
  const wrongRecipient=createWindowsOrgSecretRecovery({store:restored,recipientFingerprint:'b'.repeat(64),signerFingerprint:certs.signerHash});

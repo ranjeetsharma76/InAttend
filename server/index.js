@@ -21,6 +21,8 @@ import {assertSingleOrgStartupClosed} from './mssql-single-org-startup.js';
 import {openSingleOrgRuntime} from './mssql-single-org-runtime.js';
 import {readMssqlStartupState} from './mssql-startup-state.js';
 import {configureOrganizationFlags} from './mssql-organization-flags.js';
+import {singleIdentityCompanyIds} from './mssql-single-identity-config.js';
+import {resolveSingleIdentityConnection} from './mssql-single-identity-secret.js';
 
 function readCliArg(flag) {
   const idx = process.argv.indexOf(flag);
@@ -108,11 +110,12 @@ if (!singleOrg) {
 }
 let db = singleOrg ? await openSingleOrgRuntime() : await openDatabase({
   provider: process.env.DB_PROVIDER || 'sqlite',
-  url: process.env.DATABASE_URL,
+  url: await resolveSingleIdentityConnection(),
   sqlitePath: process.env.SQLITE_PATH || '.data/inattend.db',
   companyConnections: process.env.INATTEND_COMPANY_DB_URLS,
   bootstrapUrl: process.env.INATTEND_BOOTSTRAP_DATABASE_URL,
   trustedTenantRouting: process.env.INATTEND_TRUSTED_TENANT_ROUTING==='1',
+  singleIdentityCompanyIds: singleIdentityCompanyIds(),
   // Network database runtime identities verify schema only; migrations use a separate command.
   schemaMode: startupSchemaMode({provider:process.env.DB_PROVIDER||'sqlite',production:process.env.NODE_ENV==='production',requested:process.env.INATTEND_SCHEMA_MODE}),
 });

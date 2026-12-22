@@ -166,7 +166,7 @@ export function DatabaseBackupsPage() {
     <div className="stack">
       <PageHeader
         title="Database & Backups"
-        sub="Manage database diagnostics, restricted SQL identities, backup policies, and schema migration history."
+        sub="Check your database, manage backups, and view schema history."
         actions={
           <div className="row" style={{ gap: 8 }}>
             <button type="button" className="button sm" disabled={testing} onClick={() => void runDiagnostics()}>
@@ -318,31 +318,24 @@ export function DatabaseBackupsPage() {
                 <Panel>
                   <h3>
                     <span>
-                      <ShieldCheck size={14} /> Security &amp; Identities
+                      <ShieldCheck size={14} /> Database Access
                     </span>
-                    <Pill tone={det?.trustedTenantRouting ? 'ok' : 'info'}>
-                      {det?.trustedTenantRouting ? 'Least privilege' : 'Standard'}
+                    <Pill tone="info">
+                      {det?.trustedTenantRouting ? 'Company routing configured' : 'Standard'}
                     </Pill>
                   </h3>
                   {det?.identities ? (
-                    <dl className="kv">
-                      <dt>Bootstrap identity</dt>
-                      <dd className="mono">{det.identities.bootstrapLogin || '—'}</dd>
-                      <dt>Runtime identity</dt>
-                      <dd className="mono">{det.identities.runtimeLogin || '—'}</dd>
-                      <dt>Company scope identity</dt>
-                      <dd className="mono">
-                        {det.identities.companyLogins.length
-                          ? det.identities.companyLogins.map(x => x.login).join(', ')
-                          : '—'}
-                      </dd>
-                      <dt>Admin / DDL rights</dt>
-                      <dd>
-                        <Pill tone="ok">Denied at runtime</Pill>
-                      </dd>
-                      <dt>Credential rotation</dt>
-                      <dd>Managed automatically by installer</dd>
-                    </dl>
+                    <>
+                      <p>Database connections are configured during setup. No separate sign-in is needed for employees.</p>
+                      <details>
+                        <summary>Technical connection details</summary>
+                        <dl className="kv">
+                          <dt>Bootstrap identity</dt><dd className="mono">{det.identities.bootstrapLogin || '—'}</dd>
+                          <dt>Runtime identity</dt><dd className="mono">{det.identities.runtimeLogin || '—'}</dd>
+                          <dt>Company identity</dt><dd className="mono">{det.identities.companyLogins.length ? det.identities.companyLogins.map(x => x.login).join(', ') : '—'}</dd>
+                        </dl>
+                      </details>
+                    </>
                   ) : (
                     <dl className="kv">
                       <dt>Journal mode</dt>

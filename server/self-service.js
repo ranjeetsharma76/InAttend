@@ -1,4 +1,5 @@
 import {requestScopedDb} from './db-scoped-view.js';
+import {expireSharedSessions} from './auth-session-scope.js';
 import {approvalTeamPredicate} from './modules/attendance/approvalTeamScope.js';
 import {assertLeavePeriodOpen} from './modules/attendance/onBehalfPeriodGuard.js';
 import {employeeWeeklyOffByDate} from './modules/onboarding/siteWeeklyOff.js';
@@ -457,7 +458,8 @@ export function registerSelfService(app,{db,auth,can,wrap,audit}) {
     await db.scopedTransaction(req.user,async q=>{
       const rows=await q('SELECT session_id FROM sessions WHERE session_id=? AND user_id=?',[sessionId,req.user.id]);
       if(!rows.length)throw fail('Session not found.',404);
-      if(db.provider==='mssql')await q('EXEC dbo.inattend_revoke_session_by_id ?, ?, ?',[sessionId,req.user.company_id,req.user.id]);
+      if(db.singleIdentityRouting)await expireSharedSessions(q,{companyId:req.user.home_company_id||req.user.company_id,userId:req.user.id,sessionId});
+      else if(db.provider==='mssql')await q('EXEC dbo.inattend_revoke_session_by_id ?, ?, ?',[sessionId,req.user.company_id,req.user.id]);
       else await q('DELETE FROM sessions WHERE session_id=? AND user_id=?',[sessionId,req.user.id]);
       await audit(q,req.user,'account.session_revoked',req.user.id);
     });
@@ -466,13 +468,14 @@ export function registerSelfService(app,{db,auth,can,wrap,audit}) {
   app.post('/api/self/sessions/revoke-others',auth,wrap(async(req,res)=>{
     let revoked=0;
     await db.scopedTransaction(req.user,async q=>{
-      const cnt=await q('SELECT COUNT(*) AS n FROM sessions WHERE user_id=? AND token_hash<>?',[req.user.id,req.sessionTokenHash||'']);
+      const cnt=await q('SELECT COUNT(*) AS n FROM sessions WHERE user_id=? AND token_hash<>? AND expires_at>?',[req.user.id,req.sessionTokenHash||'',new Date().toISOString()]);
       revoked=Number(cnt[0]?.n||0);
-      if(db.provider==='mssql')await q('EXEC dbo.inattend_revoke_other_sessions ?, ?, ?',[req.user.id,req.user.company_id,req.sessionTokenHash||'']);
+      if(db.singleIdentityRouting)await expireSharedSessions(q,{companyId:req.user.home_company_id||req.user.company_id,userId:req.user.id,exceptTokenHash:req.sessionTokenHash||undefined});
+      else if(db.provider==='mssql')await q('EXEC dbo.inattend_revoke_other_sessions ?, ?, ?',[req.user.id,req.user.company_id,req.sessionTokenHash||'']);
       else await q('DELETE FROM sessions WHERE user_id=? AND token_hash<>?',[req.user.id,req.sessionTokenHash||'']);
       await audit(q,req.user,'account.other_sessions_revoked',req.user.id);
     });
     res.json({revoked});
   }));
-  app.post('/api/password/change',auth,wrap(async(req,res)=>{const d=z.object({currentPassword:z.string().min(1).max(256),newPassword:z.string().refine(validatePassword,'Password does not meet requirements.')}).parse(req.body);await db.scopedTransaction(req.user,async q=>{const rows=await q('SELECT password_hash FROM users WHERE id=? AND company_id=?',[req.user.id,req.user.company_id]);if(!rows.length||!verifyPassword(d.currentPassword,rows[0].password_hash))throw fail('Current password is incorrect.',403);if(verifyPassword(d.newPassword,rows[0].password_hash))throw fail('Choose a different password.',400);await q('UPDATE users SET password_hash=? WHERE id=? AND company_id=?',[hashPassword(d.newPassword),req.user.id,req.user.company_id]);if(db.provider==='mssql')await q('EXEC dbo.inattend_revoke_user_sessions ?, ?',[req.user.id,req.user.company_id]);else await q('DELETE FROM sessions WHERE user_id=?',[req.user.id]);await audit(q,req.user,'account.password_changed',req.user.id)});if(req.app.locals.clearSessionCookie){req.app.locals.clearSessionCookie(req,res)}else{const https=Boolean(req.secure);res.clearCookie('inattend_session',{httpOnly:true,sameSite:'lax',secure:https,path:'/'});if(https)res.clearCookie('inattend_session',{httpOnly:true,sameSite:'none',secure:true,partitioned:true,path:'/'});}res.status(204).end()}));
+  app.post('/api/password/change',auth,wrap(async(req,res)=>{const d=z.object({currentPassword:z.string().min(1).max(256),newPassword:z.string().refine(validatePassword,'Password does not meet requirements.')}).parse(req.body);await db.scopedTransaction(req.user,async q=>{const rows=await q('SELECT password_hash FROM users WHERE id=? AND company_id=?',[req.user.id,req.user.company_id]);if(!rows.length||!verifyPassword(d.currentPassword,rows[0].password_hash))throw fail('Current password is incorrect.',403);if(verifyPassword(d.newPassword,rows[0].password_hash))throw fail('Choose a different password.',400);await q('UPDATE users SET password_hash=? WHERE id=? AND company_id=?',[hashPassword(d.newPassword),req.user.id,req.user.company_id]);if(db.singleIdentityRouting)await expireSharedSessions(q,{companyId:req.user.home_company_id||req.user.company_id,userId:req.user.id});else if(db.provider==='mssql')await q('EXEC dbo.inattend_revoke_user_sessions ?, ?',[req.user.id,req.user.company_id]);else await q('DELETE FROM sessions WHERE user_id=?',[req.user.id]);await audit(q,req.user,'account.password_changed',req.user.id)});if(req.app.locals.clearSessionCookie){req.app.locals.clearSessionCookie(req,res)}else{const https=Boolean(req.secure);res.clearCookie('inattend_session',{httpOnly:true,sameSite:'lax',secure:https,path:'/'});if(https)res.clearCookie('inattend_session',{httpOnly:true,sameSite:'none',secure:true,partitioned:true,path:'/'});}res.status(204).end()}));
 }

@@ -5,8 +5,8 @@ const fail = (message, status, code) => Object.assign(new Error(message), { stat
 
 export async function loadExternalCodeLookup(q, tenantId, companyId, db = {}) {
   if(db.provider==='mssql'&&(!Number.isSafeInteger(db.schemaVersion)||db.schemaVersion<128))throw fail('Scoped mapping lookup requires a verified database upgrade.',409,'MAPPING_SCOPE_UNAVAILABLE');
-  const rows = db.provider==='mssql' ? await q('EXEC dbo.inattend_company_mapping_active ?,?', [tenantId,companyId]) : await q(
-    `SELECT id, company_id, external_source, category, external_code, internal_code, is_active, row_version, updated_at
+  const rows = db.provider==='mssql'&&!db.singleIdentityRouting ? await q('EXEC dbo.inattend_company_mapping_active ?,?', [tenantId,companyId]) : await q(
+    `SELECT id, tenant_id, company_id, external_source, category, external_code, internal_code, is_active, row_version, updated_at
      FROM external_code_mappings
      WHERE tenant_id=? AND (company_id IS NULL OR company_id=?) AND is_active=1`,
     [tenantId, companyId]
@@ -90,7 +90,7 @@ export async function detectUnmappedCandidates(q, tenantId, companyId, db = {}) 
   const lookup = await loadExternalCodeLookup(q, tenantId, companyId,db);
   const candidates = new Map();
 
-  const scopedRows=db.provider==='mssql'?await q('EXEC dbo.inattend_company_unmapped_candidates ?,?',[tenantId,companyId]):null;
+  const scopedRows=db.provider==='mssql'&&!db.singleIdentityRouting?await q('EXEC dbo.inattend_company_unmapped_candidates ?,?',[tenantId,companyId]):null;
   if(scopedRows&&(!Array.isArray(scopedRows)||scopedRows.length>200||scopedRows.some(r=>!['dlq','employee'].includes(r.kind)||typeof r.company_id!=='string'||r.company_id.toLowerCase()!==companyId.toLowerCase())))throw new Error('Invalid scoped candidate lookup result.');
   const dlqRows = scopedRows ? scopedRows.filter(r=>r.kind==='dlq') : await q(
     `SELECT d.error_code, d.error_message, d.raw_row_json, r.source_system

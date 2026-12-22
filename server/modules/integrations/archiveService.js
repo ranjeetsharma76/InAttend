@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import {randomUUID} from 'node:crypto';
 import {requireCompanyOwnedIntegration} from './archiveBoundary.js';
+import {changeSingleIdentityArchive} from './singleIdentityArchive.js';
 
 const request=z.object({rowVersion:z.number().int().min(1),reason:z.string().trim().min(1).max(400)}).strict();
 const kinds={mapping:{table:'external_code_mappings',flag:'is_active'},connection:{table:'integration_connections',flag:'is_enabled'}};
@@ -9,6 +10,11 @@ const fail=(message,status,code)=>Object.assign(new Error(message),{status,code}
 // SQLite serializes this read and update with BEGIN IMMEDIATE. Other providers
 // remain closed until their locking and tenant identities are exercised live.
 export async function changeIntegrationArchive({db,user,sessionTokenHash,id,kind,restore,body,audit}){
+ if(db.provider==='mssql'&&db.singleIdentityRouting){
+  if(!kinds[kind]||typeof restore!=='boolean')throw new Error('Invalid archive operation.');
+  const {rowVersion,reason}=request.parse(body);
+  return changeSingleIdentityArchive({db,user,sessionTokenHash,id,kind,restore,rowVersion,reason,audit});
+ }
  // The standard database assembly does not install this staged adapter. It may
  // only be supplied by trusted server configuration after deployment review.
  if(db.provider==='mssql'&&typeof db.orgArchiveIdentity==='function'){

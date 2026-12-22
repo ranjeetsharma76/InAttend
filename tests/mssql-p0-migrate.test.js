@@ -10,15 +10,15 @@ function fixture(){
  class Pool{async connect(){}async close(){calls.push('close')}}
  class Transaction{async begin(){calls.push('begin')}async commit(){calls.push('commit')}async rollback(){calls.push('rollback')}}
  class Request{input(){return this}async query(sql){calls.push(sql.includes('Fixture identity mismatch')?'guard':'sql');return {recordset:[]}}}
- return {intent,observed,calls,driver:{ConnectionPool:Pool,Transaction,Request},passwords:{migration:`T${'a'.repeat(40)}!a9`},baseline:['CREATE TABLE test (id int)'],steps:[{version:135,name:'test',statements:[]}],inspect:async()=>({ok:true,checks:Array(45).fill({})})};
+ return {intent,observed,calls,driver:{ConnectionPool:Pool,Transaction,Request},passwords:{migration:`T${'a'.repeat(40)}!a9`},baseline:['CREATE TABLE test (id int)'],steps:[{version:138,name:'test',statements:[]}],inspect:async()=>({ok:true,checks:Array(45).fill({})})};
 }
 test('fixture migration checks identity in every pinned transaction',async()=>{
- const f=fixture();assert.deepEqual(await migrateP0Fixture(f),{schemaVersion:135,schemaHealthChecks:45});
+ const f=fixture();assert.deepEqual(await migrateP0Fixture(f),{schemaVersion:138,schemaHealthChecks:45});
  for(let i=0;i<f.calls.length;i++)if(f.calls[i]==='begin')assert.equal(f.calls[i+1],'guard');
  assert.equal(f.calls.at(-1),'close');
 });
 test('fixture migration refuses deferred 0068 and wrong ownership before connecting',async()=>{
- const f=fixture();await assert.rejects(migrateP0Fixture({...f,steps:[{version:68},{version:135}]}),/0068/);assert.deepEqual(f.calls,[]);
+ const f=fixture();await assert.rejects(migrateP0Fixture({...f,steps:[{version:68},{version:138}]}),/0068/);assert.deepEqual(f.calls,[]);
  await assert.rejects(migrateP0Fixture({...f,observed:{...f.observed,marker:'b'.repeat(48)}}),/ownership/);assert.deepEqual(f.calls,[]);
 });
 test('fixture migration rejects incomplete schema health verification',async()=>{

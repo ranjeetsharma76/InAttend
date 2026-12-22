@@ -43,11 +43,13 @@ export function countUnresolvedModelPermissions(rows,{metadataVisible,expectedCo
 
 // Use counts from the same control connection used for any later creation.
 // A quiet earlier sample is not permission to create a fixture later.
-export function workloadStopReasons({otherUserSessions,otherActiveUserRequests,backupRestoreRequests}){
+export function workloadStopReasons({otherUserSessions,otherActiveUserRequests,backupRestoreRequests,otherNonMasterSessions},{allowIdleMasterSessions=false}={}){
  const sessions=count(otherUserSessions,'other user sessions');
  const requests=count(otherActiveUserRequests,'other active user requests');
  const backups=count(backupRestoreRequests,'backup or restore requests');
- return [sessions>1?'other_user_sessions':null,requests>0?'other_active_user_requests':null,backups>0?'backup_or_restore':null].filter(Boolean);
+ const nonMaster=allowIdleMasterSessions?count(otherNonMasterSessions,'other non-master sessions'):0;
+ if(nonMaster>sessions)throw new Error('Invalid session counts.');
+ return [(allowIdleMasterSessions?(nonMaster>0||sessions>10):sessions>1)?'other_user_sessions':null,requests>0?'other_active_user_requests':null,backups>0?'backup_or_restore':null].filter(Boolean);
 }
 
 // knownExists calibrates the service account in the same directory. An absent
@@ -66,7 +68,7 @@ export function assertFileProbe({knownExists,absentExists,parentExists,knownPath
  return true;
 }
 
-export function assertP0Preflight(facts,{expectedServer,minFreeBytes}){
+export function assertP0Preflight(facts,{expectedServer,minFreeBytes,allowIdleMasterSessions=false}){
  if(!facts||typeof facts!=='object'||typeof expectedServer!=='string'||!expectedServer.trim())throw new Error('Preflight facts and expected server are required.');
  exact(facts.server,expectedServer,'server identity');
  exact(facts.service,'MSSQLSERVER','default instance');
@@ -79,7 +81,7 @@ export function assertP0Preflight(facts,{expectedServer,minFreeBytes}){
  // Model is copied into every new database. Unknown permission targets cannot
  // be treated as harmless defaults without independently resolving them.
  for(const key of ['customModelObjects','customModelPrincipals','customModelSchemas','unresolvedModelPermissions','databaseNameCollisions','loginNameCollisions'])exact(count(facts[key],key),0,key);
- const workload=workloadStopReasons(facts);
+ const workload=workloadStopReasons(facts,{allowIdleMasterSessions});
  if(workload.length)throw new Error(`Preflight failed: ${workload.join(', ')}.`);
  if(!Number.isSafeInteger(minFreeBytes)||minFreeBytes<=0||count(facts.freeBytes,'free bytes')<minFreeBytes)throw new Error('Preflight failed: insufficient verified capacity.');
  assertFileProbe(facts.dataFileProbe||{});assertFileProbe(facts.logFileProbe||{});

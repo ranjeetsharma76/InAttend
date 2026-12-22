@@ -161,11 +161,14 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
     if(isMssql&&step===3)return <details className="setup-help"><summary>About optional organization setup</summary><ul>
       <li>You can enter your legal entity name now, or check <strong>Skip organization setup for now</strong> to rename it later under Organization settings.</li>
     </ul></details>;
-    return <details className="setup-help" open><summary>What happens when you finish? (3 SQL accounts &amp; passwords)</summary><ul>
-      <li><strong>Creates 3 restricted SQL logins automatically:</strong> when creating a new SQL Server database, InAttend creates <code>_boot</code>, <code>_run</code>, and <code>_co1</code> with least-privilege <code>EXECUTE</code> grants only — no <code>db_owner</code>, DDL, or legacy cleanup permissions.</li>
-      <li><strong>Why 3 accounts?</strong> Separation of duties for security: <code>_boot</code> (startup checks only), <code>_run</code> (restricted runtime routing), and <code>_co1</code> (scoped strictly to your company's approved procedures).</li>
-      <li><strong>Do you need to maintain their passwords? No.</strong> InAttend generates strong random passwords automatically and stores them inside protected <code>.env.mssql</code> (<code>0600</code>). You never type or memorize them — just keep <code>.env.mssql</code> backed up securely.</li>
-      <li><strong>Locks setup:</strong> writes <code>INATTEND_TRUSTED_TENANT_ROUTING=1</code> into <code>.env.mssql</code> and permanently locks the one-time token in external <code>installation-state.json</code>. Existing databases with users are never overwritten.</li>
+    if(!isMssql)return <details className="setup-help" open><summary>What happens when you finish?</summary><ul>
+      <li>InAttend creates the initial administrator and completes setup for the local database.</li>
+      <li>The one-time setup token is locked after setup finishes.</li>
+    </ul></details>;
+    return <details className="setup-help" open><summary>What happens when you finish?</summary><ul>
+      <li>InAttend configures the database connection and creates the application SQL logins needed by the current setup.</li>
+      <li>Setup generates credentials and stores them in <code>.env.mssql</code>. Keep that file protected and included in your recovery plan.</li>
+      <li>Setup then locks the one-time token. Existing databases with users are not overwritten.</li>
     </ul></details>;
   }
 
@@ -294,7 +297,7 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
         <div><dt>RLS policies</dt><dd>{saved.rlsPolicies}</dd></div>
         <div><dt>Administrator</dt><dd>{saved.initialAdminProvisioned?`${displayName} (${username})`:'Existing users preserved'}</dd></div>
         <div><dt>Organization</dt><dd>{saved.organizationProvisioned?(saved.organizationName||companyName):'Skipped / configure after sign-in'}</dd></div>
-        {saved.identities&&<div><dt>Restricted SQL logins</dt><dd><code>{saved.identities.bootLogin}</code>, <code>{saved.identities.runtimeLogin}</code>, <code>{saved.identities.companyLogin}</code> <small>(passwords auto-managed in .env.mssql)</small></dd></div>}
+        {saved.identities&&<div><dt>Database access</dt><dd>Application connections configured</dd></div>}
         <div><dt>Saved config</dt><dd><code>{saved.configPath}</code></dd></div>
       </dl>
       {error&&<div className="alert error" role="alert">{error}</div>}

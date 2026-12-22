@@ -4,6 +4,7 @@ import { validateCustomFieldValue } from '../../../shared/imports/customFieldVal
 import { advanceEmployeeCodeSeriesIfNeeded, createEmployment, defaultSiteFor, nextAvailableEmployeeCode, resolveEmployeeName } from '../../organization.js';
 import { resolveInternalCode } from '../integrations/codeMappingsHelper.js';
 import { buildEmployeeLookupMaps, isDeltaUnchanged, mergeWatermarks, projectRowByMapping } from './importHelpers.js';
+import {expireSharedSessions} from '../../auth-session-scope.js';
 
 function normEmail(v) { return String(v || '').trim().toLowerCase(); }
 function todayYmd() { return new Date().toISOString().slice(0, 10); }
@@ -170,7 +171,8 @@ export async function runEmployeesMapper(q, ctx, { records, mapping, cfDefs, dry
         await q("UPDATE employments SET end_date=?, end_reason='HRIS Exit Sync' WHERE employee_id=? AND company_id=? AND end_date IS NULL", [exitDate, empId, companyId]);
         const accts = await q('SELECT user_id FROM employee_accounts WHERE company_id=? AND employee_id=?', [companyId, empId]);
         for (const a of accts) {
-          if (ctx.provider === 'mssql') await q('EXEC dbo.inattend_revoke_user_sessions ?, ?', [a.user_id, companyId]);
+          if (ctx.singleIdentityRouting) await expireSharedSessions(q,{companyId,userId:a.user_id});
+          else if (ctx.provider === 'mssql') await q('EXEC dbo.inattend_revoke_user_sessions ?, ?', [a.user_id, companyId]);
           else await q('DELETE FROM sessions WHERE user_id=?', [a.user_id]);
         }
       }

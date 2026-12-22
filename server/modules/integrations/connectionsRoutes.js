@@ -152,7 +152,7 @@ export function registerConnectionsRoutes(app, { db, auth, can, wrap, audit }) {
           'SELECT * FROM integration_connections WHERE tenant_id=? AND (company_id IS NULL OR company_id=?) ORDER BY name ASC',
           [req.user.tenant_id||req.user.home_company_id|| req.user.company_id, req.user.company_id]
         );
-    res.json({ connections: rows.map(sanitizeConnectionRow), archiveSupported: db.provider==='sqlite'||(db.provider==='mssql'&&typeof db.orgArchiveIdentity==='function') });
+    res.json({ connections: rows.map(sanitizeConnectionRow), archiveSupported: db.provider==='sqlite'||(db.provider==='mssql'&&(db.singleIdentityRouting||typeof db.orgArchiveIdentity==='function')) });
   }));
 
   app.post('/api/integrations/connections', auth, gateHris, canInt, wrap(async (req, res) => {

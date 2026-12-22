@@ -1,4 +1,4 @@
-import {assertTrustedTenantAccess} from './db-trusted-tenant.js';
+import {assertTrustedTenantAccess,resolveSingleIdentityTenant} from './db-trusted-tenant.js';
 
 // Scoped transactions are an opt-in foundation. Existing database queries are not yet RLS-enforced.
 // The caller must pass server-resolved authorization, never request parameters directly.
@@ -93,7 +93,7 @@ export async function withMssqlCompanyScope(config, identity, fn, driver, poolFo
 
 // Expose the same query callback contract as database.transaction, while
 // binding authorization and SQL execution to the very same connection.
-export function createScopedTransaction({provider,transaction,execute,pool,connectionConfig,driver,resolveCompanyConnection,postgresPoolFor,mssqlPoolFor}) {
+export function createScopedTransaction({provider,transaction,execute,pool,connectionConfig,driver,resolveCompanyConnection,postgresPoolFor,mssqlPoolFor,singleIdentityRouting=false}) {
   return async (identity,fn) => {
     const company=authorizedCompanyScope(identity);
     if(provider==='sqlite'){
@@ -106,14 +106,19 @@ export function createScopedTransaction({provider,transaction,execute,pool,conne
       const query=(sql,args=[])=>execute(connection,sql,args);
       // An explicitly configured company login must be provisioned by the database
       // administrator. A matching session setting alone is not a trusted identity.
-      if(scopedConfig){
+      if(scopedConfig&&!singleIdentityRouting){
         const sql=provider==='postgres'
           ? 'SELECT public.inattend_company_scope_authorized(?) AS authorized'
           : 'SELECT permitted AS authorized FROM dbo.inattend_company_scope_authorized(?)';
         const rows=await query(sql,[company]);
         if(rows.length!==1||![true,1].includes(rows[0]?.authorized))throw new Error('Database principal is not authorized for this company.');
       }
-      if(identity.tenant_id!==undefined)await assertTrustedTenantAccess(query,provider,identity.tenant_id);
+      if(identity.tenant_id!==undefined){
+        if(singleIdentityRouting){
+          const tenant=await resolveSingleIdentityTenant(query,company);
+          if(typeof identity.tenant_id!=='string'||tenant.toLowerCase()!==identity.tenant_id.toLowerCase())throw new Error('Company tenant does not match the verified tenant.');
+        }else await assertTrustedTenantAccess(query,provider,identity.tenant_id);
+      }
       return fn(query);
     };
     if(provider==='postgres')return withPostgresCompanyScope(scopedConfig?postgresPoolFor(scopedConfig):pool,identity,

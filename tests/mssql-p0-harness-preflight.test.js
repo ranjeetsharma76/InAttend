@@ -36,6 +36,10 @@ test('P0 preflight rejects uncertain identity, activity, collisions and capacity
 test('workload guard reports every aggregate stop reason and rejects ambiguous counts',()=>{
  assert.deepEqual(workloadStopReasons({otherUserSessions:1,otherActiveUserRequests:0,backupRestoreRequests:0}),[]);
  assert.deepEqual(workloadStopReasons({otherUserSessions:3,otherActiveUserRequests:1,backupRestoreRequests:1}),['other_user_sessions','other_active_user_requests','backup_or_restore']);
+ assert.deepEqual(workloadStopReasons({otherUserSessions:3,otherNonMasterSessions:0,otherActiveUserRequests:0,backupRestoreRequests:0},{allowIdleMasterSessions:true}),[]);
+ assert.deepEqual(workloadStopReasons({otherUserSessions:3,otherNonMasterSessions:1,otherActiveUserRequests:0,backupRestoreRequests:0},{allowIdleMasterSessions:true}),['other_user_sessions']);
+ assert.deepEqual(workloadStopReasons({otherUserSessions:3,otherNonMasterSessions:0,otherActiveUserRequests:1,backupRestoreRequests:0},{allowIdleMasterSessions:true}),['other_active_user_requests']);
+ assert.throws(()=>workloadStopReasons({otherUserSessions:3,otherActiveUserRequests:0,backupRestoreRequests:0},{allowIdleMasterSessions:true}));
  assert.throws(()=>workloadStopReasons({otherUserSessions:3,otherActiveUserRequests:null,backupRestoreRequests:0}));
 });
 

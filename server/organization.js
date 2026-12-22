@@ -178,7 +178,7 @@ export function registerOrganization(app,{db,auth,can,canAtSite,canAtSiteRead=ca
   }));
   // A new legal entity. The creator receives the same roles there that they hold in the current company.
   app.post('/api/org/companies',auth,can('org.write'),wrap(async(req,res)=>{
-    if(db.trustedTenantRouting)throw fail('Company creation requires trusted tenant membership and database principal provisioning.',409);
+    if(db.trustedTenantRouting&&!db.singleIdentityRouting)throw fail('Company creation requires trusted tenant membership and database principal provisioning.',409);
     const d=z.object({
       name:text(1,160),
       legalCode:optStr(32).transform(v=>v?v.toUpperCase():null),
@@ -195,9 +195,18 @@ export function registerOrganization(app,{db,auth,can,canAtSite,canAtSiteRead=ca
       siteType:optStr(40),
       timeZone:zone.default(DEFAULT_TIME_ZONE)
     }).parse(req.body),id=randomUUID(),now=new Date().toISOString();
-    await db.transaction(async q=>{
+    const companyTransaction=db.singleIdentityRouting?fn=>db.scopedTransaction(req.user,fn):db.transaction;
+    await companyTransaction(async q=>{
+      if(db.singleIdentityRouting){
+        if(!req.sessionTokenHash||!req.user.tenant_id)throw fail('An authenticated organization session is required.',401);
+        const sessions=await q("SELECT s.user_id FROM sessions s WITH (UPDLOCK,HOLDLOCK) JOIN users u ON u.id=s.user_id AND u.company_id=s.company_id WHERE s.token_hash=? AND s.user_id=? AND s.expires_at>? AND COALESCE(u.status,'Active')='Active'",[req.sessionTokenHash,req.user.id,now]);
+        if(sessions.length!==1)throw fail('The authenticated session is no longer active.',401);
+        const roles=await q("SELECT role FROM role_assignments WITH (UPDLOCK,HOLDLOCK) WHERE user_id=? AND company_id=? AND site_id IS NULL AND role='hr_admin'",[req.user.id,req.user.company_id]);
+        if(roles.length!==1)throw fail('Organization permission is no longer active.',403);
+      }
       const same=await q(`SELECT id FROM companies WHERE LOWER(name)=LOWER(?) AND id IN (${req.user.companies.map(()=>'?').join(',')})`,[d.name,...req.user.companies]);if(same.length)throw fail('A company with this name already exists.',409);
       await q('INSERT INTO companies(id,name,legal_code,registration_number,tax_id,country,currency,fy_start_month,address,contact_email,contact_phone,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',[id,d.name,d.legalCode,d.registrationNumber,d.taxId,d.country,d.currency||'INR',d.fyStartMonth||4,d.address,d.contactEmail,d.contactPhone,now]);
+      if(db.singleIdentityRouting)await q('EXEC dbo.inattend_single_identity_enroll_company ?,?,?,?',[req.user.tenant_id,req.user.company_id,id,req.user.id]);
       const siteId=randomUUID();
       await q('INSERT INTO sites(id,company_id,code,name,site_type,time_zone,country,status,created_at) VALUES(?,?,?,?,?,?,?,?,?)',[siteId,id,d.siteCode,d.siteName,d.siteType||'Head Office',d.timeZone,d.country||null,'Active',now]);
       await q('INSERT INTO site_time_zones(id,company_id,site_id,effective_from,time_zone,recorded_at,recorded_by) VALUES(?,?,?,?,?,?,?)',[randomUUID(),id,siteId,'0001-01-01',d.timeZone,now,req.user.id]);
@@ -205,7 +214,9 @@ export function registerOrganization(app,{db,auth,can,canAtSite,canAtSiteRead=ca
       for(const r of roles)await q('INSERT INTO role_assignments(id,user_id,company_id,role,created_at,created_by) VALUES(?,?,?,?,?,?)',[randomUUID(),req.user.id,id,r.role,now,req.user.id]);
       await audit(q,req.user,'company.created',id);
     });
-    res.status(201).json({id});
+    let inventoryWarning;
+    if(db.singleIdentityRouting){try{await db.refreshCompanyInventory({force:true})}catch{inventoryWarning='Company created; the company list will refresh when database access is restored.'}}
+    res.status(201).json({id,...(inventoryWarning?{warning:inventoryWarning}:{})});
   }));
   app.patch('/api/org/companies/:id',auth,can('org.write'),wrap(async(req,res)=>{
     if(req.params.id!==req.user.company_id)throw fail('Switch to this company before updating its profile.',403);

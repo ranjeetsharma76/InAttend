@@ -75,6 +75,9 @@ import {companyDlqReadMigration} from './modules/integrations/companyDlqReadMigr
 import {companyIntegrationConnectionsMigration} from './modules/integrations/companyIntegrationConnectionsMigration.js';
 import {companyDlqAndExportOpsMigration} from './modules/integrations/companyDlqAndExportOpsMigration.js';
 import {companySyncAndExportMigration} from './modules/integrations/companySyncAndExportMigration.js';
+import {singleIdentityTenantMigration} from './modules/integrations/singleIdentityTenantMigration.js';
+import {singleIdentityCompanyEnrollmentMigration} from './modules/onboarding/singleIdentityCompanyEnrollmentMigration.js';
+import {singleIdentityRoleRevocationMigration} from './modules/onboarding/singleIdentityRoleRevocationMigration.js';
 
 const statements = [
   'CREATE TABLE IF NOT EXISTS setup_lock (id VARCHAR(16) PRIMARY KEY)',
@@ -774,7 +777,10 @@ export const migrations = [
   companyDlqReadMigration,
   companyIntegrationConnectionsMigration,
   companyDlqAndExportOpsMigration,
-  companySyncAndExportMigration
+  companySyncAndExportMigration,
+  singleIdentityTenantMigration,
+  singleIdentityCompanyEnrollmentMigration,
+  singleIdentityRoleRevocationMigration
 ];
 export const baselineStatements = statements;
 // Default time zone for sites created automatically. Each site's time zone can be changed in Organization.
@@ -789,7 +795,7 @@ async function applyMigrations(query,transaction,provider){
   return Math.max(...migrations.map(m=>m.version));
 }
 
-export async function openDatabase({provider='sqlite', url, sqlitePath='.data/inattend.db', companyConnections, bootstrapUrl, schemaMode='migrate', trustedTenantRouting=false}={}) {
+export async function openDatabase({provider='sqlite', url, sqlitePath='.data/inattend.db', companyConnections, bootstrapUrl, schemaMode='migrate', trustedTenantRouting=false, singleIdentityCompanyIds}={}) {
   if (!SUPPORTED_DB_PROVIDERS.includes(provider)) throw new Error(`DB_PROVIDER must be one of: ${SUPPORTED_DB_PROVIDERS.join(', ')}.`);
   if (provider !== 'sqlite' && !url) throw new Error('DATABASE_URL is required for the selected provider.');
   if(!['migrate','verify'].includes(schemaMode))throw new Error('Invalid database schema mode.');
@@ -798,7 +804,12 @@ export async function openDatabase({provider='sqlite', url, sqlitePath='.data/in
   const mssqlCompanyPools=new Map();
   if(provider==='mssql'&&(companyConnections||bootstrapUrl))mssqlMod=(await import('mssql')).default;
   const {createCompanyConnectionResolver}=await import('./db-company-connections.js');
-  const resolveCompanyConnection=createCompanyConnectionResolver({provider,baseUrl:url,raw:companyConnections,parseMssql:mssqlMod?.ConnectionPool.parseConnectionString.bind(mssqlMod.ConnectionPool)});
+  const singleIdentityRouting=singleIdentityCompanyIds!==undefined;
+  if(singleIdentityRouting&&(provider!=='mssql'||!trustedTenantRouting||companyConnections||bootstrapUrl))throw new Error('Invalid single-identity database configuration.');
+  const {createSingleIdentityCompanyResolver}=await import('./mssql-single-identity-routing.js');
+  const resolveCompanyConnection=singleIdentityRouting
+    ?createSingleIdentityCompanyResolver({connection:url,companyIds:singleIdentityCompanyIds})
+    :createCompanyConnectionResolver({provider,baseUrl:url,raw:companyConnections,parseMssql:mssqlMod?.ConnectionPool.parseConnectionString.bind(mssqlMod.ConnectionPool)});
   if(bootstrapUrl){
     if(!['postgres','mssql'].includes(provider))throw new Error('Bootstrap database connections require PostgreSQL or SQL Server.');
     let configured;try{configured=companyConnections?JSON.parse(companyConnections):{}}catch{throw new Error('Company database connection configuration is invalid.')}
@@ -806,7 +817,7 @@ export async function openDatabase({provider='sqlite', url, sqlitePath='.data/in
     createCompanyConnectionResolver({provider,baseUrl:url,raw:JSON.stringify({...configured,[bootstrapId]:bootstrapUrl}),parseMssql:mssqlMod?.ConnectionPool.parseConnectionString.bind(mssqlMod.ConnectionPool)});
   }
   if(trustedTenantRouting&&(!['postgres','mssql'].includes(provider)||!resolveCompanyConnection))throw new Error('Trusted tenant routing requires company-specific PostgreSQL or SQL Server principals.');
-  if(trustedTenantRouting&&!bootstrapUrl)throw new Error('Trusted tenant routing requires a separate bootstrap database identity.');
+  if(trustedTenantRouting&&!bootstrapUrl&&!singleIdentityRouting)throw new Error('Trusted tenant routing requires a separate bootstrap database identity.');
   if (provider === 'sqlite') {
     if (sqlitePath !== ':memory:') mkdirSync(dirname(resolve(sqlitePath)),{recursive:true});
     db = new DatabaseSync(sqlitePath); db.exec('PRAGMA foreign_keys=ON'); db.exec('PRAGMA busy_timeout=5000');
@@ -885,9 +896,21 @@ export async function openDatabase({provider='sqlite', url, sqlitePath='.data/in
     }
     return entry;
   };
-  const tenantResolutionTransaction=createScopedTransaction({provider,transaction,execute,pool,connectionConfig:url,driver:mssqlMod,resolveCompanyConnection,postgresPoolFor,mssqlPoolFor});
+  const tenantResolutionTransaction=createScopedTransaction({provider,transaction,execute,pool,connectionConfig:url,driver:mssqlMod,resolveCompanyConnection,postgresPoolFor,mssqlPoolFor,singleIdentityRouting});
   const scopedTransaction=requireTrustedTenantForTransactions(tenantResolutionTransaction,trustedTenantRouting);
-  const {resolveTrustedTenant}=await import('./db-trusted-tenant.js');
+  const {resolveTrustedTenant,resolveSingleIdentityTenant}=await import('./db-trusted-tenant.js');
+  const {createSingleIdentityInventoryRefresh}=await import('./mssql-single-identity-inventory.js');
+  const anchorCompany=singleIdentityRouting?resolveCompanyConnection.companyIds()[0]:null;
+  const refreshCompanyInventory=singleIdentityRouting?createSingleIdentityInventoryRefresh({
+    connection:url,anchorCompany,
+    queryCompanies:()=>query('SELECT TOP (1001) id FROM dbo.companies ORDER BY id'),
+    resolveAnchorTenant:()=>tenantResolutionTransaction({company_id:anchorCompany,companies:[anchorCompany]},q=>resolveSingleIdentityTenant(q,anchorCompany)),
+    resolveCandidateTenant:(company,resolver)=>{
+      const tx=createScopedTransaction({provider,transaction,execute,pool,connectionConfig:url,driver:mssqlMod,resolveCompanyConnection:resolver,postgresPoolFor,singleIdentityRouting:true});
+      return tx({company_id:company,companies:[company]},q=>resolveSingleIdentityTenant(q,company,{allowUnmapped:true}));
+    },
+    replace:ids=>resolveCompanyConnection.replaceCompanyIds(ids)
+  }):null;
   const {discoverySql}=await import('./bootstrap-discovery.js');
   return {
     provider,
@@ -901,7 +924,9 @@ export async function openDatabase({provider='sqlite', url, sqlitePath='.data/in
     scopedTransaction,
     configuredCompanyIds:resolveCompanyConnection?.companyIds,
     trustedTenantRouting,
-    resolveTrustedCompanyTenant:trustedTenantRouting?(identity=>tenantResolutionTransaction(identity,q=>resolveTrustedTenant(q,provider))):null,
+    singleIdentityRouting,
+    refreshCompanyInventory,
+    resolveTrustedCompanyTenant:trustedTenantRouting?(identity=>tenantResolutionTransaction(identity,q=>singleIdentityRouting?resolveSingleIdentityTenant(q,identity.company_id):resolveTrustedTenant(q,provider))):null,
     schemaVersion,
     backupTo: provider === 'sqlite' ? async destPath => {
       if (sqlitePath === ':memory:') throw Object.assign(new Error('In-memory SQLite databases cannot be snapshotted to disk.'), { status: 400 });

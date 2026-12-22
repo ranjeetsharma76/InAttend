@@ -22,3 +22,14 @@ test('SQL Server mapping reads fail closed on an older schema',async()=>{
  let touched=false;const db={provider:'mssql',schemaVersion:116,scopedTransaction:async()=>{touched=true}};
  await assert.rejects(listCompanyMappingsScoped({db,user:{tenant_id:randomUUID(),company_id:randomUUID()}}),e=>e.status===409&&e.code==='MAPPING_SCOPE_UNAVAILABLE');assert.equal(touched,false);
 });
+
+test('shared SQL identity mapping reads filter by verified tenant and company',async()=>{
+ const user={tenant_id:randomUUID(),company_id:randomUUID()},id=randomUUID();
+ const db={provider:'mssql',singleIdentityRouting:true,schemaVersion:136,scopedTransaction:async(_u,fn)=>fn(async(sql,args)=>{
+  assert.match(sql,/tenant_id=\?/);assert.match(sql,/company_id=\?/);
+  assert.equal(args[0],user.tenant_id);assert.equal(args[1],user.company_id);
+  if(sql.startsWith('SELECT COUNT'))return [{total_count:1}];
+  return [{id,tenant_id:user.tenant_id,company_id:user.company_id,external_source:'GENERIC',category:'SITE',external_code:'a',internal_code:'b',is_active:1,row_version:1,updated_at:'now'}];
+ })};
+ const result=await listCompanyMappingsScoped({db,user});assert.equal(result.total,1);assert.equal(result.mappings[0].id,id);
+});

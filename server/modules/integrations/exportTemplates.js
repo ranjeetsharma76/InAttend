@@ -3,6 +3,7 @@ import { EXPORT_TEMPLATE_META, EXPORT_TEMPLATE_TYPES } from '../../../shared/int
 import { buildCsv } from '../../../shared/imports/csvUtils.js';
 import { loadExternalCodeLookup, resolveExternalCode } from './codeMappingsHelper.js';
 import { getCompanySealedDraft, listCompanySealedSnapshots, getCompanyEvidenceSnapshot } from './companySyncAndExportService.js';
+import {buildPaidLeaveCounts} from './exportLeaveCounts.js';
 
 const fail = (message, status, code) => Object.assign(new Error(message), { status, code });
 const sha256 = s => createHash('sha256').update(s, 'utf8').digest('hex');
@@ -31,7 +32,7 @@ function trackWarning(warningsMap, category, internalCode) {
 }
 
 async function loadSealedPeriodSnapshots(q, tenantId, companyId, periodKey, db = {}) {
-  const drafts = db.provider === 'mssql'
+  const drafts = db.provider === 'mssql'&&!db.singleIdentityRouting
     ? await getCompanySealedDraft(q, { tenant: tenantId, company: companyId, periodKey })
     : await q(
         `SELECT d.id, d.period, COALESCE(r.state, 'Open') AS state
@@ -44,10 +45,10 @@ async function loadSealedPeriodSnapshots(q, tenantId, companyId, periodKey, db =
   if (drafts[0].state !== 'Sealed') {
     throw fail(`Period ${periodKey} is currently "${drafts[0].state}". Sealed outbound exports require a Sealed snapshot.`, 409, 'PERIOD_NOT_SEALED');
   }
-  const snaps = db.provider === 'mssql'
+  const snaps = db.provider === 'mssql'&&!db.singleIdentityRouting
     ? await listCompanySealedSnapshots(q, { tenant: tenantId, company: companyId, draftId: drafts[0].id })
     : await q(
-        'SELECT id, version, evidence_snapshot_id, payload, sha256, sealed_at FROM payroll_sealed_snapshots WHERE company_id=? AND draft_id=? ORDER BY version DESC',
+        'SELECT id, version, evidence_snapshot_id, payload, sha256, sealed_at FROM payroll_sealed_snapshots WHERE company_id=? AND draft_id=? ORDER BY version DESC LIMIT 2',
         [companyId, drafts[0].id]
       );
   if (!snaps.length) throw fail(`No sealed snapshot found for period ${periodKey}.`, 409, 'PERIOD_NOT_SEALED');
@@ -103,13 +104,17 @@ export async function generateSealedExportPackage(q, user, { periodKey, template
   }
 
   const lookup=await loadExternalCodeLookup(q, tenantId, companyId,db);
-  const leaves=await q("SELECT employee_id, SUM(leave_days) AS paid_days FROM leave_requests r LEFT JOIN leave_types t ON t.id=r.leave_type_id AND t.company_id=r.company_id WHERE r.company_id=? AND r.status='Approved' AND COALESCE(t.paid,1)=1 AND r.start_date<=? AND r.end_date>=? GROUP BY employee_id", [companyId, `${periodKey}-31`, `${periodKey}-01`]).catch(() => []);
-  const odRows=await q("SELECT employee_id, COUNT(*) AS od_days FROM ot_od_records WHERE company_id=? AND record_type='OD' AND status IN ('Approved','Settled') AND record_date>=? AND record_date<=? GROUP BY employee_id", [companyId, `${periodKey}-01`, `${periodKey}-31`]).catch(() => []);
-  const lateRows=await q('SELECT employee_id, COUNT(*) AS late_cnt FROM attendance_daily WHERE company_id=? AND attendance_date>=? AND attendance_date<=? AND late_minutes>0 GROUP BY employee_id', [companyId, `${periodKey}-01`, `${periodKey}-31`]).catch(() => []);
-
-  const paidLeaveByEmp = new Map(leaves.map(l => [l.employee_id, Number(l.paid_days || 0)]));
-  const odByEmp = new Map(odRows.map(o => [o.employee_id, Number(o.od_days || 0)]));
-  const lateByEmp = new Map(lateRows.map(l => [l.employee_id, Number(l.late_cnt || 0)]));
+  const summaryTemplate=['PAYROLL_LOP_SUMMARY','TALLY_ZOHO_SUMMARY','GENERIC_CA_MUSTER'].includes(templateType);
+  const periodStart=`${periodKey}-01`,nextPeriod=new Date(Date.UTC(Number(periodKey.slice(0,4)),Number(periodKey.slice(5,7)),1)).toISOString().slice(0,10);
+  const dataWarnings=[];
+  const optionalRows=async(label,sql,args)=>{try{return await q(sql,args)}catch{dataWarnings.push(`${label} unavailable; corresponding export cells are blank.`);return null}};
+  const leaves=summaryTemplate?await optionalRows('Paid leave',"SELECT r.employee_id,r.calendar_snapshot,r.leave_days,t.paid FROM leave_requests r LEFT JOIN leave_types t ON t.id=r.leave_type_id AND t.company_id=r.company_id WHERE r.company_id=? AND r.status='Approved' AND r.start_date<? AND r.end_date>=?",[companyId,nextPeriod,periodStart]):[];
+  const odRows=summaryTemplate?await optionalRows('On-duty counts',"SELECT employee_id, COUNT(*) AS od_days FROM ot_od_records WHERE company_id=? AND record_type='OD' AND status IN ('Approved','Settled') AND record_date>=? AND record_date<? GROUP BY employee_id",[companyId,periodStart,nextPeriod]):[];
+  const lateRows=summaryTemplate?await optionalRows('Late counts','SELECT employee_id, COUNT(*) AS late_cnt FROM attendance_daily WHERE company_id=? AND attendance_date>=? AND attendance_date<? AND late_minutes>0 GROUP BY employee_id',[companyId,periodStart,nextPeriod]):[];
+  const leaveData=leaves===null?null:buildPaidLeaveCounts(leaves,periodStart,nextPeriod);
+  if(leaveData?.unknown.size)dataWarnings.push('Some paid leave snapshots or leave types need review; affected export cells are blank.');
+  const odByEmp = odRows===null?null:new Map(odRows.map(o => [o.employee_id, Number(o.od_days || 0)]));
+  const lateByEmp = lateRows===null?null:new Map(lateRows.map(l => [l.employee_id, Number(l.late_cnt || 0)]));
   const warningsMap = new Map();
   const extSource = meta.source || 'GENERIC';
 
@@ -156,9 +161,9 @@ export async function generateSealedExportPackage(q, user, { periodKey, template
       const extId = em.external_person_id || r.employeeNumber || r.employeeId;
       const payCode = em.payroll_code || r.employeeNumber || '';
       const cc = mapCostCenter(em.cost_center_code || '');
-      const paidLv = useRetroDelta ? 0 : round2(paidLeaveByEmp.get(r.employeeId) || 0);
-      const odDays = useRetroDelta ? 0 : round2(odByEmp.get(r.employeeId) || 0);
-      const lateCnt = useRetroDelta ? 0 : Number(lateByEmp.get(r.employeeId) || 0);
+      const paidLv = useRetroDelta ? 0 : !leaveData||leaveData.unknown.has(r.employeeId) ? '' : round2(leaveData.counts.get(r.employeeId) || 0);
+      const odDays = useRetroDelta ? 0 : !odByEmp ? '' : round2(odByEmp.get(r.employeeId) || 0);
+      const lateCnt = useRetroDelta ? 0 : !lateByEmp ? '' : Number(lateByEmp.get(r.employeeId) || 0);
       const assignment = assignmentMeta.get(r.employeeId) || {};
       // Historical snapshots do not include a canonical present-days count.
       const presentDays = r.presentDays ?? '';
@@ -191,7 +196,7 @@ export async function generateSealedExportPackage(q, user, { periodKey, template
     }
   } else if (templateType === 'SF_EXTERNAL_TIME_DATA') {
     headers = ['externalCode', 'userId', 'startDate', 'startTime', 'endDate', 'endTime', 'timeType'];
-    const evRows = db.provider === 'mssql'
+    const evRows = db.provider === 'mssql'&&!db.singleIdentityRouting
       ? await getCompanyEvidenceSnapshot(q, { tenant: tenantId, company: companyId, id: latest.evidence_snapshot_id })
       : await q('SELECT payload FROM payroll_evidence_snapshots WHERE id=? AND company_id=?', [latest.evidence_snapshot_id, companyId]);
     const ev = evRows.length ? JSON.parse(evRows[0].payload) : { shifts: [] };
@@ -230,7 +235,7 @@ export async function generateSealedExportPackage(q, user, { periodKey, template
     rowCount: rows.length,
     unmappedWarnings: [...warningsMap.values()],
     unmappedWarningCount: warningsMap.size,
-    adminNote: [meta.adminNote, smeTemplate ? 'Employee metadata, custom fields and supplementary leave, duty and late counts are read at export time; they are not frozen in older sealed snapshots. Present days are blank if unavailable in the snapshot.' : null].filter(Boolean).join(' ') || null,
+    adminNote: [meta.adminNote, summaryTemplate ? 'Supplementary leave, duty and late counts are read at export time; they are not frozen in older sealed snapshots.' : null, smeTemplate ? 'Employee metadata and custom fields are read at export time. Present days are blank if unavailable in the snapshot.' : null, ...dataWarnings].filter(Boolean).join(' ') || null,
     checksumSha256,
     csvText,
     filename: `inattend-${templateType.toLowerCase()}-${periodKey}-v${latest.version}${useRetroDelta ? '-retro' : ''}.csv`,

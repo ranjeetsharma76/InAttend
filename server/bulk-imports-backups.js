@@ -7,6 +7,7 @@ import { initializePreboardingForEmployee } from './lifecycle-compliance.js';
 import { hashPassword, tokenHash, validatePassword } from './security.js';
 import { discoveredCompanyIdentity, requestScopedDb } from './db-scoped-view.js';
 import {discover} from './bootstrap-discovery.js';
+import {expireSharedSessions} from './auth-session-scope.js';
 import { sendDirectSmtpEmail } from './analytics-alerts.js';
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -361,7 +362,9 @@ export async function issuePasswordResetToken(db, { user, email, originUrl = '',
   const nowIso = new Date().toISOString();
   const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
   await db.transaction(async q => {
-    if (db.provider === 'mssql') {
+    if (db.singleIdentityRouting) {
+      await q('UPDATE password_reset_tokens SET used_at=? WHERE user_id=? AND company_id=? AND used_at IS NULL',[new Date().toISOString(),user.id,user.company_id]);
+    } else if (db.provider === 'mssql') {
       await q('EXEC dbo.inattend_scoped_invalidate_password_resets ?, ?, 1', [user.id, user.company_id]);
     } else {
       await q('DELETE FROM password_reset_tokens WHERE user_id=? AND company_id=? AND used_at IS NULL', [user.id,user.company_id]);
@@ -588,7 +591,8 @@ export function registerBulkImportsAndBackups(app, { db, auth, can, wrap, audit,
       if((current[0].status||'Active')!=='Active')throw fail('This account has been disabled and cannot reset its password.',403);
       await q('UPDATE users SET password_hash=? WHERE id=? AND company_id=?', [hashPassword(data.newPassword), rec.user_id,rec.company_id]);
       await q('UPDATE password_reset_tokens SET used_at=? WHERE id=? AND company_id=? AND user_id=?', [lockedNow,rec.id,rec.company_id,rec.user_id]);
-      if (db.provider === 'mssql') await q('EXEC dbo.inattend_revoke_user_sessions ?, ?', [rec.user_id, rec.company_id]);
+      if (db.singleIdentityRouting) await expireSharedSessions(q,{companyId:rec.company_id,userId:rec.user_id});
+      else if (db.provider === 'mssql') await q('EXEC dbo.inattend_revoke_user_sessions ?, ?', [rec.user_id, rec.company_id]);
       else await q('DELETE FROM sessions WHERE user_id=?', [rec.user_id]);
       await audit(q, { company_id: rec.company_id, id: rec.user_id }, 'auth.password_reset_completed', `user:${current[0].username.slice(0, 80)}`);
     });

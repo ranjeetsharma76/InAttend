@@ -42,15 +42,13 @@ test('normal empty-installation and sign-in states retain their forms',()=>{
  assert.match(login,/name="username"/);assert.match(login,/Sign in to inAttend/);
 });
 
-test('guided setup fails closed when the server database is not SQLite',()=>{
+test('guided setup offers SQL Server while unsupported SQLite configurations cannot continue',()=>{
  const Wizard=loadComponent('src/features/SetupWizard.tsx');
- for(const dbProvider of ['mssql','postgres',undefined]){
+ for(const dbProvider of ['postgres',undefined]){
   const html=renderToStaticMarkup(React.createElement(Wizard,{setupEnabled:true,dbProvider,onComplete:()=>{}}));
-  assert.match(html,/requires a server configured with SQLite/);
   assert.match(html,/<button[^>]*disabled[^>]*>Continue<\/button>/);
  }
  const mssqlHtml=renderToStaticMarkup(React.createElement(Wizard,{setupEnabled:true,dbProvider:'mssql',onComplete:()=>{}}));
- assert.match(mssqlHtml,/Microsoft SQL Server — not yet available/);
- assert.match(mssqlHtml,/never enter database passwords in the browser/i);
- assert.doesNotMatch(mssqlHtml,/verified through migration 0081/i);
+ assert.match(mssqlHtml,/Step 1 of 5/);
+ assert.doesNotMatch(mssqlHtml,/<button[^>]*disabled[^>]*>Continue<\/button>/);
 });

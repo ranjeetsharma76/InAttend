@@ -1,0 +1,1 @@
+-- SQL Server-specific shared-login tenant lookup; no PostgreSQL changes.

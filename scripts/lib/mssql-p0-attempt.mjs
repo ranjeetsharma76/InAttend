@@ -5,12 +5,12 @@ import {newP0Intent,writeP0Intent,assertPartialP0Identity} from './mssql-p0-inte
 import {buildP0ProvisionSql} from './mssql-p0-provision.mjs';
 import {assertP0IntentCleanup} from './mssql-p0-partial-cleanup.mjs';
 
-export async function runP0Attempt({names,server,intentPath,minFreeBytes,adapter,exercise}){
+export async function runP0Attempt({names,server,intentPath,minFreeBytes,adapter,exercise,allowIdleMasterSessions=false}){
  if(!adapter||typeof exercise!=='function')throw new Error('Fixture adapter and exercise are required.');
- const facts=await adapter.preflight(names,{server,minFreeBytes});
+ const facts=await adapter.preflight(names,{server,minFreeBytes,allowIdleMasterSessions});
  const intent=newP0Intent({server,names,files:[facts.dataFileProbe.candidatePath,facts.logFileProbe.candidatePath]});
  const passwords=Object.fromEntries(['migration','bootstrap','runtime'].map(key=>[key,`T${randomBytes(20).toString('hex')}!a9`]));
- const batch=buildP0ProvisionSql({names,server,facts,minFreeBytes,marker:intent.marker,passwords,loginSids:intent.loginSids});
+ const batch=buildP0ProvisionSql({names,server,facts,minFreeBytes,marker:intent.marker,passwords,loginSids:intent.loginSids,allowIdleMasterSessions});
  await writeP0Intent(intentPath,intent);
  let failure,result,cleanupFailure;
  try{

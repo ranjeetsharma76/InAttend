@@ -1,0 +1,20 @@
+# Single SQL identity transition
+
+The requested model uses one application SQL login for one InAttend installation. Users continue to sign in to InAttend individually. Company access is enforced by application authorization and company-scoped queries; a shared SQL login can access whatever the login itself is granted, so it does not provide a database-enforced boundary between companies. No RLS is used.
+
+## Implemented foundation
+
+- `createSingleIdentityCompanyResolver` routes authorized company identities through the same SQL connection configuration and keeps a validated company inventory.
+- The production entry point accepts explicit one-login settings. The installer can provision the account on a newly created database when started with `INATTEND_EXPERIMENTAL_SINGLE_SQL_SETUP=1` and `INATTEND_SQL_SECRET_DIR` set to an existing, access-controlled absolute Windows directory. Setup and the service must run under the same Windows identity for DPAPI CurrentUser; normal setup retains the previous configuration. This option remains experimental until the work below is complete.
+- Migrations 0136–0138 add tenant lookup, company enrollment, and scoped role revocation for shared-login transactions. These do not create a database-enforced tenant boundary; the application checks user authorization. Mapping and connection operations, company and organization archive/restore, history and quarantine reads, inbound sync, and sealed export generation/recording have shared-login paths. Organization-wide archive and restore require a company-wide System Administrator role in every enrolled company.
+- The configured initial company anchors the organization. The application refreshes its company inventory from active tenant memberships and excludes unassigned or other-tenant companies. An authorized HR administrator can create and enroll a company in the same transaction.
+- `buildSingleIdentityProvisionPlan` combines the bootstrap, runtime and company permission manifests for one login, excluding schema writes and the older mapping writer. The installer creates a new login and will not overwrite an existing login. This union is not a completed effective-permission review: some stored procedures can perform writes and need individual review.
+- Unit tests cover routing, company membership, company-specific connection pools, malformed configuration and grant-plan validation.
+
+## Remaining work before a fresh setup can use it
+
+1. Convert the remaining identity-specific workflows, including offboarding cleanup, device credential changes and expired-session pruning. Exercise the complete quarantine retry route with real import changes and test a multi-company browser switch.
+2. Complete the review of indirect permissions and signed procedures. The disposable test checks actual runtime role membership, direct DELETE, DDL, audit-update and schema-update permissions, but does not prove all transitive procedure effects.
+3. Test DPAPI use by the actual deployed service account and an off-host recovery drill. The existing signed/encrypted recovery mechanism supports the new reference; a local recovery test exercises it. The Windows service installer uses a virtual account, so a secret protected under an interactive setup account cannot simply be read by that service; recovery or a deliberate handoff under the service identity is required.
+
+The dedicated routing fixture exercises two synthetic companies, inventory refresh, company and organization archive/restore, valid employee creation and exit, session invalidation, a quarantined SFTP row, retry/dismissal and duplicate detection, a sealed export, authorization failures, and cleanup. It explicitly confirms the shared SQL login itself can read both companies. The setup fixture's `--real-create` mode exercises actual installer database creation and migrations, DPAPI storage, restricted account, production entry point, enrollment and switching, role and session revocation, sign-in and logout. Neither fixture covers every workflow or may target an existing application database.

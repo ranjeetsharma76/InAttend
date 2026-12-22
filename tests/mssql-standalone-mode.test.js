@@ -85,15 +85,15 @@ test('setup status never reports SQL Server as ready for the SQLite-only wizard'
  }
 });
 
-test('setup wizard remains SQLite-only even if the server reports SQL Server readiness',()=>{
+test('setup wizard offers SQL Server and SQLite using the configured provider',()=>{
  const Wizard=loadWizard();
  const ready=renderToStaticMarkup(React.createElement(Wizard,{setupEnabled:true,dbProvider:'mssql',setupProviderReady:true,onComplete:()=>{}}));
- assert.match(ready,/Microsoft SQL Server — not yet available/);
- assert.match(ready,/<button[^>]*disabled[^>]*>Continue<\/button>/);
+ assert.match(ready,/Step 1 of 5/);
+ assert.doesNotMatch(ready,/<button[^>]*disabled[^>]*>Continue<\/button>/);
  assert.doesNotMatch(ready,/name="dbPassword"|connectionString/i);
  const closed=renderToStaticMarkup(React.createElement(Wizard,{setupEnabled:true,dbProvider:'mssql',onComplete:()=>{}}));
- assert.match(closed,/<button[^>]*disabled[^>]*>Continue<\/button>/);
- assert.match(closed,/Microsoft SQL Server — not yet available/);
+ assert.doesNotMatch(closed,/<button[^>]*disabled[^>]*>Continue<\/button>/);
+ assert.match(closed,/Microsoft SQL Server/);
  const mismatch=renderToStaticMarkup(React.createElement(Wizard,{setupEnabled:true,dbProvider:'sqlite',setupProviderReady:true,onComplete:()=>{}}));
  assert.doesNotMatch(mismatch,/<button[^>]*disabled[^>]*>Continue<\/button>/,'SQLite behaviour is unchanged');
 });

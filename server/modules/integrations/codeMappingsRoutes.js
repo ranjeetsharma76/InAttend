@@ -6,6 +6,7 @@ import { isFlagActive } from '../flags/flagsCache.js';
 import { detectUnmappedCandidates, upsertCodeMapping } from './codeMappingsHelper.js';
 import {listCompanyMappingsScoped} from './companyMappingReadService.js';
 import {writeCompanyMapping} from './companyMappingWriteService.js';
+import {writeSingleIdentityMapping} from './singleIdentityMappingWrite.js';
 import {requireCompanyOwnedIntegration,rejectIntegrationDeletion} from './archiveBoundary.js';
 import {changeIntegrationArchive} from './archiveService.js';
 
@@ -41,7 +42,7 @@ export function registerCodeMappingsRoutes(app, { db, auth, can, wrap, audit }) 
     const query={...req.query};if(query.q!==undefined&&query.search===undefined)query.search=query.q;delete query.q;
     const result=await listCompanyMappingsScoped({db,user:req.user,query});
     res.json({
-      archiveSupported: db.provider==='sqlite'||(db.provider==='mssql'&&typeof db.orgArchiveIdentity==='function'),
+      archiveSupported: db.provider==='sqlite'||(db.provider==='mssql'&&(db.singleIdentityRouting||typeof db.orgArchiveIdentity==='function')),
       ...result,
     });
   }));
@@ -49,7 +50,7 @@ export function registerCodeMappingsRoutes(app, { db, auth, can, wrap, audit }) 
   app.post('/api/integrations/code-mappings', auth, gateEither, canCfg, wrap(async (req, res) => {
     const input = mappingInputSchema.parse(req.body);
     if(input.scope==='tenant')requireCompanyOwnedIntegration(null);
-    if(db.provider==='mssql')return res.status(201).json(await writeCompanyMapping({db,user:req.user,input,sessionTokenHash:req.sessionTokenHash}));
+    if(db.provider==='mssql')return res.status(201).json(await (db.singleIdentityRouting?writeSingleIdentityMapping({db,user:req.user,input,audit,sessionTokenHash:req.sessionTokenHash}):writeCompanyMapping({db,user:req.user,input,sessionTokenHash:req.sessionTokenHash})));
     let created;
     await db.scopedTransaction(req.user, async q => {
       created = await upsertCodeMapping(q, req.user, input);
@@ -61,7 +62,7 @@ export function registerCodeMappingsRoutes(app, { db, auth, can, wrap, audit }) 
   app.put('/api/integrations/code-mappings/:id', auth, gateEither, canCfg, wrap(async (req, res) => {
     const id = z.string().uuid().parse(req.params.id);
     const input = mappingInputSchema.parse(req.body);
-    if(db.provider==='mssql')return res.json(await writeCompanyMapping({db,user:req.user,input,id,sessionTokenHash:req.sessionTokenHash}));
+    if(db.provider==='mssql')return res.json(await (db.singleIdentityRouting?writeSingleIdentityMapping({db,user:req.user,input,id,audit,sessionTokenHash:req.sessionTokenHash}):writeCompanyMapping({db,user:req.user,input,id,sessionTokenHash:req.sessionTokenHash})));
     const tenantId = req.user.tenant_id||req.user.home_company_id|| req.user.company_id;
     const now = new Date().toISOString();
     let nextVer = 1;

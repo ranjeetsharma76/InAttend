@@ -41,6 +41,7 @@ export function discoverySql(operation,provider){
 }
 
 export function discover(db,operation,args=[]){
+ if(db.singleIdentityRouting&&typeof db.refreshCompanyInventory==='function')return db.refreshCompanyInventory().then(()=>discover({...db,refreshCompanyInventory:null},operation,args));
  if(db.provider==='mssql'&&db.trustedTenantRouting&&operation==='companies'){
   if(!Array.isArray(args)||args.length)throw new Error('Invalid scoped company discovery arguments.');
   return discoverScopedCompanies(db);

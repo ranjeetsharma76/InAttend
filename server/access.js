@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { hashPassword, validatePassword } from './security.js';
 import {discover} from './bootstrap-discovery.js';
+import {expireSharedSessions} from './auth-session-scope.js';
 
 // Role catalog. Permissions are fixed in code so every route checks a named capability, never a role name.
 // System Admin is deliberately separate from HR: it has no people, attendance or leave data permissions.
@@ -121,7 +122,8 @@ export function registerAccess(app,{db,auth,wrap,audit}){
       // Serialize role revocations for a company so concurrent requests cannot remove its last administrator.
       await q('UPDATE companies SET name=name WHERE id=?',[req.user.company_id]);
       if(d.role==='system_admin'){const rest=await q('SELECT user_id FROM role_assignments WHERE company_id=? AND role=? AND user_id<>?',[req.user.company_id,'system_admin',d.userId]);if(!rest.length)throw fail('At least one System Administrator must remain.',409)}
-      if(db.provider==='mssql')await q('EXEC dbo.inattend_scoped_revoke_role_assignment ?, ?, ?',[d.userId,req.user.company_id,d.role]);
+      if(db.singleIdentityRouting)await q('EXEC dbo.inattend_single_identity_revoke_role ?,?,?,?,?',[req.sessionTokenHash,req.user.id,req.user.company_id,d.userId,d.role]);
+      else if(db.provider==='mssql')await q('EXEC dbo.inattend_scoped_revoke_role_assignment ?, ?, ?',[d.userId,req.user.company_id,d.role]);
       else await q('DELETE FROM role_assignments WHERE user_id=? AND company_id=? AND role=?',[d.userId,req.user.company_id,d.role]);
       await audit(q,req.user,`role.revoked.${d.role}`,d.userId);
     });
@@ -154,7 +156,8 @@ export function registerAccess(app,{db,auth,wrap,audit}){
       await q('UPDATE users SET password_hash=? WHERE id=? AND company_id=?',[hashPassword(d.newPassword),targetUserId,req.user.company_id]);
       const activeSess=await q('SELECT COUNT(*) AS n FROM sessions WHERE user_id=? AND expires_at>?',[targetUserId,new Date().toISOString()]);
       revokedSessions=Number(activeSess[0]?.n||0);
-      if(db.provider==='mssql')await q('EXEC dbo.inattend_revoke_user_sessions ?, ?',[targetUserId,req.user.company_id]);
+      if(db.singleIdentityRouting)await expireSharedSessions(q,{companyId:req.user.company_id,userId:targetUserId});
+      else if(db.provider==='mssql')await q('EXEC dbo.inattend_revoke_user_sessions ?, ?',[targetUserId,req.user.company_id]);
       else await q('DELETE FROM sessions WHERE user_id=?',[targetUserId]);
       await audit(q,req.user,'account.password_reset_by_admin',targetUserId);
     });
@@ -212,7 +215,8 @@ export function registerAccess(app,{db,auth,wrap,audit}){
       if(isTargetAdmin&&!req.user.permissions.includes('access.admins')){
         throw fail('Only a System Administrator can revoke an administrator session.',403);
       }
-      if(db.provider==='mssql')await q('EXEC dbo.inattend_revoke_session_by_id ?, ?, NULL',[sessionId,req.user.company_id]);
+      if(db.singleIdentityRouting)await expireSharedSessions(q,{companyId:req.user.company_id,sessionId});
+      else if(db.provider==='mssql')await q('EXEC dbo.inattend_revoke_session_by_id ?, ?, NULL',[sessionId,req.user.company_id]);
       else await q('DELETE FROM sessions WHERE session_id=?',[sessionId]);
       await audit(q,req.user,'session.revoked_by_admin',rows[0].user_id);
     });
@@ -231,10 +235,12 @@ export function registerAccess(app,{db,auth,wrap,audit}){
       }
       const keepCurrent=targetUserId===req.user.id&&req.sessionTokenHash;
       const existing=keepCurrent
-        ?await q('SELECT COUNT(*) AS n FROM sessions WHERE user_id=? AND token_hash<>?',[targetUserId,req.sessionTokenHash])
-        :await q('SELECT COUNT(*) AS n FROM sessions WHERE user_id=?',[targetUserId]);
+        ?await q('SELECT COUNT(*) AS n FROM sessions WHERE user_id=? AND token_hash<>? AND expires_at>?',[targetUserId,req.sessionTokenHash,new Date().toISOString()])
+        :await q('SELECT COUNT(*) AS n FROM sessions WHERE user_id=? AND expires_at>?',[targetUserId,new Date().toISOString()]);
       revoked=Number(existing[0]?.n||0);
-      if(db.provider==='mssql'){
+      if(db.singleIdentityRouting){
+        await expireSharedSessions(q,{companyId:req.user.company_id,userId:targetUserId,exceptTokenHash:keepCurrent||undefined});
+      }else if(db.provider==='mssql'){
         if(keepCurrent)await q('EXEC dbo.inattend_revoke_other_sessions ?, ?, ?',[targetUserId,req.user.company_id,req.sessionTokenHash]);
         else await q('EXEC dbo.inattend_revoke_user_sessions ?, ?',[targetUserId,req.user.company_id]);
       }else{

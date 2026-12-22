@@ -62,7 +62,7 @@ export async function runConnectionInboundSync(db, user, conn, { mockStore, audi
   });
 
   const now = new Date().toISOString();
-  if (db.provider === 'mssql') {
+  if (db.provider === 'mssql'&&!db.singleIdentityRouting) {
     await db.transaction(q => touchCompanyConnection(q, { tenant: tenantId, company: companyId, id: conn.id, kind: 'CHECK', now }));
   } else {
     await db.query('UPDATE integration_connections SET last_checked_at=? WHERE id=? AND tenant_id=? AND (company_id IS NULL OR company_id=?)', [now, conn.id, tenantId, companyId]);
@@ -85,7 +85,7 @@ export async function runConnectionInboundSync(db, user, conn, { mockStore, audi
       : rawBuf.toString('utf8');
 
     const checksum = sha256Hex(csvText);
-    const dup = db.provider === 'mssql'
+    const dup = db.provider === 'mssql'&&!db.singleIdentityRouting
       ? await db.transaction(q => findDuplicateSyncRun(q, { tenant: tenantId, company: companyId, checksum }))
       : await db.query(
           "SELECT id FROM integration_sync_runs WHERE company_id=? AND source_checksum_sha256=? AND status='COMMITTED' LIMIT 1",
@@ -111,7 +111,7 @@ export async function runConnectionInboundSync(db, user, conn, { mockStore, audi
       const cfDefs = await loadCompanyCustomFieldDefs(q, companyId);
       const codeLookup = await loadExternalCodeLookup(q, tenantId, companyId,db);
 
-      if (db.provider === 'mssql') {
+      if (db.provider === 'mssql'&&!db.singleIdentityRouting) {
         await startCompanySyncRun(q, {
           tenant: tenantId, company: companyId, id: batchId, connectionId: conn.id,
           transport: 'SFTP_AUTO', remoteFilename: file.name, pgpEncrypted: isPgp, fileSizeBytes: rawBuf.length,
@@ -135,7 +135,7 @@ export async function runConnectionInboundSync(db, user, conn, { mockStore, audi
       }
 
       const ctx = {
-        companyId, provider: db.provider, user, batchId, importMode: 'LIVE', sourceSystem: profile.sourceSystem || conn.external_source,
+        companyId, provider: db.provider, singleIdentityRouting:db.singleIdentityRouting, user, batchId, importMode: 'LIVE', sourceSystem: profile.sourceSystem || conn.external_source,
         dateFormat: profile.dateFormat || 'YYYY-MM-DD', cutoverDate: null, overrideCutover: false,
         attendanceMode: 'RECALCULATE_OPEN', purgeMode: false, codeLookup, enforceCodeMappings: true,
       };
@@ -143,7 +143,7 @@ export async function runConnectionInboundSync(db, user, conn, { mockStore, audi
         ? await runEmployeesMapper(q, ctx, { records: parsed.records, mapping: profile.mapping, cfDefs, dryRun: false })
         : await runBackfillDataset(q, ctx, { datasetType: profile.datasetType, records: parsed.records, mapping: profile.mapping, dryRun: false });
 
-      if (db.provider === 'mssql') {
+      if (db.provider === 'mssql'&&!db.singleIdentityRouting) {
         await finishCompanySyncRun(q, {
           tenant: tenantId, company: companyId, id: batchId,
           totalRows: resRun.totalRows, createdCount: resRun.createdCount, updatedCount: resRun.updatedCount,
@@ -235,7 +235,7 @@ export async function checkMissingFileDeadMansSwitch(db, { nowMs = Date.now(), c
     if (lastAlertMs && lastAlertMs >= baselineMs) continue;
 
     await companyDb.transaction(async q => {
-      if (db.provider === 'mssql') {
+      if (db.provider === 'mssql'&&!db.singleIdentityRouting) {
         await touchCompanyConnection(q, { tenant: conn.tenant_id, company: cid, id: conn.id, kind: 'MISSING_ALERT', now: nowIso });
       } else {
         await q('UPDATE integration_connections SET last_missing_alert_at=? WHERE id=? AND tenant_id=? AND (company_id=? OR (company_id IS NULL AND tenant_id=?))', [nowIso, conn.id, conn.tenant_id, cid, conn.tenant_id]);

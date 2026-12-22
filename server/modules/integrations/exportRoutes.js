@@ -133,6 +133,7 @@ export function registerExportRoutes(app, { db, auth, can, wrap, audit }) {
       rowCount: pkg.rowCount,
       unmappedWarnings: pkg.unmappedWarnings,
       unmappedWarningCount: pkg.unmappedWarningCount,
+      adminNote: pkg.adminNote,
       checksumSha256: pkg.checksumSha256,
       deliveredTransport,
       deliveryStatus,

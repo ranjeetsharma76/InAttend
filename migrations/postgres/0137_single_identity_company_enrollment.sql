@@ -1,0 +1,1 @@
+-- SQL Server-specific shared-login enrollment; no PostgreSQL changes.

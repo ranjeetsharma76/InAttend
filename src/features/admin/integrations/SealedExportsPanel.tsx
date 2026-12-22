@@ -38,6 +38,7 @@ export function SealedExportsPanel({ periods: propPeriods, connections: propConn
   const [retroDelta, setRetroDelta] = useState(false);
   const [connectionId, setConnectionId] = useState('');
   const [preview, setPreview] = useState<ExportPreviewResult | null>(null);
+  const [exportNote, setExportNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [sealedVersion,setSealedVersion]=useState<number|null>(null);
   const selectedPeriod=periods.find(p=>p.period===periodKey);
@@ -95,6 +96,7 @@ export function SealedExportsPanel({ periods: propPeriods, connections: propConn
   async function pushOrDownload() {
     if (!periodKey || !isSealed || busy) return;
     setBusy(true);
+    setExportNote('');
     try {
       const res = await api<{
         deliveredTransport: string;
@@ -102,6 +104,7 @@ export function SealedExportsPanel({ periods: propPeriods, connections: propConn
         filename: string;
         csvText?: string;
         checksumSha256: string;
+        adminNote: string | null;
       }>('/integrations/exports/push', {
         method: 'POST',
         headers: { 'Idempotency-Key': `exp-${periodKey}-${templateType}-${Date.now()}` },
@@ -113,6 +116,7 @@ export function SealedExportsPanel({ periods: propPeriods, connections: propConn
         }),
       });
       if (res.csvText) downloadCsvText(res.csvText, res.filename);
+      setExportNote(res.adminNote || '');
       notifyToast(
         connectionId
           ? `Delivered ${res.rowCount} rows (${res.filename}) via SFTP.`
@@ -195,6 +199,7 @@ export function SealedExportsPanel({ periods: propPeriods, connections: propConn
         </div>
       )}
 
+      {exportNote && <div className="alert warn" role="status">{exportNote}</div>}
       {preview && <ExportPreview preview={preview} />}
     </Panel>
   );

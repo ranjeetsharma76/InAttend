@@ -15,7 +15,7 @@ import type { CodeMapping, DlqItem, InboundSyncRun, IntegrationConnection, Seale
 type TabId = 'connections' | 'mappings' | 'runs' | 'dlq' | 'exports';
 
 export function IntegrationsPage() {
-  const { moduleOn, can } = useApp();
+  const { moduleOn, can, companyId } = useApp();
   const hrisOn = moduleOn('hris_sync');
   const connectorOn = moduleOn('payroll_connector');
   const exportOn = connectorOn && moduleOn('period_close');
@@ -27,6 +27,7 @@ export function IntegrationsPage() {
   const [tab, setTab] = useState<TabId>(hrisOn ? 'connections' : 'mappings');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const overviewRequest = useRef(0);
   const [connections, setConnections] = useState<IntegrationConnection[]>([]);
   const [mappings, setMappings] = useState<CodeMapping[]>([]);
   const [connectionArchiveSupported,setConnectionArchiveSupported]=useState(false);
@@ -42,38 +43,47 @@ export function IntegrationsPage() {
   const mappingRequest=useRef(0);
   const [unmapped, setUnmapped] = useState<UnmappedCandidate[]>([]);
   const [unmappedError, setUnmappedError] = useState('');
+  const unmappedRequest = useRef(0);
   const [inbound, setInbound] = useState<InboundSyncRun[]>([]);
   const [outbound, setOutbound] = useState<SealedExportRun[]>([]);
   const [dlq, setDlq] = useState<DlqItem[]>([]);
 
+  useEffect(()=>{
+    overviewRequest.current++;mappingRequest.current++;unmappedRequest.current++;
+    setConnections([]);setConnectionArchiveSupported(false);setMappings([]);setMappingTotal(0);
+    setMappingArchiveSupported(false);setUnmapped([]);setInbound([]);setOutbound([]);setDlq([]);
+    setError('');setMappingError('');setUnmappedError('');setMappingPage(1);
+  },[companyId]);
+
   const loadAll = useCallback(async () => {
+    const request = ++overviewRequest.current;
     setLoading(true);
     setError('');
-    try {
-      const [cRes, rRes, dRes] = await Promise.all([
+      const [cRes, rRes, dRes] = await Promise.allSettled([
         hrisOn && canConnections ? api<{ connections: IntegrationConnection[];archiveSupported:boolean }>('/integrations/connections') : Promise.resolve({ connections: [],archiveSupported:false }),
         hrisOn && canConnections ? api<{ inbound: InboundSyncRun[]; outbound: SealedExportRun[] }>('/integrations/runs') : Promise.resolve({ inbound: [], outbound: [] }),
         hrisOn && canDlq ? api<{ items: DlqItem[] }>('/integrations/dlq?status=ALL') : Promise.resolve({ items: [] }),
       ]);
-      setConnections(cRes.connections || []);
-      setConnectionArchiveSupported(cRes.archiveSupported);
-      setInbound(rRes.inbound || []);
-      setOutbound(rRes.outbound || []);
-      setDlq(dRes.items || []);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
+      if (request !== overviewRequest.current) return;
+      setConnections(cRes.status === 'fulfilled' ? cRes.value.connections || [] : []);
+      setConnectionArchiveSupported(cRes.status === 'fulfilled' && cRes.value.archiveSupported);
+      setInbound(rRes.status === 'fulfilled' ? rRes.value.inbound || [] : []);
+      setOutbound(rRes.status === 'fulfilled' ? rRes.value.outbound || [] : []);
+      setDlq(dRes.status === 'fulfilled' ? dRes.value.items || [] : []);
+      const failures = [[cRes,'Connections'],[rRes,'Sync and export runs'],[dRes,'Quarantine']] as const;
+      setError(failures.filter(([result]) => result.status === 'rejected').map(([result,label]) => `${label}: ${result.status === 'rejected' && result.reason instanceof Error ? result.reason.message : 'Unavailable'}`).join(' · '));
       setLoading(false);
-    }
-  }, [hrisOn, canConnections, canDlq]);
+  }, [hrisOn, canConnections, canDlq, companyId]);
 
   const loadUnmapped=useCallback(async()=>{
+    const request=++unmappedRequest.current;
     if(!(hrisOn||connectorOn)||!canMappings){setUnmapped([]);setUnmappedError('');return}
     try{
       const result=await api<{unmapped:UnmappedCandidate[]}>('/integrations/code-mappings/unmapped');
+      if(request!==unmappedRequest.current)return;
       setUnmapped(result.unmapped||[]);setUnmappedError('');
-    }catch(e){setUnmapped([]);setUnmappedError((e as Error).message)}
-  },[hrisOn,connectorOn,canMappings]);
+    }catch(e){if(request===unmappedRequest.current){setUnmapped([]);setUnmappedError((e as Error).message)}}
+  },[hrisOn,connectorOn,canMappings,companyId]);
   useEffect(()=>{void loadUnmapped()},[loadUnmapped]);
 
   useEffect(()=>{const timer=window.setTimeout(()=>setDebouncedSearch(mappingSearch),300);return()=>window.clearTimeout(timer)},[mappingSearch]);
@@ -89,7 +99,7 @@ export function IntegrationsPage() {
       if(result.page>1&&(result.page-1)*25>=result.total)setMappingPage(Math.max(1,Math.ceil(result.total/25)));
     }catch(e){if(request===mappingRequest.current){setMappings([]);setMappingTotal(0);setMappingError((e as Error).message)}}
     finally{if(request===mappingRequest.current)setMappingLoading(false)}
-  },[hrisOn,connectorOn,canMappings,mappingPage,debouncedSearch,mappingSource,mappingCategory]);
+  },[hrisOn,connectorOn,canMappings,mappingPage,debouncedSearch,mappingSource,mappingCategory,companyId]);
   useEffect(()=>{void loadMappings()},[loadMappings]);
   const refreshAll=()=>{void loadAll();void loadMappings();void loadUnmapped()};
 

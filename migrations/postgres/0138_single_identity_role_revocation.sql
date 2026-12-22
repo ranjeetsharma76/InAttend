@@ -1,0 +1,1 @@
+-- SQL Server-specific shared-login role revocation; no PostgreSQL changes.

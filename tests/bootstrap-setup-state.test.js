@@ -162,7 +162,7 @@ test('mssql /api/status and /api/setup use setup-state proc and enforce recovery
  }
 });
 
-test('SetupWizard shows non-credential SQL Server readiness guidance and keeps Continue disabled on mssql',()=>{
+test('SetupWizard offers the guided SQL Server setup without asking for credentials on the first step',()=>{
  const filename=resolve('src/features/SetupWizard.tsx');
  const source=readFileSync(filename,'utf8');
  const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
@@ -171,12 +171,11 @@ test('SetupWizard shows non-credential SQL Server readiness guidance and keeps C
  mod.require=id=>id==='../api'?{api:()=>{throw Error('must not call api')}}:require(id);
  mod._compile(compiled,filename);
  const html=renderToStaticMarkup(React.createElement(mod.exports.SetupWizard,{setupEnabled:true,dbProvider:'mssql',onComplete:()=>{}}));
- assert.match(html,/Encrypt=true/);
- assert.match(html,/inattend_bootstrap_setup_state/);
- assert.match(html,/never enter database passwords in the browser/i);
- assert.match(html,/requires a server configured with SQLite/);
- assert.match(html,/<button[^>]*disabled[^>]*>Continue<\/button>/);
- assert.doesNotMatch(html,/verified through migration 0081/i);
+ assert.match(html,/InAttend Enterprise Setup/);
+ assert.match(html,/Microsoft SQL Server/);
+ assert.match(html,/Step 1 of 5/);
+ assert.match(html,/<button type="button" role="radio" aria-checked="true"[^>]*><div><strong>Microsoft SQL Server/);
+ assert.doesNotMatch(html,/<button[^>]*disabled[^>]*>Continue<\/button>/);
  assert.doesNotMatch(html,/name="dbPassword"|connectionString/i);
 });
 

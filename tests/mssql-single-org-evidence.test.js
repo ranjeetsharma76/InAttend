@@ -5,7 +5,7 @@ import {assessSingleOrgStartup} from '../server/mssql-single-org-startup-evidenc
 const organizationId='11111111-1111-4111-8111-111111111111',a='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',b='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const expected={organizationId,server:'SQL',database:'fixture',databaseId:7};
 function fixture(changes={}){
- const data={metadata:[{server_name:'SQL',database_name:'fixture',database_id:7,metadata_visible:1,security_visible:1}],policies:[{n:0}],versions:Array.from({length:135},(_,i)=>i+1).filter(n=>n!==68).map(version=>({version})),tenants:[{id:organizationId,status:'Active'}],companies:[{id:a},{id:b}],memberships:[{company_id:a,tenant_id:organizationId},{company_id:b,tenant_id:organizationId}],...changes};
+ const data={metadata:[{server_name:'SQL',database_name:'fixture',database_id:7,metadata_visible:1,security_visible:1}],policies:[{n:0}],versions:Array.from({length:138},(_,i)=>i+1).filter(n=>n!==68).map(version=>({version})),tenants:[{id:organizationId,status:'Active'}],companies:[{id:a},{id:b}],memberships:[{company_id:a,tenant_id:organizationId},{company_id:b,tenant_id:organizationId}],...changes};
  return async fn=>fn(async sql=>{
   if(sql.includes('SERVERPROPERTY'))return data.metadata;
   if(sql.includes('security_policies'))return data.policies;
@@ -29,7 +29,7 @@ test('unknown metadata, extra organizations, missing mappings and 0068 fail clos
   [{policies:[{n:null}]},'rlsAbsent'],
   [{tenants:[{id:organizationId,status:'Active'},{id:b,status:'Active'}]},'oneOrganization'],
   [{memberships:[{company_id:a,tenant_id:organizationId}]},'validMemberships'],
-  [{versions:Array.from({length:135},(_,i)=>({version:i+1}))},'schemaVerified'],
+  [{versions:Array.from({length:138},(_,i)=>({version:i+1}))},'schemaVerified'],
  ]){const result=await inspectSingleOrganization({auditTransaction:fixture(change),expected});assert.equal(result[key],false);assert.equal(evaluateSingleOrganizationGate(result).ok,false)}
 });
 

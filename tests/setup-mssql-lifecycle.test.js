@@ -12,10 +12,28 @@ import {
   readInstallState,
   verifySetupToken,
 } from '../server/installation-lifecycle.js';
-import { buildMssqlConnectionUrl, registerMssqlSetupRoutes } from '../server/setup-mssql-routes.js';
+import { buildMssqlConnectionUrl, registerMssqlSetupRoutes, mssqlSetupRelaunchEnv } from '../server/setup-mssql-routes.js';
 import { buildIdentityNames, buildTrustedRoutingEnvLines } from '../server/setup-mssql-identities.js';
 
 const TOKEN = 'a'.repeat(40);
+
+test('installer relaunch lets its newly written database settings override inherited credentials',()=>{
+ const source={DATABASE_URL:'stale',INATTEND_COMPANY_DB_URLS:'stale',INATTEND_SQL_SECRET_REF:'stale',INATTEND_SINGLE_SQL_IDENTITY:'1',PORT:'3000'};
+ const env=mssqlSetupRelaunchEnv(source);assert.equal(env.DB_PROVIDER,'mssql');assert.equal(env.PORT,'3000');
+ assert.equal(env.DATABASE_URL,undefined);assert.equal(env.INATTEND_COMPANY_DB_URLS,undefined);assert.equal(env.INATTEND_SQL_SECRET_REF,undefined);assert.equal(env.INATTEND_SINGLE_SQL_IDENTITY,undefined);assert.equal(source.DATABASE_URL,'stale');
+});
+
+test('single identity installer requires a new database and an initial administrator before creating anything',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'inattend-single-installer-'));let touched=false;
+ const app=express();app.use(express.json());
+ const wrap=fn=>(req,res,next)=>Promise.resolve(fn(req,res,next)).catch(next);
+ registerMssqlSetupRoutes(app,{db:{provider:'sqlite'},setupKey:TOKEN,limit:(_req,_res,next)=>next(),wrap,singleIdentitySetup:true,statePath:join(dir,'state.json'),envOutputPath:join(dir,'.env'),probe:async()=>({databaseName:'fresh',willCreateDatabase:true}),createAndMigrate:async()=>{touched=true}});
+ const server=app.listen(0,'127.0.0.1');await once(server,'listening');
+ try{
+  const response=await fetch(`http://127.0.0.1:${server.address().port}/api/setup/mssql/save`,{method:'POST',headers:{'content-type':'application/json','X-InAttend-Setup-Token':TOKEN},body:JSON.stringify({server:'localhost',database:'fresh',authMode:'sql',username:'setup',password:'password',createDatabaseIfMissing:true})});
+  assert.equal(response.status,400);assert.equal(touched,false);
+ }finally{server.close();rmSync(dir,{recursive:true,force:true})}
+});
 
 test('installation lifecycle persists state, rejects replay, and locks after completion', () => {
   const dir = mkdtempSync(join(tmpdir(), 'inattend-lifecycle-'));

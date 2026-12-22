@@ -20,7 +20,7 @@ export async function listCompanyMappingsScoped({db,user,query={}}){
  const input=querySchema.parse(query);
  return db.scopedTransaction(user,async q=>{
   let rows;
-  if(db.provider==='mssql')rows=await q('EXEC dbo.inattend_list_company_integration_mappings_v2 ?,?,?,?,?,?,?,?,?',[tenant,user.company_id,input.page,input.pageSize,input.search,input.sortBy,input.sortDir,input.externalSource,input.category]);
+  if(db.provider==='mssql'&&!db.singleIdentityRouting)rows=await q('EXEC dbo.inattend_list_company_integration_mappings_v2 ?,?,?,?,?,?,?,?,?',[tenant,user.company_id,input.page,input.pageSize,input.search,input.sortBy,input.sortDir,input.externalSource,input.category]);
   else {
    const where=['tenant_id=?','(company_id IS NULL OR company_id=?)'],args=[tenant,user.company_id];
    if(input.search){where.push('(LOWER(external_code) LIKE ? OR LOWER(internal_code) LIKE ?)');const s=`%${input.search.toLowerCase()}%`;args.push(s,s)}

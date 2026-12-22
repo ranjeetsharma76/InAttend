@@ -31,7 +31,7 @@ async function retryDlqRows(db, user, rows, audit, sessionTokenHash = null) {
 
     for (const [runId, group] of byRun.entries()) {
       const run = db.provider==='mssql'
-        ? await getCompanySyncRun(q,{tenant:tenantId,company:companyId,runId})
+        ? await getCompanySyncRun(q,{tenant:tenantId,company:companyId,runId,singleIdentityRouting:db.singleIdentityRouting})
         : (await q('SELECT * FROM integration_sync_runs WHERE id=? AND company_id=?', [runId, companyId]))[0];
       if (!run) continue;
       const records = group.map(item => ({ rowNumber: item.row_number, data: JSON.parse(item.raw_row_json || '{}') }));
@@ -41,7 +41,7 @@ async function retryDlqRows(db, user, rows, audit, sessionTokenHash = null) {
         || { datasetType: run.dataset_type, sourceSystem: run.source_system, dateFormat: run.date_format || 'YYYY-MM-DD', mapping: autoSuggestMapping(headers, run.dataset_type, cfDefs) };
 
       const ctx = {
-        companyId, user, batchId: runId, importMode: run.import_mode || 'LIVE',
+        companyId, user, batchId: runId, importMode: run.import_mode || 'LIVE', singleIdentityRouting:db.singleIdentityRouting,
         sourceSystem: run.source_system || 'CSV', provider: db.provider, dateFormat: run.date_format || 'YYYY-MM-DD',
         cutoverDate: run.cutover_date || null, overrideCutover: false,
         attendanceMode: run.attendance_mode || 'RECALCULATE_OPEN', purgeMode: false,
@@ -58,10 +58,10 @@ async function retryDlqRows(db, user, rows, audit, sessionTokenHash = null) {
         if (db.provider==='mssql') {
           if (err) {
             failedCount++;
-            await recordCompanyDlqRetryItem(q,{sessionTokenHash,tenant:tenantId,company:companyId,actor:user.id,id:item.id,resolved:false,errorCode:err.errorCode,errorMessage:err.errorMessage,now});
+            await recordCompanyDlqRetryItem(q,{sessionTokenHash,tenant:tenantId,company:companyId,actor:user.id,id:item.id,resolved:false,errorCode:err.errorCode,errorMessage:err.errorMessage,now,singleIdentityRouting:db.singleIdentityRouting});
           } else {
             resolvedCount++;
-            await recordCompanyDlqRetryItem(q,{sessionTokenHash,tenant:tenantId,company:companyId,actor:user.id,id:item.id,resolved:true,now});
+            await recordCompanyDlqRetryItem(q,{sessionTokenHash,tenant:tenantId,company:companyId,actor:user.id,id:item.id,resolved:true,now,singleIdentityRouting:db.singleIdentityRouting});
           }
           continue;
         }
