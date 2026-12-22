@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { summarizePunches } from './domain/attendance.js';
 import { getLifecycleOverviewMetrics } from './lifecycle-compliance.js';
 import { computeHardwareHealthSnapshot, loadAlertSchedulerConfig } from './analytics-alerts.js';
+import { readSafeDatabaseDetails } from './system-db-details.js';
 
 // Read-only dashboard queries. Every value comes from persisted, company-scoped records.
 // Values that the application does not track are returned as null (never as zero).
@@ -181,8 +182,10 @@ export function registerDashboards(app,{db,auth,can,wrap,audit}) {
     }:null;
     const bkRows=await requestScopedDb(db,req.user).query('SELECT * FROM backup_schedules WHERE company_id=?',[c]).catch(()=>[]);
     const bk=bkRows[0]||null;
+    const databaseDetails=await readSafeDatabaseDetails(db,requestScopedDb(db,req.user).query).catch(()=>null);
     res.json({checkedAt:now,application:{name:'InAttend',version,startedAt,uptimeSeconds:Math.round(process.uptime()),node:process.version,environment:process.env.NODE_ENV||'development'},
       database:{provider:db.provider,supportedProviders:['sqlite','postgres','mssql','mysql'],reachable:dbOk,error:dbError,latencyMs,walMode,schemaVersion:db.schemaVersion??null,migrations},
+      databaseDetails,
       security:{activeSessions:count(sessions),expiredSessions:count(expiredSessions),administrators:count(admins),auditEvents24h:count(audit24),setupKeyPresent:Boolean(req.app.locals.setupKeyPresent),mfa:'enabled',mfaEnforced:Boolean(secPolicy[0]?.require_admin_mfa),enrolledMfaUsers:count(mfaUsers),ipAllowlistRules:count(ipRules),sso:'not-implemented'},
       hardware,
       backup:{configured:Boolean(bk?.enabled)||backupSupported,supported:backupSupported,cadence:bk?.cadence||'daily',retentionDays:Number(bk?.retention_days||30),lastBackupAt:lastBackup[0]?.occurred_at||bk?.last_run_at||null,lastVerifiedRestore:bk?.last_verified_restore_at||null,lastChecksum:bk?.last_checksum||null},jobs:{scheduler:'manual-and-webhook'},gateway:{monitoring:'heartbeat'}});

@@ -1,4 +1,4 @@
-import {Activity,BarChart3,Bell,Blocks,BookOpen,Building2,Cable,CalendarDays,CalendarRange,ClipboardCheck,Clock3,FileCheck2,FileSpreadsheet,FileText,Fingerprint,Gauge,GitBranch,GitPullRequest,HardHat,KeyRound,Laptop,LayoutDashboard,LayoutGrid,LifeBuoy,ListChecks,Lock,Megaphone,Palette,QrCode,Receipt,ServerCog,ShieldCheck,SlidersHorizontal,TabletSmartphone,UserCog,UserMinus,UserRound,Users,Wallet,type LucideIcon} from 'lucide-react';
+import {Activity,BarChart3,Bell,Blocks,BookOpen,Building2,Cable,CalendarDays,CalendarRange,ClipboardCheck,Clock3,Database,FileCheck2,FileSpreadsheet,FileText,Fingerprint,Gauge,GitBranch,GitPullRequest,HardHat,KeyRound,Laptop,LayoutDashboard,LayoutGrid,LifeBuoy,ListChecks,Lock,Megaphone,Palette,QrCode,Receipt,ServerCog,ShieldCheck,SlidersHorizontal,TabletSmartphone,UserCog,UserMinus,UserRound,Users,Wallet,type LucideIcon} from 'lucide-react';
 import type {ModuleFlags} from './context';
 import type {CompanyBranding} from '../components/brand/CompanyBrandMark';
 export type Identity={
@@ -86,6 +86,7 @@ const all:(Workspace&{visible:(i:Identity)=>boolean})[]=[
   {page:'qr-kiosk',label:'Rotating QR Gate Kiosk',icon:QrCode,section:'Hardware & Terminals',needs:['kiosk.manage','devices.manage'],module:'qr_kiosk'},
   {page:'imports',label:'Bulk CSV Import',icon:FileSpreadsheet,section:'Hardware & Terminals',needs:['devices.manage'],module:'devices'},
   {page:'modules',label:'Application Modules',icon:Blocks,section:'Platform Setup',needs:['company.configure','system.read']},
+  {page:'database',label:'Database & Backups',icon:Database,section:'Platform Setup',needs:['system.read']},
   {page:'integrations',label:'Integrations & SFTP',icon:Cable,section:'Platform Setup',needs:['company.configure','system.read']},
   {page:'custom-fields',label:'Custom Fields',icon:SlidersHorizontal,section:'Platform Setup',needs:['company.configure','org.write','system.read']},
   {page:'security',label:'Security & Access',icon:Lock,section:'Governance',needs:['access.admins','system.read']},
