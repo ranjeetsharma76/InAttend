@@ -1,7 +1,8 @@
 # Restore only a verified InAttend backup recorded on this instance.
-param([string]$BackupName,[switch]$CheckDemoPayroll,[switch]$WithFirstLog,[switch]$Rehearse115)
+param([string]$BackupName,[switch]$CheckDemoPayroll,[switch]$WithFirstLog,[switch]$Rehearse115,[switch]$WithAllLogs)
 $ErrorActionPreference='Stop'
-if($Rehearse115 -and (!$BackupName -or $WithFirstLog)){throw 'Choose a specific pre-upgrade full backup without forward replay.'}
+if($WithAllLogs -and $WithFirstLog){throw 'Choose one log replay mode.'}
+if($Rehearse115 -and (!$BackupName -or $WithFirstLog -or $WithAllLogs)){throw 'Choose a specific pre-upgrade full backup without forward replay.'}
 $limit=if($Rehearse115){115}else{2147483647}
 if($BackupName -and $BackupName -notmatch '^InAttend_inattend_managed_\d{8}_\d{6}_[0-9a-f]{32}\.bak$'){throw 'Expected a managed InAttend backup filename.'}
 $scratch='InAttend_Restore_'+[Guid]::NewGuid().ToString('N')
@@ -12,7 +13,8 @@ DECLARE @lsn numeric(25,0),@fork uniqueidentifier,@trn nvarchar(4000);
 SELECT TOP(1) @file=f.physical_device_name,@lsn=b.last_lsn,@fork=b.last_recovery_fork_guid
 FROM msdb.dbo.backupset b JOIN msdb.dbo.backupmediafamily f ON f.media_set_id=b.media_set_id
 WHERE b.database_name=N'InAttend' AND b.type='D' AND b.has_backup_checksums=1 AND b.is_damaged=0
-AND b.position=1 AND f.physical_device_name LIKE N'%\InAttend[_]inattend[_]managed[_]%.bak'
+AND b.position=1 AND f.device_type=2 AND f.physical_device_name LIKE N'[A-Z]:\%\InAttend[_]inattend[_]managed[_]%.bak'
+AND ($([int]$WithAllLogs.IsPresent)=0 OR b.is_copy_only=0 OR N'$BackupName'<>N'')
 AND (N'$BackupName'=N'' OR RIGHT(f.physical_device_name,LEN(N'$BackupName'))=N'$BackupName')
 ORDER BY b.backup_finish_date DESC;
 IF @file IS NULL OR DB_ID(N'$scratch') IS NOT NULL THROW 51000,'Missing backup or scratch name collision.',1;
@@ -20,20 +22,41 @@ SELECT @file AS tested_backup;
 SET @data=CONVERT(nvarchar(1000),SERVERPROPERTY('InstanceDefaultDataPath'))+N'$scratch.mdf';
 SET @log=CONVERT(nvarchar(1000),SERVERPROPERTY('InstanceDefaultLogPath'))+N'${scratch}_log.ldf';
 RESTORE VERIFYONLY FROM DISK=@file WITH CHECKSUM;
-IF $([int]$WithFirstLog.IsPresent)=1
+IF $([int]($WithFirstLog -or $WithAllLogs))=1
 BEGIN
- SELECT TOP(1) @trn=f.physical_device_name
+ DECLARE @chain TABLE (seq int IDENTITY PRIMARY KEY, path nvarchar(4000));
+ DECLARE @target numeric(25,0),@next numeric(25,0),@i int=1;
+ SELECT @target=MAX(last_lsn) FROM msdb.dbo.backupset WHERE database_name=N'InAttend'
+ AND type='L' AND last_recovery_fork_guid=@fork AND last_lsn>@lsn;
+ IF @target IS NULL THROW 51000,'No newer InAttend log backup found.',1;
+ WHILE @lsn<@target
+ BEGIN
+ SET @trn=NULL;
+ SELECT TOP(1) @trn=f.physical_device_name,@next=b.last_lsn
  FROM msdb.dbo.backupset b JOIN msdb.dbo.backupmediafamily f ON f.media_set_id=b.media_set_id
  WHERE b.database_name=N'InAttend' AND b.type='L' AND b.has_backup_checksums=1 AND b.is_damaged=0
  AND b.first_recovery_fork_guid=@fork AND b.first_lsn<=@lsn AND b.last_lsn>@lsn
- AND b.position=1 AND f.physical_device_name LIKE N'[A-Z]:\%\InAttend[_]inattend[_]log[_]%.trn'
+ AND b.last_recovery_fork_guid=@fork AND b.last_lsn<=@target
+ AND b.position=1 AND f.device_type=2 AND f.physical_device_name LIKE N'[A-Z]:\%\InAttend[_]inattend[_]log[_]%.trn'
  ORDER BY b.last_lsn;
  IF @trn IS NULL THROW 51000,'No contiguous local InAttend log backup found.',1;
  RESTORE VERIFYONLY FROM DISK=@trn WITH CHECKSUM;
- SELECT @trn AS tested_log;
+ INSERT @chain(path) VALUES(@trn);
+ SET @lsn=@next;
+ IF $([int]$WithFirstLog.IsPresent)=1 BREAK;
+ END;
  RESTORE DATABASE [$scratch] FROM DISK=@file WITH CHECKSUM,NORECOVERY,
    MOVE 'InAttend' TO @data, MOVE 'InAttend_log' TO @log;
- RESTORE LOG [$scratch] FROM DISK=@trn WITH CHECKSUM,RESTRICTED_USER,RECOVERY;
+ DECLARE @count int=(SELECT COUNT(*) FROM @chain);
+ WHILE @i<=@count
+ BEGIN
+   SELECT @trn=path FROM @chain WHERE seq=@i;
+   SELECT @trn AS tested_log;
+   IF @i<@count RESTORE LOG [$scratch] FROM DISK=@trn WITH CHECKSUM,NORECOVERY;
+   ELSE RESTORE LOG [$scratch] FROM DISK=@trn WITH CHECKSUM,RESTRICTED_USER,RECOVERY;
+   SET @i+=1;
+ END;
+ SELECT @count AS logs_restored,@lsn AS recovered_last_lsn;
 END
 ELSE RESTORE DATABASE [$scratch] FROM DISK=@file WITH CHECKSUM, RESTRICTED_USER, RECOVERY,
   MOVE 'InAttend' TO @data, MOVE 'InAttend_log' TO @log;

@@ -14,7 +14,7 @@ export function buildSingleIdentityGrantPlan(source=manifest){
  const combined=[...Object.values(source).flat(),'EXECUTE:dbo.inattend_single_identity_tenant_lookup','EXECUTE:dbo.inattend_single_identity_enroll_company','EXECUTE:dbo.inattend_single_identity_revoke_role','EXECUTE:dbo.inattend_single_identity_offboard_cleanup','EXECUTE:dbo.inattend_single_identity_prune_sessions','EXECUTE:dbo.inattend_single_identity_revoke_manager','INSERT:dbo.integration_archive_events']
   .filter(entry=>!excluded.has(entry)&&!/^EXECUTE:dbo\.inattend_(?:company_|person_|org_archive_|list_company_|discover_)/.test(entry));
  if(combined.some(entry=>typeof entry!=='string'||!allowed.test(entry)))throw new Error('Invalid SQL grant manifest.');
- return [...new Set(combined)].sort();
+ return [...new Set([...combined,'EXECUTE:dbo.inattend_single_identity_cleanup'])].sort();
 }
 
 // A reviewable plan only: setup must not alter an existing login merely because

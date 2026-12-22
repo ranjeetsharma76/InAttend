@@ -1,6 +1,7 @@
 import {randomBytes} from 'node:crypto';
 import {buildMssqlConnectionString} from './setup-mssql-routes.js';
 import {buildSingleIdentityProvisionPlan} from './setup-mssql-single-identity.js';
+import {singleCleanupSql} from './mssql-single-cleanup.js';
 
 const ident=value=>`[${value.replaceAll(']',']]')}]`;
 const sqlOptions=(cfg,database)=>({server:cfg.server,port:cfg.instance?undefined:cfg.port,database,user:cfg.authMode==='sql'?cfg.username:undefined,password:cfg.authMode==='sql'?cfg.password:undefined,connectionTimeout:8000,requestTimeout:30000,options:{instanceName:cfg.instance||undefined,encrypt:cfg.encrypt,trustServerCertificate:cfg.trustServerCertificate,trustedConnection:cfg.authMode==='windows'}});
@@ -35,6 +36,7 @@ export async function provisionSingleMssqlIdentity(cfg,{companyId,tenantId},{dri
        INSERT INTO dbo.inattend_company_tenants(company_id,tenant_id,approved_by,approved_at) VALUES(@company,@tenant,N'setup-wizard',CONVERT(nvarchar(30),SYSUTCDATETIME(),126)+N'Z');
      REVERT;
    `);
+   await new sql.Request(tx).query(singleCleanupSql(plan.tenantId));
    for(const entry of plan.grants){
     const [permission,qualified]=entry.split(':'),[schema,object]=qualified.split('.');
     await new sql.Request(tx).query(`IF OBJECT_ID(N'${qualified}') IS NOT NULL GRANT ${permission} ON OBJECT::${ident(schema)}.${ident(object)} TO ${ident(login)};`);

@@ -209,7 +209,7 @@ export function DatabaseBackupsPage() {
               },
               {
                 label: 'Isolation mode',
-                value: det?.trustedTenantRouting ? 'Trusted Routing' : 'Standard',
+                value: det?.identities?.singleLogin ? 'Application scoped' : det?.trustedTenantRouting ? 'Trusted Routing' : 'Standard',
                 tone: det?.trustedTenantRouting ? 'ok' : 'info',
                 sub: `Visible RLS policies: ${det?.rlsPolicies ?? 'Unknown'}`,
               },
@@ -322,18 +322,18 @@ export function DatabaseBackupsPage() {
                       <ShieldCheck size={14} /> Database Access
                     </span>
                     <Pill tone="info">
-                      {det?.trustedTenantRouting ? 'Company routing configured' : 'Standard'}
+                      {det?.identities?.singleLogin ? 'One SQL login' : det?.trustedTenantRouting ? 'Company routing configured' : 'Standard'}
                     </Pill>
                   </h3>
                   {det?.identities ? (
                     <>
-                      <p>Database connections are configured during setup. No separate sign-in is needed for employees.</p>
+                      <p>{det.identities.singleLogin ? 'InAttend checks company access for each user. All companies use one application login to SQL Server.' : 'Database connections are configured during setup. No separate sign-in is needed for employees.'}</p>
                       <details>
                         <summary>Technical connection details</summary>
                         <dl className="kv">
-                          <dt>Bootstrap identity</dt><dd className="mono">{det.identities.bootstrapLogin || '—'}</dd>
+                          {!det.identities.singleLogin && <><dt>Bootstrap identity</dt><dd className="mono">{det.identities.bootstrapLogin || '—'}</dd></>}
                           <dt>Runtime identity</dt><dd className="mono">{det.identities.runtimeLogin || '—'}</dd>
-                          <dt>Company identity</dt><dd className="mono">{det.identities.companyLogins.length ? det.identities.companyLogins.map(x => x.login).join(', ') : '—'}</dd>
+                          {!det.identities.singleLogin && <><dt>Company identity</dt><dd className="mono">{det.identities.companyLogins.length ? det.identities.companyLogins.map(x => x.login).join(', ') : '—'}</dd></>}
                         </dl>
                       </details>
                     </>
@@ -402,7 +402,7 @@ export function DatabaseBackupsPage() {
                     )}
                     <dt>{sqlServer ? 'Restore verification' : 'Last integrity check'}</dt>
                     <dd>
-                      {sqlServer ? (bk?.verifyCommand ? <code>{bk.verifyCommand} -WithFirstLog</code> : 'Check external recovery records') : d.backup.lastVerifiedRestore
+                      {sqlServer ? (bk?.verifyCommand ? <code>{bk.verifyCommand} -WithAllLogs</code> : 'Check external recovery records') : d.backup.lastVerifiedRestore
                         ? `${dateTime(d.backup.lastVerifiedRestore)}${d.backup.lastChecksum ? ` · SHA ${d.backup.lastChecksum.slice(0, 12)}…` : ''}`
                         : 'Not verified yet'}
                     </dd>

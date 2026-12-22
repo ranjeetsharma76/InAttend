@@ -2,6 +2,7 @@ node_modules/
 /InAttendService.exe
 dist/
 .data/
+home-rehearsal-*.json
 .env
 .env.*
 !.env.example

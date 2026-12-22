@@ -1,4 +1,5 @@
 import {assertTrustedTenantAccess,resolveSingleIdentityTenant} from './db-trusted-tenant.js';
+import {sharedCompanyQuery} from './mssql-single-cleanup.js';
 
 // Scoped transactions are an opt-in foundation. Existing database queries are not yet RLS-enforced.
 // The caller must pass server-resolved authorization, never request parameters directly.
@@ -119,7 +120,7 @@ export function createScopedTransaction({provider,transaction,execute,pool,conne
           if(typeof identity.tenant_id!=='string'||tenant.toLowerCase()!==identity.tenant_id.toLowerCase())throw new Error('Company tenant does not match the verified tenant.');
         }else await assertTrustedTenantAccess(query,provider,identity.tenant_id);
       }
-      return fn(query);
+      return fn(singleIdentityRouting?sharedCompanyQuery(query,company):query);
     };
     if(provider==='postgres')return withPostgresCompanyScope(scopedConfig?postgresPoolFor(scopedConfig):pool,identity,
       run);

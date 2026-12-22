@@ -129,6 +129,7 @@ export async function readSafeDatabaseDetails(db, scopedQuery) {
     rlsPolicies,
     recoveryModel,
     identities: {
+      singleLogin: Boolean(db?.singleIdentityRouting),
       bootstrapLogin: boot?.user || null,
       runtimeLogin: runtime?.user || null,
       companyLogins,

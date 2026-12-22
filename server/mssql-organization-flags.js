@@ -1,16 +1,12 @@
 import {isDeepStrictEqual} from 'node:util';
 import {invalidateFlagsCache,loadMergedModuleFlags,toLegacyFeatures} from './modules/flags/flagsCache.js';
 
-// Opt in only for the verified, single-company SQL Server installation.
+// One organization. Shared-login inventories may have multiple companies.
 export async function configureOrganizationFlags(db, mode) {
   if (!mode) return db;
   const ids = db.configuredCompanyIds?.();
-  if (mode !== 'organization_v1' || db.provider !== 'mssql' || !db.trustedTenantRouting || ids?.length !== 1)
+  if (mode !== 'organization_v1' || db.provider !== 'mssql' || !db.trustedTenantRouting || !ids?.length || (!db.singleIdentityRouting && ids.length !== 1))
     throw new Error('Organization flags require one trusted SQL Server company.');
-  const [company] = ids;
-  const identity = {company_id: company, companies: ids};
-  const tenant = await db.resolveTrustedCompanyTenant(identity);
-  identity.tenant_id = tenant;
   const scopedTransaction = (user, work) => db.scopedTransaction(user, q => work((sql, args) => {
     if (/\btenant_module_flags\b/i.test(sql)) {
       if (!/^\s*(SELECT|INSERT|UPDATE)\b/i.test(sql) || /;|--|\/\*/.test(sql))
@@ -19,10 +15,17 @@ export async function configureOrganizationFlags(db, mode) {
     }
     return q(sql,args);
   }));
-  await db.scopedTransaction(identity, async q => {
+  let organization;
+  for(const company of ids){
+  const identity = {company_id:company,companies:ids};
+  const tenant=await db.resolveTrustedCompanyTenant(identity);
+  if(!tenant || (organization && organization!==tenant))throw Error('Expected one active organization.');
+  identity.tenant_id=tenant;
+  if(!organization)await db.scopedTransaction(identity, async q => {
     const rows = await q('SELECT COUNT(*) AS n FROM dbo.tenant_module_flags');
     if (rows.length !== 1 || rows[0].n !== 0) throw new Error('Reconcile legacy module flags before switching storage.');
   });
+  organization=tenant;
   await scopedTransaction(identity, async q => {
     const rows = await q('SELECT data FROM dbo.company_settings WHERE company_id=?',[company]);
     const settings = rows.length ? JSON.parse(rows[0].data) : {};
@@ -37,5 +40,6 @@ export async function configureOrganizationFlags(db, mode) {
         throw new Error('Reconcile existing company features before switching storage.');
     } finally { invalidateFlagsCache(tenant,company); }
   });
+  }
   return {...db, scopedTransaction};
 }

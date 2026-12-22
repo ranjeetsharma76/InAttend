@@ -2,6 +2,10 @@
 
 The requested model uses one application SQL login for one InAttend installation. Users continue to sign in to InAttend individually. Company access is enforced by application authorization and company-scoped queries; a shared SQL login can access whatever the login itself is granted, so it does not provide a database-enforced boundary between companies. No RLS is used.
 
+## Windows demo installation
+
+Use the [fresh Windows installer](HOME.md) with `-SingleLogin` for the P17 demo. It requires no permanent SQL setup account. The temporary migration login is removed before the shared login is used. The service reads the connection from an ACL-restricted environment file. Protect the installation folder and the staging copy. The optional browser wizard below uses a different credential mechanism. Existing three-account installations require an explicit transition and a tested rollback. An ordinary application upgrade does not change accounts.
+
 ## Implemented foundation
 
 - `createSingleIdentityCompanyResolver` routes authorized company identities through the same SQL connection configuration and keeps a validated company inventory.
@@ -14,10 +18,10 @@ The requested model uses one application SQL login for one InAttend installation
 - Service startup supports recovery of a signed, encrypted SQL credential capsule under its Windows identity; see [SINGLE_SQL_SERVICE_RECOVERY.md](SINGLE_SQL_SERVICE_RECOVERY.md).
 - Unit tests cover routing, company membership, company-specific connection pools, malformed configuration and grant-plan validation.
 
-## Remaining work before a fresh setup can use it
+## Remaining production qualification
 
-1. Convert remaining identity-specific legacy deletion paths. Exercise the complete quarantine retry route with real import changes and test a multi-company browser switch.
+1. Exercise the complete quarantine retry route with real import changes and test a multi-company browser switch. The P17 rehearsal uses HTTP calls to the production application and SQL Server. It covers membership, switching, separate records, cleanup, mapping archive and restore, and restart.
 2. Complete the review of indirect permissions and all application queries. The disposable test checks runtime roles, direct DELETE, DDL, and selected audit/history UPDATE permissions, but does not prove every transitive procedure effect.
-3. Perform a recovery drill under the actual deployed service account and on another host. Local tests cover DPAPI, protected recovery configuration and signed/encrypted capsule restore, but this machine has no installed InAttend service and is not elevated.
+3. Test recovery on another host. The P17 office deployment uses a Windows service with restricted configuration. Test DPAPI recovery separately if using the wizard instead.
 
 The dedicated routing fixture exercises two synthetic companies, inventory refresh, company and organization archive/restore, valid employee creation and exit, session invalidation, a quarantined SFTP row, retry/dismissal and duplicate detection, a sealed export, authorization failures, and cleanup. It explicitly confirms the shared SQL login itself can read both companies. The setup fixture's `--real-create` mode exercises actual installer database creation and migrations, DPAPI storage, restricted account, production entry point, enrollment and switching, role and session revocation, sign-in and logout. Neither fixture covers every workflow or may target an existing application database.

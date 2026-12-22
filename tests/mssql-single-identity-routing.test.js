@@ -9,9 +9,25 @@ import {protectSingleIdentityConnection,resolveSingleIdentityConnection} from '.
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createSingleIdentityInventoryRefresh} from '../server/mssql-single-identity-inventory.js';
+import {singleCleanupSql,sharedCompanyQuery} from '../server/mssql-single-cleanup.js';
 
 const a='11111111-1111-4111-8111-111111111111',b='22222222-2222-4222-8222-222222222222',other='33333333-3333-4333-8333-333333333333';
 const identity=(company_id,companies=[company_id])=>({company_id,companies});
+
+test('shared cleanup maps only named company operations and preserves bound arguments',()=>{
+ const calls=[];
+ const run=sharedCompanyQuery((sql,args)=>calls.push([sql,args]),a);
+ run('EXEC dbo.inattend_scoped_delete_leave_holiday ?, ?',[other,a]);
+ assert.deepEqual(calls,[['EXEC dbo.inattend_single_identity_cleanup ?, ?, ?',['leave_holiday',other,a]]]);
+ assert.throws(()=>run('EXEC dbo.inattend_scoped_delete_site ?, ?',[other,b]),/company/);
+ assert.equal(calls.length,1);
+ const sql=singleCleanupSql(a);
+ assert.equal(sql.match(/DELETE FROM/g).length,20);
+ assert.equal(sql.match(/AND company_id=@company/g).length,20);
+ assert.ok(sql.includes('SESSION_CONTEXT')&&sql.includes(a));
+ assert.throws(()=>singleCleanupSql('not an id'));
+ assert.ok(buildSingleIdentityGrantPlan().includes('EXECUTE:dbo.inattend_single_identity_cleanup'));
+});
 
 test('one configured SQL identity can route different authorized companies',()=>{
  const connection={server:'fixture',user:'one-login'},resolve=createSingleIdentityCompanyResolver({connection,companyIds:[a,b]});
