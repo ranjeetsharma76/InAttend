@@ -191,6 +191,15 @@ export function registerDashboards(app,{db,auth,can,wrap,audit}) {
       backup:{configured:Boolean(bk?.enabled)||backupSupported,supported:backupSupported,cadence:bk?.cadence||'daily',retentionDays:Number(bk?.retention_days||30),lastBackupAt:lastBackup[0]?.occurred_at||bk?.last_run_at||null,lastVerifiedRestore:bk?.last_verified_restore_at||null,lastChecksum:bk?.last_checksum||null},jobs:{scheduler:'manual-and-webhook'},gateway:{monitoring:'heartbeat'}});
   }));
 
+  // Live read-only database connection & latency diagnostic (no secrets exposed).
+  app.post('/api/system/database/test',auth,can('system.read'),wrap(async(req,res)=>{
+    const t0=performance.now();
+    await requestScopedDb(db,req.user).query('SELECT 1 AS ok');
+    const latencyMs=Math.round((performance.now()-t0)*10)/10;
+    const rows=await requestScopedDb(db,req.user).query('SELECT COUNT(*) AS n FROM schema_migrations').catch(()=>[{n:null}]);
+    res.json({ok:true,provider:db.provider,latencyMs,schemaVersion:db.schemaVersion??null,migrationCount:rows[0]?.n===null?null:Number(rows[0]?.n||0),checkedAt:new Date().toISOString()});
+  }));
+
   // System Administrator maintenance: prune expired sessions for the active company and record an audit event.
   app.post('/api/system/maintenance/prune-sessions',auth,can('system.read'),can('access.admins'),wrap(async(req,res)=>{
     const now=new Date().toISOString(),c=req.user.company_id;
