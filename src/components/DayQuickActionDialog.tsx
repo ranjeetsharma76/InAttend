@@ -16,6 +16,7 @@ type ActionTab='overview'|'leave'|'regularize'|'wfh';
 
 export function DayQuickActionDialog({
   date,
+  startWithWorkMode=false,
   zone,
   cell,
   leaveOn=true,
@@ -24,6 +25,7 @@ export function DayQuickActionDialog({
   onDone
 }:{
   date:string|null;
+  startWithWorkMode?:boolean;
   zone:string;
   cell?:DayCell;
   leaveOn?:boolean;
@@ -77,7 +79,7 @@ export function DayQuickActionDialog({
 
   useEffect(()=>{
     if(!date)return;
-    setTab('overview');
+    setTab(startWithWorkMode&&onDutyOn&&!isOff&&!hasApprovedLeave?'wfh':'overview');
     setErr('');
     setLeaveFrom(date);
     setLeaveTo(date);
@@ -90,7 +92,7 @@ export function DayQuickActionDialog({
     setRegReason('');
     setRegLocation('');
     setRegCategory('forgot_punch');
-  },[date]);
+  },[date,startWithWorkMode]);
 
   useEffect(()=>{
     if(!d.data)return;

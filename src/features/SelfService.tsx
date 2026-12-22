@@ -10,7 +10,7 @@ import {useApp} from '../lib/context';
 import {useOfflinePunchQueue} from '../lib/offlineQueue';
 import {go,parse} from '../lib/router';
 import {downloadTableCsv} from '../lib/tableExport';
-import {dateTime,hm,monthName,pad,shortDate,tz,ymd} from '../lib/time';
+import {dateTime,hm,monthName,pad,shortDate,tz,ymd,zoneDate} from '../lib/time';
 import {summarizeUserAgent} from './ActiveSessionsPanel';
 import {ApplyLeave,type MyBalance} from './ApplyLeave';
 import {MyAssignedAssetsPanel} from './AssetsManager';
@@ -44,6 +44,11 @@ export function MyAttendancePage(){
   const offline=useOfflinePunchQueue();
   const [regularize,setRegularize]=useState<{open:boolean;date?:string}>({open:false});
   const [quickDay,setQuickDay]=useState<string|null>(null);
+  const [workModeShortcut,setWorkModeShortcut]=useState(false);
+  function requestWorkMode(){
+    setWorkModeShortcut(true);
+    setQuickDay(zoneDate(new Date(),tz));
+  }
   const [summaryOpen,setSummaryOpen]=useState(false);
   const [regRefresh,setRegRefresh]=useState(0);
   const [msg,setMsg]=useState('');
@@ -118,7 +123,7 @@ export function MyAttendancePage(){
       sub="Track your daily work hours, click any day to request Leave, Regularization, or WFH / On-Duty, and export monthly registers."
       actions={<>
         <button className="button" onClick={()=>setSummaryOpen(true)}><Printer size={14}/>Monthly Summary</button>
-        {onDutyOn&&<button className="button" onClick={()=>setQuickDay(ymd(new Date()))}><House size={14}/>Request WFH / On-Duty</button>}
+        {onDutyOn&&<button className="button" onClick={requestWorkMode}><House size={14}/>Request WFH / On-Duty</button>}
         <button className="button primary" onClick={()=>setRegularize({open:true})}><FileEdit size={14}/>Regularize Attendance</button>
       </>}
     />
@@ -270,7 +275,7 @@ export function MyAttendancePage(){
     </div>}
 
     {tab==='requests'&&<div className="stack">
-      {onDutyOn&&<MyWorkModesList refreshKey={regRefresh} onRequest={()=>setQuickDay(ymd(new Date()))}/>}
+      {onDutyOn&&<MyWorkModesList refreshKey={regRefresh} onRequest={requestWorkMode}/>}
       <MyRegularizationList refreshKey={regRefresh} onRequest={d=>setRegularize({open:true,date:d})}/>
       {overtimeOn&&<MyOvertime from={from} to={to}/>}
     </div>}
@@ -326,11 +331,12 @@ export function MyAttendancePage(){
     />
     <DayQuickActionDialog
       date={quickDay}
+      startWithWorkMode={workModeShortcut}
       zone={tz}
       leaveOn={leaveOn}
       onDutyOn={onDutyOn}
       cell={quickDay?(()=>{const d=days.find(x=>x.date===quickDay);return d?(d.exceptions.length?{cls:'d-x',label:'MP',title:d.exceptions.join(', ')}:{cls:'d-p',label:hm(d.workedMinutes),title:`${d.punchCount} punches`}):undefined})():undefined}
-      onClose={()=>setQuickDay(null)}
+      onClose={()=>{setQuickDay(null);setWorkModeShortcut(false)}}
       onDone={m=>{setMsg(m);void p.reload();void heat.reload();setRegRefresh(n=>n+1)}}
     />
   </>;

@@ -133,7 +133,7 @@ export function ManagerRosterPage(){
 
 function ShiftMastersPanel({canManage}:{canManage:boolean}){
   const masters=useData(()=>api<ShiftMaster[]>('/shifts/masters'),[]);
-  const sites=useData(()=>api<Site[]>('/org/sites').catch(()=>[] as Site[]),[]);
+  const sites=useData(()=>canManage?api<Site[]>('/org/sites'):Promise.resolve([] as Site[]),[canManage]);
   const [open,setOpen]=useState(false);
   const [preset,setPreset]=useState<ShiftMaster|null>(null);
   const [delTarget,setDelTarget]=useState<ShiftMaster|null>(null);

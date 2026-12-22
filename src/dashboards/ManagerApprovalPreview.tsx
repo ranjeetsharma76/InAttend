@@ -2,7 +2,7 @@ import {Check,X} from 'lucide-react';
 import {useState} from 'react';
 import {api} from '../api';
 import {Dialog} from '../components/ui';
-import {shortDate} from '../lib/time';
+import {approvalDate} from '../lib/approvalDate';
 import {go} from '../lib/router';
 
 export type ApprovalItem={id:string;display_name:string;category:string;submitted_at:string;target_date?:string|null;scope:string};
@@ -18,12 +18,6 @@ const categories:Record<string,{label:string;short:string;path:string}>={
  loans:{label:'Loan',short:'Loan',path:'loans'},
 };
 const CHIP_ORDER=Object.keys(categories);
-
-function shortDayMonth(iso?:string|null):string{
- if(!iso)return '—';
- const text=shortDate(iso.slice(0,10));
- return text.replace(/\s+\d{4}$/,'');
-}
 
 export function ManagerApprovalPreview({items,onDone,total,counts}:{items:ApprovalItem[];onDone:()=>void;total:number;counts:Record<string,number>}){
  const [choice,setChoice]=useState<{item:ApprovalItem;approve:boolean}|null>(null),[reason,setReason]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
@@ -49,8 +43,8 @@ export function ManagerApprovalPreview({items,onDone,total,counts}:{items:Approv
   </div>
   <ul className="mgr-appr-list">{shown.map(item=>{
    const cat=categories[item.category]||{label:item.category,short:item.category.slice(0,3),path:''};
-   const dateStr=shortDayMonth(item.target_date||item.submitted_at);
-   const tip=`${item.display_name} · ${cat.label} · ${item.scope} · Submitted ${shortDate(item.submitted_at.slice(0,10))}`;
+   const dateStr=approvalDate(item.target_date||item.submitted_at);
+   const tip=`${item.display_name} · ${cat.label} · ${item.scope} · Submitted ${approvalDate(item.submitted_at)}`;
    return (
     <li key={`${item.category}:${item.id}`} className="mgr-appr-row" title={tip}>
      <span className="mgr-appr-left">

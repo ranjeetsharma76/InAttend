@@ -5,7 +5,7 @@ import {once} from 'node:events'
 import {GatewayQueue} from '../../server/domain/gateway-queue.js'
 import {enqueue,sync} from '../rest-gateway.mjs'
 
-async function start(env){
+export async function start(env){
   const probe=createServer().listen(0,'127.0.0.1')
   await once(probe,'listening')
   const {port}=probe.address()

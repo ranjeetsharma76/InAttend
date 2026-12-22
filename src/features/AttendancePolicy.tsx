@@ -2,7 +2,7 @@ import {Check,Clock3,Pencil,Plus,ShieldCheck,X} from 'lucide-react';
 import {useState,type FormEvent} from 'react';
 import {api} from '../api';
 import {DataGrid,Dialog,ErrorState,Loading,Panel,Pill,statusTone,useData} from '../components/ui';
-import {hm,ymd} from '../lib/time';
+import {hm} from '../lib/time';
 import {EditPolicyModal,PolicySettingsFields,punchModeLabel,type AttendancePolicyRow,type PunchMode} from './attendance/PolicySettingsFields';
 import type {Roster} from './Rosters';
 
@@ -33,6 +33,7 @@ export function ExceptionReview({roster,onClose}:{roster:Roster|null;onClose:()=
 }
 
 export function AttendancePolicies(){
+  const earliestStart=new Date(Date.now()+2*86400000).toISOString().slice(0,10);
   const list=useData(()=>api<Policy[]>('/attendance/policies'),[]);
   const [open,setOpen]=useState(false),[editing,setEditing]=useState<Policy|null>(null),[error,setError]=useState(''),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
   const [punchMode,setPunchMode]=useState<PunchMode>('FIRST_LAST');
@@ -86,7 +87,7 @@ export function AttendancePolicies(){
     <Dialog open={open} onClose={()=>setOpen(false)} title="Add attendance & overtime policy" sub="Applies from the chosen effective date forward. Prior policy versions stay linked to historical periods.">
       <form id="ot-policy-form" onSubmit={submit}>
         <div className="sub-grid-2">
-          <label>Effective from<input type="date" name="effectiveFrom" defaultValue={ymd(new Date())} required/></label>
+          <label>Effective from<input type="date" name="effectiveFrom" min={earliestStart} defaultValue={earliestStart} required/><small>Choose a date at least two calendar days ahead in UTC.</small></label>
           <label>Daily overtime limit (minutes)<input type="number" name="minutes" min="0" max="720" defaultValue={120} required/></label>
         </div>
         <PolicySettingsFields

@@ -271,7 +271,7 @@ function PayRunDetail({runId,initialMsg,onBack}:{runId:string;initialMsg?:string
     setErr('');
     try{
       const content=await apiText(`/payroll-runs/${run.id}/${kind}.csv`);
-      const name=kind==='bank-file'?`neft-bank-payout-${run.period}.csv`:kind==='statutory'?`statutory-challan-${run.period}.csv`:`payroll-register-${run.period}.csv`;
+      const name=kind==='bank-file'?`neft-${run.status==='Draft'?'draft-preview':'bank-payout'}-${run.period}.csv`:kind==='statutory'?`statutory-challan-${run.period}.csv`:`payroll-register-${run.period}.csv`;
       triggerFileDownload(content,name,'text/csv;charset=utf-8');
     }catch(ex){setErr((ex as Error).message)}
   }
@@ -352,7 +352,7 @@ function PayRunDetail({runId,initialMsg,onBack}:{runId:string;initialMsg?:string
       {label:'Total gross earnings',value:fmtMoney(run.total_gross,run.currency),sub:`${run.employee_count} employee(s) in batch`,tone:'info',icon:IndianRupee},
       {label:'Employee deductions',value:fmtMoney(run.total_deductions,run.currency),sub:'PF, ESI, PT, TDS & recoveries',tone:'warn',icon:Landmark},
       {label:'Employer PF & ESI',value:fmtMoney(run.total_employer_contrib,run.currency),sub:'Over and above employee gross',tone:'accent',icon:Building2},
-      {label:'Net bank payout',value:fmtMoney(run.total_net_pay,run.currency),sub:isPublished?'Disbursed & live to staff':'Ready for NEFT transfer',tone:'ok',icon:Wallet},
+      {label:'Total net pay',value:fmtMoney(run.total_net_pay,run.currency),sub:isDraft?'Draft estimate · Awaiting approval':isPublished?'Payslips published · Verify payment separately':'Approved · Payment unconfirmed',tone:isDraft?'info':'ok',icon:Wallet},
     ]}/>
 
     <Panel
@@ -362,7 +362,7 @@ function PayRunDetail({runId,initialMsg,onBack}:{runId:string;initialMsg?:string
         <button className="button sm" onClick={()=>void openBulkPayslips()} disabled={!slips.length}><Printer size={13}/>Print all payslips</button>
         <button className="button sm" onClick={()=>void downloadCsv('register')}><FileSpreadsheet size={13}/>Register CSV</button>
         <button className="button sm" onClick={()=>void downloadCsv('statutory')}><Download size={13}/>Statutory CSV</button>
-        <button className="button sm primary" onClick={()=>void downloadCsv('bank-file')}><Landmark size={13}/>NEFT Bank CSV</button>
+        <button className="button sm primary" onClick={()=>void downloadCsv('bank-file')}><Landmark size={13}/>{isDraft?'Draft NEFT Preview CSV':'NEFT Bank CSV'}</button>
       </span>}
     >
       <div className="toolbar">
@@ -517,13 +517,13 @@ function AdjustPayslipDialog({
         <h4>One-time additions &amp; recoveries</h4>
         <div className="form-grid-2">
           <label>Bonus / Incentive (taxable)
-            <input type="number" min={0} step={100} value={bonus} onChange={e=>setBonus(e.target.value)}/>
+            <input type="number" min={0} step="0.01" value={bonus} onChange={e=>setBonus(e.target.value)}/>
           </label>
           <label>Expense reimbursement (non-taxable)
-            <input type="number" min={0} step={100} value={reimb} onChange={e=>setReimb(e.target.value)}/>
+            <input type="number" min={0} step="0.01" value={reimb} onChange={e=>setReimb(e.target.value)}/>
           </label>
           <label>Advance / Other deduction
-            <input type="number" min={0} step={100} value={otherDed} onChange={e=>setOtherDed(e.target.value)}/>
+            <input type="number" min={0} step="0.01" value={otherDed} onChange={e=>setOtherDed(e.target.value)}/>
           </label>
         </div>
         <label style={{marginBottom:0}}>Adjustment note (shown on payslip)

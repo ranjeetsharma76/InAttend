@@ -23,6 +23,7 @@ export class ErrorBoundary extends Component<Props,State>{
 
   render(){
     if(!this.state.error)return this.props.children;
+    const staleBundle=/failed to fetch dynamically imported module|importing a module script failed|error loading dynamically imported module|loading chunk .* failed/i.test(this.state.error.message);
     return <section className="panel error-boundary-card" role="alert">
       <div className="panel-body" style={{display:'grid',gap:12,padding:24}}>
         <div style={{display:'flex',alignItems:'center',gap:10}}>
@@ -34,7 +35,7 @@ export class ErrorBoundary extends Component<Props,State>{
         </div>
         <div className="alert error" style={{margin:0}}>{this.state.error.message||'Unexpected interface error.'}</div>
         <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
-          <button type="button" className="button primary sm" onClick={()=>this.setState({error:null})}><RefreshCw size={13}/>Reload view</button>
+          <button type="button" className="button primary sm" onClick={()=>staleBundle?window.location.reload():this.setState({error:null})}><RefreshCw size={13}/>{staleBundle?'Reload application':'Reload view'}</button>
           {this.props.onHome&&<button type="button" className="button sm" onClick={()=>{this.setState({error:null});this.props.onHome?.()}}><Home size={13}/>Return to Dashboard</button>}
         </div>
       </div>

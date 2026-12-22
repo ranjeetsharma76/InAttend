@@ -165,10 +165,11 @@ export function ExpensesLoansPage({mode}:{mode:'self'|'manager'|'admin'}){
         }),
       });
       setClaimOpen(false);
+      setTab('expenses');setExpPage(1);setExpSearch('');setExpStatus('All');
       setClaimTitle('');setClaimNotes('');setClaimPayoutMode('payroll');setHeaderReceipt(null);
       setDraftItems([makeBlankItem(today)]);
       setMsg(`Expense claim submitted (${res.itemCount} item${res.itemCount===1?'':'s'} · ${fmtMoney(res.amount)}) for ${claimPayoutMode==='off_cycle'?'off-cycle bank transfer':'monthly payroll'} payout.`);
-      await expenses.reload();
+      if(expPage===1&&!expSearch&&expStatus==='All')await expenses.reload();
     }catch(x){setFormErr((x as Error).message)}finally{setBusy(false)}
   }
 
@@ -179,10 +180,11 @@ export function ExpensesLoansPage({mode}:{mode:'self'|'manager'|'admin'}){
         loanType,principalAmount:Number(principal),totalInstallments:Number(installments),startPeriod,reason:loanReason
       })});
       setLoanOpen(false);setLoanType(LOAN_TYPES[0]);setPrincipal('');setInstallments('3');setStartPeriod(nextMonth);setLoanReason('');
+      setTab('loans');setLoanPage(1);setLoanSearch('');setLoanStatus('All');
       setMsg(res.eligibilityWarning
         ?`Salary advance / loan request submitted (Note: ${res.eligibilityWarning})`
         :'Salary advance / loan request submitted into the Manager → HR → Finance approval chain.');
-      await loans.reload();
+      if(loanPage===1&&!loanSearch&&loanStatus==='All')await loans.reload();
     }catch(x){setFormErr((x as Error).message)}finally{setBusy(false)}
   }
 
@@ -265,7 +267,7 @@ export function ExpensesLoansPage({mode}:{mode:'self'|'manager'|'admin'}){
       sub={mode==='self'
         ?'Submit single or itemized expense claims with payroll or off-cycle bank payout, and track salary advances through Manager → HR → Finance approval.'
         :mode==='manager'
-        ?'Review team expense claims (Manager → Finance) and endorse direct-report salary advance requests (Manager → HR → Finance).'
+        ?'Review team expense claims and endorse salary advances for HR and Finance review.'
         :'Review expense reimbursements for payroll or off-cycle bank transfer, and manage employee loan approvals, EMI pauses, and foreclosures.'}
       actions={mode==='self'&&<div className="inline-actions">
         <button type="button" className="button primary" onClick={()=>{setErr('');setFormErr('');setClaimOpen(true)}}><Plus size={14}/>New Expense Claim</button>
@@ -287,7 +289,7 @@ export function ExpensesLoansPage({mode}:{mode:'self'|'manager'|'admin'}){
 
     {tab==='expenses'&&<Panel
       title="Expense & Travel Reimbursements"
-      sub="Approved claims are queued for payout per company policy. Claims follow an independent Manager → Finance approval chain and support monthly payroll or off-cycle bank settlement."
+      sub="Managers review claims first. Off-cycle payments and claims flagged by company policy also require Finance approval."
       actions={<span className="inline-actions">
         <div className="input-icon"><Search size={13}/><input value={expSearch} onChange={e=>{setExpPage(1);setExpSearch(e.target.value)}} maxLength={150} placeholder="Search claim, merchant, employee…" aria-label="Search expense claims"/></div>
         <select value={expStatus} onChange={e=>{setExpPage(1);setExpStatus(e.target.value)}} aria-label="Filter expenses by status" style={{width:'auto'}}>
@@ -336,7 +338,7 @@ export function ExpensesLoansPage({mode}:{mode:'self'|'manager'|'admin'}){
             {id:'st',label:'Status',render:x=><div style={{display:'flex',flexDirection:'column',gap:4,alignItems:'flex-start'}}>
               <Pill tone={expenseTone(x.status)}>{x.status}</Pill>
               {x.escalated_at&&<Pill tone="bad">SLA Escalated</Pill>}
-              {(x.status==='Pending'||x.status==='L1 Approved')&&<small className="muted">{x.status==='L1 Approved'?'Awaiting Finance':'Manager → Finance'}</small>}
+              {(x.status==='Pending'||x.status==='L1 Approved')&&<small className="muted">{x.status==='L1 Approved'?'Awaiting Finance':Number(x.requires_l2)===1||x.payout_mode==='off_cycle'?'Manager → Finance':'Awaiting manager'}</small>}
             </div>},
             {id:'act',label:'Actions',render:x=><div className="inline-actions">
               {mode==='manager'&&x.status==='Pending'?
