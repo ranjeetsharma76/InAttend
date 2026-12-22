@@ -105,7 +105,7 @@ export function MyDashboard({user,leaveOn=true}:{user:string;leaveOn?:boolean}){
  const qrKioskOn=app.moduleOn('qr_kiosk');
  const payrollOn=app.moduleOn('payroll');
  const salaryOn=payrollOn&&['basic','full'].includes(app.features?.payrollMode);
- // 3 clean work modes: Office (value 'Site' for office geofence policy), WFH, Site (value 'Duty' for client/field site with optional note)
+ // Keep labels aligned with the work modes stored in attendance records.
  const [mode,setMode]=useState<'Site'|'WFH'|'Duty'>('Site');
  const [locationNote,setLocationNote]=useState('');
  const offlineQueue=useOfflinePunchQueue();
@@ -222,7 +222,7 @@ export function MyDashboard({user,leaveOn=true}:{user:string;leaveOn?:boolean}){
    });
    setLocationNote('');
    triggerSuccessCheck(direction);
-   setMsg(`Saved ${direction} punch offline on this device (${mode==='Site'?'Office':mode==='Duty'?'Site':mode}${coords?' · GPS tagged':''}). It will sync automatically when connectivity returns.`);
+   setMsg(`Saved ${direction} punch offline on this device (${mode==='Site'?'Site / office':mode==='Duty'?'On-duty':mode}${coords?' · GPS tagged':''}). It will sync automatically when connectivity returns.`);
   };
   if(typeof navigator!=='undefined'&&!navigator.onLine){
    queueOffline();
@@ -365,9 +365,9 @@ export function MyDashboard({user,leaveOn=true}:{user:string;leaveOn?:boolean}){
    <fieldset className="work-mode">
     <legend className="sr-only">Work mode</legend>
     {([
-     {value:'Site' as const,label:'Office',icon:Building2},
+     {value:'Site' as const,label:'Site / office',icon:Building2},
      {value:'WFH' as const,label:'WFH',icon:House},
-     {value:'Duty' as const,label:'Site',icon:Compass},
+     {value:'Duty' as const,label:'On-duty',icon:Compass},
     ]).map(({value,label,icon:Icon})=>(
      <label key={value}>
       <input type="radio" name="workMode" value={value} checked={mode===value} onChange={()=>setMode(value)}/>

@@ -949,7 +949,7 @@ export function TeamPunchesPage(){
     />
 
     <Kpis label="Team presence summary" items={[
-      {label:'Present / Clocked in',value:presentCount,sub:`Of ${team.length} active report(s)`,tone:'ok',icon:CheckCircle2,onClick:()=>{setTab('presence');setStateFilter('Present')}},
+      {label:'Present or late',value:presentCount,sub:`Of ${team.length} active report(s)`,tone:'ok',icon:CheckCircle2,onClick:()=>{setTab('presence');setStateFilter('Present')}},
       {label:'Late arrivals',value:lateCount,sub:'Beyond shift grace window',tone:lateCount?'warn':'neutral',icon:AlertTriangle,onClick:()=>{setTab('presence');setStateFilter('Late')}},
       {label:'On approved leave',value:leaveCount,sub:shortDate(day),tone:'info',icon:CalendarDays,onClick:()=>{setTab('presence');setStateFilter('On Leave')}},
       {label:'Not punched yet',value:notPunchedCount,sub:'No IN swipe recorded',tone:notPunchedCount?'bad':'ok',icon:Clock3,onClick:()=>{setTab('presence');setStateFilter('Not Punched')}}

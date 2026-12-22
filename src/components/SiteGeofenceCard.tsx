@@ -304,7 +304,7 @@ export function SiteGeofenceCard({
   const parsedDraftRadius=Math.max(25,Number(draftRadius)||radiusM);
 
   const statusText=!appliesNow
-    ? `${workMode==='WFH'?'WFH':'Site mode'} · Office geofence paused`
+    ? `${workMode==='WFH'?'WFH':'On-duty'} · Site geofence paused`
     : !validateGeofence
       ? `Validation off · ${radiusM} m site radius`
       : !siteCenter

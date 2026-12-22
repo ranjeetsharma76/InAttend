@@ -928,11 +928,11 @@ export function TeamSwapsQueue(){
   return <>
     {err&&<div className="alert error" role="alert">{err}</div>}
     {msg&&<div className="alert" role="status">{msg}</div>}
-    <Panel title="Shift swap approvals" sub="Colleague consent is required before a shift swap can be approved. Approving applies both roster changes atomically.">
+    <Panel title="Shift swap approvals" sub="Colleague consent is required before approval. The shifts shown are the current rosters; approved swaps update them together.">
       {swaps.loading?<Loading/>:swaps.error?<ErrorState error={swaps.error} retry={swaps.reload}/>:
         <DataGrid label="Shift swaps" rows={swaps.data?.items||[]} rowKey={s=>s.id} empty="No shift swap requests." columns={[
-          {id:'req',label:'Requester shift',render:s=><><strong>{s.requester_name}</strong><small className="mono">{s.requester_date} · {shortUtcTime(s.requester_start)}–{shortUtcTime(s.requester_end)}</small></>},
-          {id:'col',label:'Colleague shift',render:s=><><strong>{s.colleague_name}</strong><small className="mono">{s.colleague_date} · {shortUtcTime(s.colleague_start)}–{shortUtcTime(s.colleague_end)}</small></>},
+          {id:'req',label:'Requester current shift',render:s=><><strong>{s.requester_name}</strong><small className="mono">{s.requester_date} · {shortUtcTime(s.requester_start)}–{shortUtcTime(s.requester_end)}</small></>},
+          {id:'col',label:'Colleague current shift',render:s=><><strong>{s.colleague_name}</strong><small className="mono">{s.colleague_date} · {shortUtcTime(s.colleague_start)}–{shortUtcTime(s.colleague_end)}</small></>},
           {id:'reason',label:'Reason',render:s=>s.reason},
           {id:'status',label:'Status',render:s=><Pill tone={swapTone(s.status)}>{s.status==='PendingColleague'?'Awaiting colleague':s.status==='PendingManager'?'Awaiting manager':s.status}</Pill>},
           {id:'act',label:'',render:s=>s.status==='PendingManager'?<span className="inline-actions">
@@ -953,8 +953,8 @@ export function TeamSwapsQueue(){
   </>;
 }
 
-type SelfRosterRow={id:string;shift_date:string;shift_start:string;shift_end:string;status:string;shift_code:string|null;shift_name:string|null;start_time:string|null;end_time:string|null};
-type ColleagueRosterRow={id:string;employee_id:string;display_name:string;shift_date:string;shift_start:string;shift_end:string;shift_code:string|null;shift_name:string|null};
+type SelfRosterRow={id:string;shift_date:string;shift_start:string;shift_end:string;capture_start:string;swap_eligible:boolean;status:string;shift_code:string|null;shift_name:string|null;start_time:string|null;end_time:string|null};
+type ColleagueRosterRow={id:string;employee_id:string;display_name:string;shift_date:string;shift_start:string;shift_end:string;capture_start:string;swap_eligible:boolean;shift_code:string|null;shift_name:string|null};
 type SelfRosterResponse={mine:SelfRosterRow[];colleagues:ColleagueRosterRow[]};
 
 export function MyRosterAndSwaps(){
@@ -964,6 +964,8 @@ export function MyRosterAndSwaps(){
   const [err,setErr]=useState('');
   const [msg,setMsg]=useState('');
   const [busy,setBusy]=useState(false);
+  const eligibleMine=(data.data?.mine||[]).filter(r=>r.swap_eligible&&Date.parse(r.capture_start)>Date.now());
+  const eligibleColleagues=(data.data?.colleagues||[]).filter(r=>r.swap_eligible&&Date.parse(r.capture_start)>Date.now());
 
   async function requestSwap(e:FormEvent<HTMLFormElement>){
     e.preventDefault();setErr('');setMsg('');setBusy(true);
@@ -997,7 +999,7 @@ export function MyRosterAndSwaps(){
     <Panel
       title="My published roster (next 30 days)"
       sub="Only published shifts appear here. Request a shift swap with a colleague on a future published shift."
-      actions={<button className="button primary sm" disabled={!(data.data?.mine?.length&&data.data?.colleagues?.length)} onClick={()=>{setErr('');setOpen(true)}}><ArrowLeftRight size={14}/>Request shift swap</button>}
+      actions={<button className="button primary sm" disabled={!(eligibleMine.length&&eligibleColleagues.length)} onClick={()=>{setErr('');setOpen(true)}}><ArrowLeftRight size={14}/>Request shift swap</button>}
     >
       {data.loading?<Loading/>:data.error?<ErrorState error={data.error} retry={data.reload}/>:
         <DataGrid label="Published shifts" rows={data.data?.mine||[]} rowKey={r=>r.id} empty="No published shifts scheduled in the next 30 days." columns={[
@@ -1008,11 +1010,11 @@ export function MyRosterAndSwaps(){
         ]}/>}
     </Panel>
 
-    <Panel title="Shift swap requests" sub="Accept or decline colleague swap requests, and track manager approval.">
+    <Panel title="Shift swap requests" sub="Accept or decline requests and track manager approval. Shifts shown are the current rosters, including any approved changes.">
       {swaps.loading?<Loading/>:swaps.error?<ErrorState error={swaps.error} retry={swaps.reload}/>:
         <DataGrid label="My shift swaps" rows={swaps.data||[]} rowKey={s=>s.id} empty="No shift swap requests yet." columns={[
-          {id:'mine',label:'Requester shift',render:s=><><strong>{s.requester_name}</strong><small className="mono">{s.requester_date} · {shortUtcTime(s.requester_start)}–{shortUtcTime(s.requester_end)}</small></>},
-          {id:'other',label:'Colleague shift',render:s=><><strong>{s.colleague_name}</strong><small className="mono">{s.colleague_date} · {shortUtcTime(s.colleague_start)}–{shortUtcTime(s.colleague_end)}</small></>},
+          {id:'mine',label:'Requester current shift',render:s=><><strong>{s.requester_name}</strong><small className="mono">{s.requester_date} · {shortUtcTime(s.requester_start)}–{shortUtcTime(s.requester_end)}</small></>},
+          {id:'other',label:'Colleague current shift',render:s=><><strong>{s.colleague_name}</strong><small className="mono">{s.colleague_date} · {shortUtcTime(s.colleague_start)}–{shortUtcTime(s.colleague_end)}</small></>},
           {id:'reason',label:'Reason',render:s=>s.reason},
           {id:'status',label:'Status',render:s=><Pill tone={swapTone(s.status)}>{s.status==='PendingColleague'?'Awaiting colleague consent':s.status==='PendingManager'?'Awaiting manager':s.status}</Pill>},
           {id:'action',label:'',render:s=>s.status==='PendingColleague'&&s.role==='colleague'?<span className="inline-actions">
@@ -1026,12 +1028,12 @@ export function MyRosterAndSwaps(){
       <form id="self-swap-form" onSubmit={requestSwap}>
         <label>Your published shift
           <select name="myRosterId" required>
-            {(data.data?.mine||[]).map(r=><option key={r.id} value={r.id}>{r.shift_date} · {r.shift_name||'Shift'} ({r.start_time||shortUtcTime(r.shift_start)}–{r.end_time||shortUtcTime(r.shift_end)})</option>)}
+            {eligibleMine.map(r=><option key={r.id} value={r.id}>{r.shift_date} · {r.shift_name||'Shift'} ({r.start_time||shortUtcTime(r.shift_start)}–{r.end_time||shortUtcTime(r.shift_end)})</option>)}
           </select>
         </label>
         <label>Colleague’s published shift
           <select name="colleagueRosterId" required>
-            {(data.data?.colleagues||[]).map(c=><option key={c.id} value={c.id}>{c.display_name} · {c.shift_date} · {c.shift_name||'Shift'} ({shortUtcTime(c.shift_start)}–{shortUtcTime(c.shift_end)})</option>)}
+            {eligibleColleagues.map(c=><option key={c.id} value={c.id}>{c.display_name} · {c.shift_date} · {c.shift_name||'Shift'} ({shortUtcTime(c.shift_start)}–{shortUtcTime(c.shift_end)})</option>)}
           </select>
         </label>
         <label>Reason<textarea name="reason" required maxLength={400} placeholder="Personal appointment — swapping shifts for coverage"/></label>

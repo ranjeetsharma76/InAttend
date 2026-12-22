@@ -13,6 +13,7 @@ import { getExportableCustomFields, isManagerWorkspaceScope } from './modules/cu
 import {assertRosterSlotAvailable} from './modules/attendance/rosterSlot.js';
 import {validateSwapDestination} from './modules/attendance/swapGuards.js';
 import {publishInitialRoster} from './modules/onboarding/initialRoster.js';
+import {swapEligible} from './modules/attendance/swapEligibility.js';
 
 const fail = (message, status) => Object.assign(new Error(message), { status });
 const text = (min, max) => z.string().trim().min(min).max(max);
@@ -720,16 +721,17 @@ export function registerShiftMastersAndOutcomes(app, { db, auth, can, canAtSiteR
     const me = await linked(requestScopedDb(db,req.user).query, req.user);
     const today = new Date().toISOString().slice(0, 10);
     const to = addDays(today, 30);
+    const now = Date.now(), nowIso = new Date(now).toISOString();
     const mine = await requestScopedDb(db,req.user).query(
-      "SELECT r.id,r.shift_date,r.shift_start,r.shift_end,r.status,m.code AS shift_code,m.name AS shift_name,m.start_time,m.end_time FROM active_shift_rosters r LEFT JOIN shift_masters m ON m.id=r.shift_master_id WHERE r.company_id=? AND r.employee_id=? AND r.status='Published' AND r.shift_date>=? AND r.shift_date<=? ORDER BY r.shift_date",
+      "SELECT r.id,r.shift_date,r.shift_start,r.shift_end,r.capture_start,r.status,m.code AS shift_code,m.name AS shift_name,m.start_time,m.end_time FROM active_shift_rosters r LEFT JOIN shift_masters m ON m.id=r.shift_master_id WHERE r.company_id=? AND r.employee_id=? AND r.status='Published' AND r.shift_date>=? AND r.shift_date<=? ORDER BY r.shift_date",
       [req.user.company_id, me, today, to]
     );
     // Colleagues in the same company with published future rosters (for swap requests)
     const colleagues = await requestScopedDb(db,req.user).query(
-      "SELECT r.id,r.employee_id,e.display_name,r.shift_date,r.shift_start,r.shift_end,m.code AS shift_code,m.name AS shift_name FROM active_shift_rosters r JOIN employees e ON e.id=r.employee_id AND e.company_id=r.company_id LEFT JOIN shift_masters m ON m.id=r.shift_master_id WHERE r.company_id=? AND r.employee_id<>? AND r.status='Published' AND r.shift_date>=? AND r.shift_date<=? AND e.status='Active' ORDER BY r.shift_date,e.display_name LIMIT 150",
-      [req.user.company_id, me, today, to]
+      "SELECT r.id,r.employee_id,e.display_name,r.shift_date,r.shift_start,r.shift_end,r.capture_start,m.code AS shift_code,m.name AS shift_name FROM active_shift_rosters r JOIN employees e ON e.id=r.employee_id AND e.company_id=r.company_id LEFT JOIN shift_masters m ON m.id=r.shift_master_id WHERE r.company_id=? AND r.employee_id<>? AND r.status='Published' AND r.shift_date>=? AND r.shift_date<=? AND r.capture_start>? AND e.status='Active' ORDER BY r.shift_date,e.display_name LIMIT 150",
+      [req.user.company_id, me, today, to, nowIso]
     );
-    res.json({ mine, colleagues });
+    res.json({mine:mine.map(r=>({...r,swap_eligible:swapEligible(r.capture_start,now)})),colleagues:colleagues.map(r=>({...r,swap_eligible:swapEligible(r.capture_start,now)}))});
   }));
 
   app.get('/api/self/swaps', auth, wrap(async (req, res) => {
