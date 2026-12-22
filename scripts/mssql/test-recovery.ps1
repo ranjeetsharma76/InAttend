@@ -1,6 +1,8 @@
 # Restore only a verified InAttend backup recorded on this instance.
-param([string]$BackupName,[switch]$CheckDemoPayroll,[switch]$WithFirstLog)
-$ErrorActionPreference = 'Stop'
+param([string]$BackupName,[switch]$CheckDemoPayroll,[switch]$WithFirstLog,[switch]$Rehearse115)
+$ErrorActionPreference='Stop'
+if($Rehearse115 -and (!$BackupName -or $WithFirstLog)){throw 'Choose a specific pre-upgrade full backup without forward replay.'}
+$limit=if($Rehearse115){115}else{2147483647}
 if($BackupName -and $BackupName -notmatch '^InAttend_inattend_managed_\d{8}_\d{6}_[0-9a-f]{32}\.bak$'){throw 'Expected a managed InAttend backup filename.'}
 $scratch='InAttend_Restore_'+[Guid]::NewGuid().ToString('N')
 $sql=@"
@@ -39,13 +41,15 @@ DECLARE @id int=DB_ID(N'$scratch');
 IF @id IS NULL OR @id<5 OR NOT EXISTS(SELECT 1 FROM sys.databases WHERE database_id=@id AND compatibility_level=160 AND user_access_desc='RESTRICTED_USER')
   THROW 51000,'Unexpected restore state.',1;
 DBCC CHECKDB ([$scratch]) WITH NO_INFOMSGS,ALL_ERRORMSGS;
-IF EXISTS(SELECT version,name FROM InAttend.dbo.schema_migrations EXCEPT SELECT version,name FROM [$scratch].dbo.schema_migrations)
- OR EXISTS(SELECT version,name FROM [$scratch].dbo.schema_migrations EXCEPT SELECT version,name FROM InAttend.dbo.schema_migrations)
+DECLARE @failure nvarchar(2048);
+IF ($limit=115 AND ((SELECT MAX(version) FROM [$scratch].dbo.schema_migrations)<>115 OR (SELECT COUNT(*) FROM [$scratch].dbo.schema_migrations)<>114))
+ OR EXISTS(SELECT version,name FROM InAttend.dbo.schema_migrations WHERE version<=$limit EXCEPT SELECT version,name FROM [$scratch].dbo.schema_migrations)
+ OR EXISTS(SELECT version,name FROM [$scratch].dbo.schema_migrations EXCEPT SELECT version,name FROM InAttend.dbo.schema_migrations WHERE version<=$limit)
  OR NOT EXISTS(SELECT 1 FROM [$scratch].dbo.users)
- THROW 51000,'Check the recovered migration ledger and users.',1;
+ SET @failure=N'Check the recovered migration ledger and users.';
 SELECT COUNT(*) AS restored_tables FROM [$scratch].sys.tables;
 SELECT COUNT(*) AS migrations,MAX(version) AS schema_version FROM [$scratch].dbo.schema_migrations;
-IF $([int]$CheckDemoPayroll.IsPresent)=1
+IF $([int]$CheckDemoPayroll.IsPresent)=1 AND @failure IS NULL
 BEGIN
   DECLARE @slips int, @net decimal(19,2);
   SELECT @slips=COUNT(DISTINCT p.employee_id),@net=SUM(p.net_pay)
@@ -59,7 +63,7 @@ BEGIN
     JOIN [$scratch].dbo.payroll_calculation_versions v ON s.calculation_version_id=v.id
     JOIN [$scratch].dbo.payroll_period_drafts d ON s.draft_id=d.id
     WHERE d.period='2026-11' AND v.created_by<>s.sealed_by)
-    THROW 51000,'Demo payroll or independent seal missing from recovery.',1;
+    SET @failure=N'Demo payroll or independent seal missing from recovery.';
   SELECT @slips AS published_employees,@net AS recovered_net;
 END;
 IF ISNULL(DB_ID(N'$scratch'),0)<>@id OR (SELECT COUNT(*) FROM sys.master_files WHERE database_id=@id)<>2
@@ -67,6 +71,7 @@ IF ISNULL(DB_ID(N'$scratch'),0)<>@id OR (SELECT COUNT(*) FROM sys.master_files W
  THROW 51000,'Scratch identity mismatch. Cleanup stopped.',1;
 DROP DATABASE [$scratch];
 IF DB_ID(N'$scratch') IS NOT NULL THROW 51000,'Cleanup incomplete.',1;
+IF @failure IS NOT NULL THROW 51000,@failure,1;
 "@
 Write-Host "Recovery target $scratch"
 & sqlcmd -S localhost -d master -E -C -b -W -Q $sql

@@ -617,6 +617,7 @@ export function registerBulkImportsAndBackups(app, { db, auth, can, wrap, audit,
   }));
 
   app.put('/api/system/maintenance/backup-schedule', auth, can('system.read'), can('access.admins'), wrap(async (req, res) => {
+    if(db.provider==='mssql')throw fail('Manage SQL Server backup schedules through SQL Server Agent or your database administrator.',409);
     const data = z.object({
       enabled: z.boolean(),
       cadence: z.enum(['daily', 'weekly']).default('daily'),
@@ -643,6 +644,7 @@ export function registerBulkImportsAndBackups(app, { db, auth, can, wrap, audit,
   }));
 
   app.post('/api/system/maintenance/verify-restore', auth, can('system.read'), can('access.admins'), wrap(async (req, res) => {
+    if(db.provider==='mssql')throw fail('Verify SQL Server recovery by restoring a backup to an isolated database.',409);
     const now = new Date().toISOString();
     const { integrity, checksum, summary } = await db.scopedTransaction(req.user, async q => {
       let integ = 'ok';

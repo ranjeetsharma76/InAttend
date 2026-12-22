@@ -37,6 +37,7 @@ export function DatabaseBackupsPage() {
   const d = h.data;
   const det = d?.databaseDetails;
   const bk = det?.mssqlBackup;
+  const sqlServer = d?.database.provider === 'mssql';
 
   const [tab, setTab] = useState<TabId>('overview');
   const [testing, setTesting] = useState(false);
@@ -210,13 +211,13 @@ export function DatabaseBackupsPage() {
                 label: 'Isolation mode',
                 value: det?.trustedTenantRouting ? 'Trusted Routing' : 'Standard',
                 tone: det?.trustedTenantRouting ? 'ok' : 'info',
-                sub: `RLS policies: ${det?.rlsPolicies ?? 0}`,
+                sub: `Visible RLS policies: ${det?.rlsPolicies ?? 'Unknown'}`,
               },
               {
                 label: 'Backup status',
-                value: bk?.lastFullBackupAt || d.backup.lastBackupAt ? 'Protected' : d.backup.configured ? 'Scheduled' : 'Pending',
-                tone: bk?.lastFullBackupAt || d.backup.lastBackupAt ? 'ok' : 'warn',
-                sub: bk?.lastFullBackupAt
+                value: sqlServer ? (bk?.lastFullBackupAt ? 'Full backup recorded' : 'Check SQL Server') : d.backup.lastBackupAt ? 'Recorded' : d.backup.configured ? 'Scheduled' : 'Pending',
+                tone: sqlServer ? 'info' : d.backup.lastBackupAt ? 'ok' : 'warn',
+                sub: sqlServer && !bk?.lastFullBackupAt ? 'Check backup history in SQL Server' : bk?.lastFullBackupAt
                   ? dateTime(bk.lastFullBackupAt)
                   : d.backup.lastBackupAt
                     ? dateTime(d.backup.lastBackupAt)
@@ -353,16 +354,18 @@ export function DatabaseBackupsPage() {
             <div className="stack">
               <Panel
                 title="Backup Policy & Actions"
-                sub="Configure automated backup schedules, verify restore integrity, or export a checksummed snapshot."
+                sub={sqlServer ? 'Manage schedules in SQL Server Agent. Verify recovery by restoring a full backup and transaction log to an isolated database.' : 'Configure automated backup schedules, verify database integrity, or export a checksummed snapshot.'}
                 actions={
                   can('access.admins') ? (
                     <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                      {!sqlServer && <>
                       <button type="button" className="button sm" onClick={openScheduleDialog}>
                         <CalendarDays size={13} /> Configure Schedule
                       </button>
                       <button type="button" className="button sm" disabled={verifying} onClick={() => void verifyRestore()}>
                         <ShieldCheck size={13} /> {verifying ? 'Verifying…' : 'Verify Integrity'}
                       </button>
+                      </>}
                       <button type="button" className="button sm" disabled={exportingJson} onClick={() => void downloadCompanyJson()}>
                         <FileSpreadsheet size={13} /> {exportingJson ? 'Exporting…' : 'Export JSON'}
                       </button>
@@ -379,19 +382,17 @@ export function DatabaseBackupsPage() {
                   <dl className="kv">
                     <dt>Schedule policy</dt>
                     <dd>
-                      <Pill tone={d.backup.configured ? 'ok' : 'warn'}>
+                      {sqlServer ? 'Managed outside InAttend' : <Pill tone={d.backup.configured ? 'ok' : 'warn'}>
                         {d.backup.configured ? `${d.backup.cadence || 'daily'} · ${d.backup.retentionDays || 30}d retention` : 'Not scheduled'}
-                      </Pill>
+                      </Pill>}
                     </dd>
                     <dt>Last full backup</dt>
                     <dd>
                       {bk?.lastFullBackupAt
                         ? `${dateTime(bk.lastFullBackupAt)}${bk.lastBackupSizeMb ? ` (${bk.lastBackupSizeMb} MB)` : ''}`
-                        : d.backup.lastBackupAt
+                        : sqlServer ? (bk?.accessible ? 'No record found' : 'Backup history unavailable to this connection') : d.backup.lastBackupAt
                           ? dateTime(d.backup.lastBackupAt)
-                          : det?.provider === 'mssql'
-                            ? 'Managed externally by SQL Server Agent'
-                            : 'No backup recorded yet'}
+                          : 'No backup recorded yet'}
                     </dd>
                     {det?.provider === 'mssql' && (
                       <>
@@ -399,9 +400,9 @@ export function DatabaseBackupsPage() {
                         <dd>{bk?.lastLogBackupAt ? dateTime(bk.lastLogBackupAt) : '—'}</dd>
                       </>
                     )}
-                    <dt>Last verified restore</dt>
+                    <dt>{sqlServer ? 'Restore verification' : 'Last integrity check'}</dt>
                     <dd>
-                      {d.backup.lastVerifiedRestore
+                      {sqlServer ? (bk?.verifyCommand ? <code>{bk.verifyCommand} -WithFirstLog</code> : 'Check external recovery records') : d.backup.lastVerifiedRestore
                         ? `${dateTime(d.backup.lastVerifiedRestore)}${d.backup.lastChecksum ? ` · SHA ${d.backup.lastChecksum.slice(0, 12)}…` : ''}`
                         : 'Not verified yet'}
                     </dd>

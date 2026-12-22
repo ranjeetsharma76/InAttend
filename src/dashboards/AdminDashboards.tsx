@@ -210,7 +210,7 @@ export function SystemDashboard(){
   ...(devicesOn&&hw&&hw.heldEvents>0&&can('devices.manage')?[{id:'held',severity:'bad' as const,text:<><b>{hw.heldEvents}</b> biometric punch(es) held for user mapping</>,action:'Event Queue',onAction:()=>go('system','devices',{section:'events'})}]:[]),
   ...(devicesOn&&hw&&hw.devicesOffline>0&&can('devices.manage')?[{id:'dev-off',severity:'bad' as const,text:<><b>{hw.devicesOffline}</b> biometric terminal(s) offline</>,action:'Devices',onAction:()=>go('system','devices')}]:[]),
   ...(devicesOn&&hw&&hw.kiosksOffline>0&&(can('kiosk.manage')||can('devices.manage'))?[{id:'kiosk-off',severity:'warn' as const,text:<><b>{hw.kiosksOffline}</b> site kiosk terminal(s) offline</>,action:'Site Kiosk',onAction:()=>go('system','kiosk')}]:[]),
-  ...(!d.backup.configured&&!d.backup.supported?[{id:'bk',text:'No backup schedule or verified restore is configured'}]:[]),
+  ...(d.database.provider!=='mssql'&&!d.backup.configured&&!d.backup.supported?[{id:'bk',text:'No backup schedule or verified restore is configured'}]:[]),
   ...(d.security.mfa!=='enabled'?[{id:'mfa',text:'Enable TOTP 2FA policy for administrators under Security & Access',action:'Configure',onAction:()=>go('system','security')}]:[])
  ]:[];
  return <>
@@ -248,12 +248,14 @@ export function SystemDashboard(){
      <dl className="kv">
       <dt>Biometric terminals</dt><dd>{hw?`${hw.devicesRegistered} (${hw.devicesOnline} online · ${hw.devicesOffline} offline)`:'Heartbeat tracking'}</dd>
       <dt>Site kiosks</dt><dd>{hw?`${hw.kiosksOnline} online · ${hw.kiosksOffline} offline`:'—'}</dd>
-      <dt>Backup schedule</dt><dd>{d.backup.configured?`${d.backup.cadence||'daily'} · ${d.backup.retentionDays||30}d retention`:'Not scheduled'}</dd>
-      <dt>Verified restore</dt><dd>{d.backup.lastVerifiedRestore?`${dateTime(d.backup.lastVerifiedRestore)}${d.backup.lastChecksum?` (${d.backup.lastChecksum.slice(0,8)}…)`:''}`:(d.backup.lastBackupAt?dateTime(d.backup.lastBackupAt):'Not verified yet')}</dd>
+      <dt>Backup schedule</dt><dd>{d.database.provider==='mssql'?'Check SQL Server Agent':d.backup.configured?`${d.backup.cadence||'daily'} · ${d.backup.retentionDays||30}d retention`:'Not scheduled'}</dd>
+      <dt>Recovery checks</dt><dd>{d.database.provider==='mssql'?'See external restore records':d.backup.lastVerifiedRestore?dateTime(d.backup.lastVerifiedRestore):'Not verified yet'}</dd>
      </dl>
      {can('access.admins')&&<div style={{marginTop:10,display:'flex',justifyContent:'flex-end',gap:6,flexWrap:'wrap'}}>
+      {d.database.provider!=='mssql'&&<>
       <button type="button" className="button sm" onClick={openScheduleDialog}><CalendarDays size={13}/>Schedule</button>
-      <button type="button" className="button sm" disabled={verifying} onClick={()=>void verifyRestore()}><ShieldCheck size={13}/>{verifying?'Verifying…':'Verify Restore'}</button>
+      <button type="button" className="button sm" disabled={verifying} onClick={()=>void verifyRestore()}><ShieldCheck size={13}/>{verifying?'Verifying…':'Verify integrity'}</button>
+      </>}
       <button type="button" className="button sm" disabled={exportingJson} onClick={()=>void downloadCompanyJson()}><FileSpreadsheet size={13}/>{exportingJson?'Exporting…':'Export JSON'}</button>
       {d.backup.supported&&<button type="button" className="button sm primary" disabled={backingUp} onClick={()=>void downloadDbBackup()}><Download size={13}/>{backingUp?'Creating…':'SQLite Backup'}</button>}
      </div>}

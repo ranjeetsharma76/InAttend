@@ -93,8 +93,6 @@ GRANT INSERT ON OBJECT::dbo.[employments] TO [InAttend_company01];
 GRANT SELECT ON OBJECT::dbo.[employments] TO [InAttend_company01];
 GRANT SELECT ON OBJECT::dbo.[expense_claims] TO [InAttend_company01];
 GRANT SELECT ON OBJECT::dbo.[fnf_settlements] TO [InAttend_company01];
-GRANT SELECT ON OBJECT::dbo.[helpdesk_tickets]([company_id]) TO [InAttend_company01];
-GRANT SELECT ON OBJECT::dbo.[helpdesk_tickets]([status]) TO [InAttend_company01];
 GRANT SELECT ON OBJECT::dbo.[historical_payroll_summaries] TO [InAttend_company01];
 GRANT SELECT ON OBJECT::dbo.[holiday_requests] TO [InAttend_company01];
 GRANT SELECT ON OBJECT::dbo.[inattend_company_scope_authorized] TO [InAttend_company01];

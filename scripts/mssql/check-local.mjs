@@ -2,6 +2,7 @@
 import {execFileSync} from 'node:child_process'
 import {inspectMssqlSchemaHealth} from '../verify-mssql-schema-health.mjs'
 import assert from 'node:assert/strict'
+import {migrations} from '../../server/database.js'
 
 async function query(sql, params=[]) {
   let index=0
@@ -20,6 +21,9 @@ async function query(sql, params=[]) {
 
 const [db]=await query("SELECT compatibility_level AS level FROM sys.databases WHERE name=DB_NAME() AND name=N'InAttend'")
 assert.equal(db?.level,160)
+const ledger=await query('SELECT version,name FROM dbo.schema_migrations ORDER BY version')
+assert.deepEqual(ledger,migrations.map(({version,name})=>({version,name})).sort((a,b)=>a.version-b.version),'Migration ledger does not match release')
+console.log(ledger.length,'migration names and versions verified through',ledger.at(-1).version)
 const report=await inspectMssqlSchemaHealth(query)
 assert.deepEqual(report.problems,[])
 console.log(report.checks.length,'schema checks passed at level',db.level)
