@@ -186,20 +186,20 @@ function KioskPinPanel(){
 
   return <Panel
       title="Site kiosk PIN"
-      sub="Set a personal 4–8 digit numeric PIN to clock in or out on shared site tablet terminals."
+      sub="Set a personal 4–6 digit numeric PIN to clock in or out on shared site tablet terminals."
     >
       <form className="panel-body" onSubmit={savePin}>
         <div style={{marginBottom:10}}>
           <Pill tone={pin.data?.configured?'ok':'neutral'}>{pin.data?.configured?'Kiosk PIN configured':'No kiosk PIN set'}</Pill>
         </div>
         <label>
-          {pin.data?.configured?'New Kiosk PIN (4–8 digits)':'Set Kiosk PIN (4–8 digits)'}
+          {pin.data?.configured?'New Kiosk PIN (4–6 digits)':'Set Kiosk PIN (4–6 digits)'}
           <input
             type="password"
             inputMode="numeric"
-            pattern="[0-9]{4,8}"
+            pattern="[0-9]{4,6}"
             minLength={4}
-            maxLength={8}
+            maxLength={6}
             required
             value={pinValue}
             onChange={e=>setPinValue(e.target.value.replace(/\D/g,''))}
