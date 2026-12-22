@@ -9,6 +9,7 @@ import {PortalChevronMark} from '../components/brand/PortalChevronMark';
 import {useApp} from '../lib/context';
 import {go} from '../lib/router';
 import {dateTime} from '../lib/time';
+import {geolocationErrorMessage} from '../lib/geolocation';
 
 type KioskSite={id:string;code:string;name:string;time_zone:string;latitude:number|null;longitude:number|null;geofence_radius_m:number|null;require_geofence:number;require_selfie?:number};
 type KioskPunch={id:string;occurred_at:string;direction:string;source:string;employee_number:string;display_name:string;has_selfie?:number};
@@ -64,13 +65,12 @@ export function SiteKioskPage(){
     const coords=await new Promise<GeoCoords|null>(resolve=>{
       navigator.geolocation.getCurrentPosition(
         pos=>resolve({latitude:pos.coords.latitude,longitude:pos.coords.longitude,accuracyM:Math.round(pos.coords.accuracy),capturedAt:Date.now()}),
-        ()=>resolve(null),
-        {enableHighAccuracy:true,timeout:4500,maximumAge:60000}
+        error=>{setGeoError(geolocationErrorMessage(error));resolve(null)},
+        {enableHighAccuracy:true,timeout:15000,maximumAge:60000}
       );
     });
     setLocating(false);
     if(coords)setTerminalCoords(coords);
-    else setGeoError('Location permission denied or timed out.');
     return coords;
   },[]);
 

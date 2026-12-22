@@ -15,6 +15,7 @@ import type {Roster} from '../features/Rosters';
 import {go} from '../lib/router';
 import {useApp} from '../lib/context';
 import {enqueueOfflinePunch,useOfflinePunchQueue} from '../lib/offlineQueue';
+import {geolocationErrorMessage} from '../lib/geolocation';
 import {fromYmd,greeting,hm,monthWindow,qs,shortDate,tz,ymd,zoneDate,zonedDay,zonedMonth} from '../lib/time';
 
 type Punch={id:string;occurred_at:string;direction:string;source:string;work_mode?:string|null;geofence_status?:string|null;distance_m?:number|null};
@@ -79,12 +80,12 @@ function buildCells(year:number,month:number,days:Day[],cal:Calendar|null,todayK
  return cells;
 }
 
-function getBrowserCoords(timeoutMs=2800):Promise<GeoCoords|null>{
+function getBrowserCoords(timeoutMs=2800,onError?:(error:GeolocationPositionError)=>void):Promise<GeoCoords|null>{
  if(typeof navigator==='undefined'||!navigator.geolocation)return Promise.resolve(null);
  return new Promise(resolve=>{
   navigator.geolocation.getCurrentPosition(
    pos=>resolve({latitude:pos.coords.latitude,longitude:pos.coords.longitude,accuracyM:Math.round(pos.coords.accuracy),capturedAt:Date.now()}),
-   ()=>resolve(null),
+   error=>{onError?.(error);resolve(null)},
    {enableHighAccuracy:true,timeout:timeoutMs,maximumAge:60000}
   );
  });
@@ -144,12 +145,10 @@ export function MyDashboard({user,leaveOn=true}:{user:string;leaveOn?:boolean}){
   }
   setLocating(true);
   setGeoError('');
-  const c=await getBrowserCoords(4500);
+  const c=await getBrowserCoords(15000,error=>setGeoError(geolocationErrorMessage(error)));
   setLocating(false);
   if(c){
    setUserCoords(c);
-  }else{
-   setGeoError('Location permission denied or timed out.');
   }
   return c;
  },[]);
