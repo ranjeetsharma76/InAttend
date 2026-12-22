@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react';
 import {api} from '../api';
 import {writeOfflinePunchQueue} from './offlineQueueStorage';
+import {syncQueueBatches} from './offlineQueueSync';
 
 export type OfflinePunchItem={
   clientEventId:string;
@@ -27,7 +28,10 @@ const LEGACY_STORAGE_KEY='inattend.offline.punches.v1';
 const STORAGE_PREFIX='inattend.offline.punches.v2.';
 const EVENT_NAME='inattend:offline-queue-changed';
 const SYNC_EVENT_NAME='inattend:offline-queue-synced';
+const USER_EVENT_NAME='inattend:offline-queue-user';
 let activeUserId='';
+let userGeneration=0;
+let inFlight:{generation:number;promise:Promise<SyncResult>}|null=null;
 
 function currentStorageKey(){
   return activeUserId?`${STORAGE_PREFIX}${activeUserId}`:'';
@@ -40,9 +44,13 @@ function notifyChange(){
 }
 
 export function setOfflineQueueUser(userId:string){
-  activeUserId=String(userId||'').trim();
+  const next=String(userId||'').trim();
+  const changed=next!==activeUserId;
+  if(changed)userGeneration++;
+  activeUserId=next;
   try{localStorage.removeItem(LEGACY_STORAGE_KEY)}catch{}
   notifyChange();
+  if(changed&&typeof window!=='undefined')window.dispatchEvent(new CustomEvent(USER_EVENT_NAME));
 }
 
 export function clearOfflineQueueForUser(userId?:string){
@@ -52,6 +60,7 @@ export function clearOfflineQueueForUser(userId?:string){
     localStorage.removeItem(LEGACY_STORAGE_KEY);
   }catch{}
   activeUserId='';
+  userGeneration++;
   notifyChange();
 }
 
@@ -96,24 +105,25 @@ export function clearOfflinePunch(clientEventId:string){
 }
 
 export async function syncOfflinePunches():Promise<SyncResult>{
+  const generation=userGeneration;
+  if(inFlight?.generation===generation)return inFlight.promise;
   const items=getOfflinePunches();
   if(!items.length){
     return {syncedCount:0,duplicateCount:0,rejectedCount:0,synced:[],duplicates:[],rejected:[]};
   }
-  const batch=items.slice(0,30);
-  const res=await api<SyncResult>('/self/punches/sync',{
-    method:'POST',
-    body:JSON.stringify({punches:batch}),
-  });
-  const doneIds=new Set([
-    ...res.synced.map(x=>x.clientEventId),
-    ...res.duplicates.map(x=>x.clientEventId),
-  ]);
-  if(doneIds.size){
+  const ensureSameUser=()=>{if(generation!==userGeneration)throw new Error('Account changed during offline sync.');};
+  const promise=syncQueueBatches(items,async batch=>{
+    ensureSameUser();
+    const res=await api<SyncResult>('/self/punches/sync',{method:'POST',body:JSON.stringify({punches:batch})});
+    ensureSameUser();
+    return res;
+  },doneIds=>{
+    ensureSameUser();
     saveOfflinePunches(getOfflinePunches().filter(p=>!doneIds.has(p.clientEventId)));
     window.dispatchEvent(new CustomEvent(SYNC_EVENT_NAME));
-  }
-  return res;
+  });
+  inFlight={generation,promise};
+  try{return await promise}finally{if(inFlight?.promise===promise)inFlight=null}
 }
 
 export function useOfflinePunchQueue(){
@@ -132,23 +142,29 @@ export function useOfflinePunchQueue(){
         setSyncing(true);
         try{
           const res=await syncOfflinePunches();
-          if(res.syncedCount>0){
-            setLastSyncMsg(`Synced ${res.syncedCount} offline punch${res.syncedCount===1?'':'es'} automatically.`);
-          }
-        }catch{}finally{setSyncing(false)}
+          const parts:string[]=[];
+          if(res.syncedCount)parts.push(`${res.syncedCount} synced`);
+          if(res.duplicateCount)parts.push(`${res.duplicateCount} already synced`);
+          if(res.rejectedCount)parts.push(`${res.rejectedCount} rejected; review the queue`);
+          if(parts.length)setLastSyncMsg(`Automatic offline sync: ${parts.join(', ')}.`);
+        }catch{setLastSyncMsg('Automatic offline sync failed. Unsynced punches remain on this device; try Sync now.')}finally{setSyncing(false)}
       }
     };
+    const onUser=()=>{if(activeUserId&&(typeof navigator==='undefined'||navigator.onLine))void onOnline()};
     const onOffline=()=>setOnline(false);
     window.addEventListener(EVENT_NAME,reload);
     window.addEventListener(SYNC_EVENT_NAME,onSynced);
     window.addEventListener('storage',reload);
     window.addEventListener('online',onOnline);
+    window.addEventListener(USER_EVENT_NAME,onUser);
     window.addEventListener('offline',onOffline);
+    if(activeUserId&&(typeof navigator==='undefined'||navigator.onLine))void onOnline();
     return()=>{
       window.removeEventListener(EVENT_NAME,reload);
       window.removeEventListener(SYNC_EVENT_NAME,onSynced);
       window.removeEventListener('storage',reload);
       window.removeEventListener('online',onOnline);
+      window.removeEventListener(USER_EVENT_NAME,onUser);
       window.removeEventListener('offline',onOffline);
     };
   },[]);
