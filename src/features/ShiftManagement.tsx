@@ -1282,7 +1282,7 @@ function OvertimeApprovalsPanel({scope,canDecide}:{scope:'team'|'company';canDec
         employeeId:String(fd.get('employeeId')||'')||undefined,
         workDate:String(fd.get('workDate')),
         recordedOtMinutes:Number(fd.get('recordedOtMinutes')||60),
-        multiplier:Number(fd.get('multiplier')||1.5),
+        multiplier:fd.get('multiplier')?Number(fd.get('multiplier')):undefined,
         reason:String(fd.get('reason')||'').trim(),
       })});
       setNewOpen(false);
@@ -1362,7 +1362,8 @@ function OvertimeApprovalsPanel({scope,canDecide}:{scope:'team'|'company';canDec
             <label>Work date<input type="date" name="workDate" required defaultValue={todayStr}/></label>
             <label>Overtime (minutes)<input type="number" name="recordedOtMinutes" min={15} max={720} step={15} defaultValue={120} required/></label>
             <label>OT multiplier
-              <select name="multiplier" defaultValue="1.5">
+              <select name="multiplier" defaultValue="">
+                <option value="">Company policy default</option>
                 <option value="1">1.0× (Straight)</option>
                 <option value="1.5">1.5× (Standard OT)</option>
                 <option value="2">2.0× (Holiday / Double OT)</option>

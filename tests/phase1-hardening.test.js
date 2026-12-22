@@ -307,6 +307,7 @@ test('Phase 1.2: Approved 80C/HRA/80D/NPS tax proofs reduce monthly TDS, roll YT
 test('Phase 1.3: Tiered 1.5x & 2.0x OT entries calculate separately in payslips and prevent Comp-Off double-dipping', async t => {
   const ctx = await createTestHarness(t);
   const { req, json, admin, tpl } = ctx;
+  await json(req('/api/overtime/policy', 'PUT', {dailyCapMinutes:240,monthlyCapMinutes:3000,requirePreApproval:true,defaultMultiplier:2}, admin));
   const { emp, authCookie } = await hireEmployee(ctx, {
     employeeNumber: 'OT01',
     displayName: 'Vikram Overtime',
@@ -344,13 +345,11 @@ test('Phase 1.3: Tiered 1.5x & 2.0x OT entries calculate separately in payslips 
     employeeId: emp.id,
     workDate: '2026-05-17',
     recordedOtMinutes: 180,
-    multiplier: 2.0,
     reason: 'Sunday outage recovery',
   }, authCookie));
   await json(req(`/api/overtime/approvals/${otHoliday.id}/decision`, 'POST', {
     decision: 'Approved',
     approvedOtMinutes: 180,
-    multiplier: 2.0,
     reviewNote: 'Verified Sunday logs',
   }, admin));
 

@@ -59,7 +59,7 @@ function circularMinuteDelta(a, b) {
 }
 
 export async function getOvertimePolicy(q, companyId) {
-  const rows = await q('SELECT * FROM overtime_policies WHERE company_id=?', [companyId]).catch(() => []);
+  const rows = await q('SELECT * FROM overtime_policies WHERE company_id=?', [companyId]);
   const r = rows[0];
   return {
     requirePreApproval: r ? Boolean(r.require_pre_approval) : true,

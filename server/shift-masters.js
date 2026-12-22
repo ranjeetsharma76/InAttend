@@ -1280,7 +1280,7 @@ export function registerShiftMastersAndOutcomes(app, { db, auth, can, canAtSiteR
       workDate: isoDate,
       recordedOtMinutes: z.number().int().min(15).max(720).optional(),
       otMinutes: z.number().int().min(15).max(720).optional(),
-      multiplier: z.number().min(1).max(3).default(1.5),
+      multiplier: z.number().min(1).max(3).optional(),
       reason: text(3, 400),
     }).parse(req.body);
     const recordedOtMinutes = raw.recordedOtMinutes ?? raw.otMinutes;
@@ -1321,7 +1321,7 @@ export function registerShiftMastersAndOutcomes(app, { db, auth, can, canAtSiteR
       if (monthUsed + d.recordedOtMinutes > otPol.monthlyCapMinutes) {
         throw fail(`Monthly overtime cap (${otPol.monthlyCapMinutes} min) would be exceeded (already ${monthUsed} min in ${monthPrefix}).`, 400);
       }
-      const mult = d.multiplier || otPol.defaultMultiplier;
+      const mult = d.multiplier ?? otPol.defaultMultiplier;
       await q(
         "INSERT INTO overtime_approvals(id,company_id,employee_id,work_date,recorded_ot_minutes,approved_ot_minutes,multiplier,status,reason,created_at) VALUES(?,?,?,?,?,0,?,'Pending',?,?)",
         [id, c, targetEmpId, d.workDate, d.recordedOtMinutes, mult, d.reason, new Date().toISOString()]

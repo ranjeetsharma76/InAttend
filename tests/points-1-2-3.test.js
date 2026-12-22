@@ -258,6 +258,19 @@ test('Points 1, 2, 3: Bulk CSV Imports, Password Reset, Backups, Auto-Shift/OT C
   }, adminCookie);
   assert.equal(r.status, 201);
 
+  r = await req('/api/overtime/approvals', 'POST', {
+    employeeId: aarav.id, workDate: '2026-07-06', otMinutes: 120, reason: 'Demo second shift',
+  }, adminCookie);
+  assert.equal(r.status, 201);
+  r = await req('/api/overtime/approvals', 'POST', {
+    employeeId: aarav.id, workDate: '2026-07-07', otMinutes: 61, reason: 'Demo monthly limit',
+  }, adminCookie);
+  assert.equal(r.status, 400);
+  r = await req('/api/overtime/approvals', 'POST', {
+    employeeId: aarav.id, workDate: '2026-07-07', otMinutes: 60, reason: 'Demo monthly boundary',
+  }, adminCookie);
+  assert.equal(r.status, 201);
+
   // ── POINT 2B: Contract / Vendor Workforce & Muster Roll + Safe CSV ──
   r = await req('/api/contractors/vendors', 'POST', {
     code: 'VEND-01', name: 'Apex Industrial Labour', licenseNumber: 'CLRA/KA/2026/001', siteId: site.id,
