@@ -1,3 +1,4 @@
+import {salaryModuleEnabled} from './company-settings.js';
 import {auditSource,partPrefix} from './modules/payroll/overrideAudit.js';
 import {requestScopedDb} from './db-scoped-view.js';
 import {employeeWeeklyOffByDate} from './modules/onboarding/siteWeeklyOff.js';
@@ -312,20 +313,28 @@ export function registerDashboards(app,{db,auth,can,wrap,audit}) {
   // Guided first-time / enterprise readiness checklist computed live from company records.
   app.get('/api/dashboard/setup-checklist',auth,can('org.read','people.read','company.configure','system.read'),wrap(async(req,res)=>{
     const c=req.user.company_id;
+    const scope=requestScopedDb(db,req.user);
+    const modules=req.features.modules;
+    const enabled={
+      shifts:!!modules.shifts,
+      leave:!!modules.leave,
+      devices:!!modules.devices,
+      payroll:!!modules.payroll && !!modules.period_close && salaryModuleEnabled(req.features)
+    };
     const [sites,masters,activeEmps,logins,managers,shifts,rosters,cal,holidays,leaveTypes,devices,creds,payroll]=await Promise.all([
-      requestScopedDb(db,req.user).query("SELECT COUNT(*) AS count FROM sites WHERE company_id=? AND status='Active'",[c]),
-      requestScopedDb(db,req.user).query("SELECT COUNT(*) AS count FROM org_masters WHERE company_id=? AND status='Active'",[c]),
-      requestScopedDb(db,req.user).query("SELECT COUNT(*) AS count FROM employees WHERE company_id=? AND status='Active'",[c]),
-      requestScopedDb(db,req.user).query("SELECT COUNT(*) AS count FROM employee_accounts a JOIN employees e ON e.id=a.employee_id WHERE a.company_id=? AND e.status='Active'",[c]),
-      requestScopedDb(db,req.user).query("SELECT COUNT(*) AS count FROM reporting_lines r JOIN employees e ON e.id=r.employee_id WHERE e.company_id=? AND e.status='Active'",[c]),
-      requestScopedDb(db,req.user).query("SELECT COUNT(*) AS count FROM shift_masters WHERE company_id=? AND status='Active'",[c]),
-      requestScopedDb(db,req.user).query('SELECT COUNT(*) AS count FROM active_shift_rosters WHERE company_id=?',[c]),
-      requestScopedDb(db,req.user).query('SELECT COUNT(*) AS count FROM leave_calendars WHERE company_id=?',[c]),
-      requestScopedDb(db,req.user).query('SELECT COUNT(*) AS count FROM leave_holidays WHERE company_id=?',[c]),
-      requestScopedDb(db,req.user).query("SELECT COUNT(*) AS count FROM leave_types WHERE company_id=? AND status='Active'",[c]),
-      requestScopedDb(db,req.user).query('SELECT COUNT(*) AS count FROM devices WHERE company_id=?',[c]),
-      requestScopedDb(db,req.user).query("SELECT COUNT(*) AS count FROM device_credentials WHERE company_id=? AND token_hash NOT LIKE 'revoked:%'",[c]),
-      requestScopedDb(db,req.user).query('SELECT COUNT(*) AS count FROM payroll_period_drafts WHERE company_id=?',[c])
+      scope.query("SELECT COUNT(*) AS count FROM sites WHERE company_id=? AND status='Active'",[c]),
+      scope.query("SELECT COUNT(*) AS count FROM org_masters WHERE company_id=? AND status='Active'",[c]),
+      scope.query("SELECT COUNT(*) AS count FROM employees WHERE company_id=? AND status='Active'",[c]),
+      scope.query("SELECT COUNT(*) AS count FROM employee_accounts a JOIN employees e ON e.id=a.employee_id WHERE a.company_id=? AND e.status='Active'",[c]),
+      scope.query("SELECT COUNT(*) AS count FROM reporting_lines r JOIN employees e ON e.id=r.employee_id WHERE e.company_id=? AND e.status='Active'",[c]),
+      enabled.shifts ? scope.query("SELECT COUNT(*) AS count FROM shift_masters WHERE company_id=? AND status='Active'",[c]) : [],
+      enabled.shifts ? scope.query('SELECT COUNT(*) AS count FROM active_shift_rosters WHERE company_id=?',[c]) : [],
+      enabled.leave ? scope.query('SELECT COUNT(*) AS count FROM leave_calendars WHERE company_id=?',[c]) : [],
+      enabled.leave ? scope.query('SELECT COUNT(*) AS count FROM leave_holidays WHERE company_id=?',[c]) : [],
+      enabled.leave ? scope.query("SELECT COUNT(*) AS count FROM leave_types WHERE company_id=? AND status='Active'",[c]) : [],
+      enabled.devices ? scope.query('SELECT COUNT(*) AS count FROM devices WHERE company_id=?',[c]) : [],
+      enabled.devices ? scope.query("SELECT COUNT(*) AS count FROM device_credentials WHERE company_id=? AND token_hash NOT LIKE 'revoked:%'",[c]) : [],
+      enabled.payroll ? scope.query('SELECT COUNT(*) AS count FROM payroll_period_drafts WHERE company_id=?',[c]) : []
     ]);
     const nSites=count(sites),nMasters=count(masters),nEmps=count(activeEmps),nLogins=count(logins),nMgrs=count(managers);
     const nShifts=count(shifts),nRosters=count(rosters),nCal=count(cal),nHol=count(holidays),nTypes=count(leaveTypes);
@@ -339,7 +348,7 @@ export function registerDashboards(app,{db,auth,can,wrap,audit}) {
       {id:'leave',title:'Leave policies, weekly offs & holidays',detail:`${nTypes} type(s) · ${nHol} holiday(s) · ${nCal?'Weekly offs set':'Weekly offs missing'}`,done:nCal>0&&nTypes>0&&nHol>0,ws:'hr',page:'leave',params:{section:'calendar'}},
       {id:'devices',title:'Biometric terminals & gateway tokens',detail:`${nDev} device(s) · ${nCred} active token(s)`,done:nDev>0&&nCred>0,ws:'system',page:'devices'},
       {id:'payroll',title:'Monthly payroll closing checklist',detail:`${nPay} payroll period(s) initialized`,done:nPay>0,ws:'hr',page:'payroll'}
-    ];
+    ].filter(item=>enabled[item.id]??true);
     const completed=items.filter(i=>i.done).length;
     res.json({completed,total:items.length,percent:Math.round((completed/items.length)*100),items});
   }));

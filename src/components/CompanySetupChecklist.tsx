@@ -14,14 +14,14 @@ type ChecklistData={completed:number;total:number;percent:number;items:Checklist
 export function CompanySetupChecklist({compact=false}:{compact?:boolean}){
   const {can,moduleOn}=useApp();
   const data=useData(()=>api<ChecklistData>('/dashboard/setup-checklist'),[]);
-  const [expanded,setExpanded]=useState(!compact);
+  const [expanded,setExpanded]=useState<boolean>();
 
   if(data.loading||data.error||!data.data)return null;
   const {completed,total,percent,items}=data.data;
   const allDone=completed===total;
 
   // In compact dashboard mode, stay collapsed by default when 100% complete so it never clutters steady-state ops.
-  const open=compact?(allDone?expanded:true):expanded;
+  const open=expanded??(!compact||!allDone);
 
   function canAccessItem(item:ChecklistItem):boolean{
     if(item.id==='sites'||item.id==='masters')return can('org.read');
@@ -36,10 +36,10 @@ export function CompanySetupChecklist({compact=false}:{compact?:boolean}){
 
   return <Panel
     title={<span style={{display:'inline-flex',alignItems:'center',gap:7}}><Rocket size={15}/>Company onboarding &amp; readiness checklist</span>}
-    sub={allDone?'All core workforce, scheduling, leave, device, and payroll modules are configured and operational.':'Complete these guided milestones to bring your company fully live on InAttend.'}
+    sub={allDone?'All setup steps for your enabled modules are complete.':'Complete the steps for your enabled modules.'}
     actions={<span className="inline-actions">
       <Pill tone={allDone?'ok':percent>=60?'info':'warn'}>{completed}/{total} · {percent}%</Pill>
-      <button type="button" className="button sm" onClick={()=>setExpanded(v=>!v)}>
+      <button type="button" className="button sm" aria-expanded={open} onClick={()=>setExpanded(!open)}>
         {open?<><ChevronUp size={13}/>Hide</>:<><ChevronDown size={13}/>Review</>}
       </button>
     </span>}

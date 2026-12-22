@@ -175,6 +175,10 @@ export function Auth({setupRequired,setupRecoveryRequired=false,setupEnabled,dbP
     setMfaStep(false);
   }
 
+  if(setupRequired&&!setupRecoveryRequired){
+    return <SetupWizard setupEnabled={setupEnabled} dbProvider={dbProvider} setupProviderReady={setupProviderReady} onComplete={onLogin}/>;
+  }
+
   return <div className="auth">
     <section className="auth-form">
       <div className="auth-card">
@@ -296,7 +300,6 @@ export function Auth({setupRequired,setupRecoveryRequired=false,setupEnabled,dbP
             </button>
           </div>
         </form>
-        :setupRequired?<SetupWizard setupEnabled={setupEnabled} dbProvider={dbProvider} setupProviderReady={setupProviderReady} onComplete={onLogin}/>
         :<form onSubmit={submit} className="auth-fields">
           {setupRequired&&<>
             <label>Setup key<input name="setupKey" type="password" required autoComplete="off"/></label>

@@ -2702,3 +2702,66 @@ dialog.dlg.e360-payslip-dlg{width:min(860px,calc(100vw - 32px));max-width:860px;
 .setup-hero-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;border-radius:10px;background:linear-gradient(90deg,#0f766e,#0d9488);color:#fff;font-size:12px;font-weight:600}
 .setup-hero-bar span{opacity:.92;font-weight:500}
 .setup-badge.amber{background:#fef3c7;color:#92400e}
+
+/* First-run installation has its own layout, independent of sign-in. */
+.install-page{min-height:100dvh;padding:clamp(16px,5vh,64px) 24px;display:grid;place-items:center;background:radial-gradient(ellipse at top left,#ddf6f1,transparent 55%),#eff3f8;color:#13283e}
+.install-frame,.install-complete{width:min(100%,1000px);background:var(--surface);border:1px solid var(--line);border-radius:24px;box-shadow:0 24px 70px -30px #173b5952;overflow:hidden}
+.install-frame{display:grid;grid-template-columns:288px minmax(0,1fr);min-height:640px}
+.install-rail{background:radial-gradient(ellipse at 0 0,#104453,transparent 68%),#0c1c31;color:white;padding:42px 32px;display:flex;flex-direction:column;gap:52px}
+.install-eyebrow{font-size:11px;font-weight:750;letter-spacing:.12em;text-transform:uppercase;color:#08796e}
+.install-rail .install-eyebrow{color:#89e9da}
+.install-track progress{display:block;border:0;width:100%;height:4px;accent-color:#2dd4bf;background:#ffffff20;border-radius:8px;margin:14px 0 26px}
+.install-track progress::-webkit-progress-bar{background:#ffffff20}
+.install-track progress::-webkit-progress-value{background:#2dd4bf}
+.install-track ol{display:grid;padding:0;margin:0;gap:8px;list-style:none}
+.install-track button{border:0;background:none;display:flex;align-items:center;gap:12px;color:#b7cbdc;font:inherit;font-size:14px;opacity:1;border-radius:10px;width:100%;padding:9px;text-align:left}
+.install-track button:disabled{cursor:default;opacity:1}
+.install-track button:enabled:hover,.install-track [aria-current] button{background:#ffffff14;color:white}
+.install-track span{border-radius:50%;height:30px;width:30px;display:grid;place-items:center;border:1px solid #ffffff47;font-size:13px}
+.install-track button:enabled span{color:#65f0d6;border-color:#65f0d6}
+.install-track [aria-current] span{background:#62e5cf;color:#113441;font-weight:bold;border:none}
+.install-foot{margin-top:auto;border-top:1px solid #ffffff30;padding-top:22px;display:grid;gap:6px;font-size:14px}
+.install-foot svg{color:#67e8d1}
+.install-foot p{margin:0;color:#b7cbdc;line-height:1.6;font-size:13px}
+.install-page .setup-wizard{padding:clamp(26px,4vw,54px);display:flex;flex-direction:column;gap:16px;min-width:0;overflow-wrap:anywhere;color:var(--text)}
+.install-page h1{font:750 clamp(25px,3vw,34px)/1.13 var(--display);letter-spacing:-.035em;margin:0;outline:none}
+.install-page .setup-wizard p{font-size:14px;color:var(--muted)}
+.install-page .setup-wizard label{margin:0;min-width:0;font-size:13px}
+.install-page .setup-db-card{padding:22px 18px;align-items:center}
+.install-page .setup-db-card svg{color:#0b8277;flex:none}
+.install-page .setup-db-card div{flex:1}
+.install-page .setup-db-card strong{font-size:16px;margin-bottom:6px}
+.install-page .setup-db-card small{font-size:13px;color:#475569}
+.install-page .setup-db-card:disabled{opacity:.75}
+.install-page .setup-actions{margin-top:auto;padding-top:18px;border-top:1px solid var(--line);justify-content:space-between}
+.install-page .setup-actions .auth-submit{max-width:260px;margin:0 0 0 auto}
+.install-page .setup-grid-2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.install-connection{display:grid;gap:12px;min-width:0;margin:0;padding:0;border:0}
+.install-security summary{cursor:pointer;display:flex;align-items:center;gap:8px;color:var(--text-2);font-size:13px;font-weight:600}
+.install-security summary:after{white-space:nowrap;content:'Change';margin-left:auto;color:var(--accent-strong)}
+.install-security summary svg{flex:none}
+.install-security[open] summary:after{content:'Close'}
+.install-security[open] summary,.install-security .setup-toggle+.setup-toggle{margin-block:10px}
+.install-edit{display:flex;flex-wrap:wrap;gap:10px}
+.install-edit button{font-size:12px;background:transparent;color:var(--accent-strong);padding:6px;border:0;text-decoration:underline;text-underline-offset:3px}
+.install-complete{max-width:720px}
+.install-page :is(input,select){max-width:100%;min-width:0}
+.install-page :is(button,summary):focus-visible{outline:3px solid #14b8a6;outline-offset:3px}
+@media(max-width:820px){
+ .install-page{padding:12px;grid-template-columns:100%;align-items:start}
+ .install-frame{grid-template-columns:minmax(0,1fr);border-radius:18px}
+ .install-rail{gap:18px;padding:22px}
+ .install-foot,.install-track ol{display:none}
+ .install-track progress{margin:10px 0 0}
+ .install-page .setup-wizard{padding:24px 18px}
+ .install-page .setup-token-row{flex-wrap:wrap}
+ .install-page .setup-token-row input{flex:1 0 100%}
+ .install-page .setup-db-card{align-items:flex-start;padding:16px 12px}
+ .install-page .setup-db-card .setup-badge{display:none}
+}
+@media(max-width:540px){
+ .install-page .setup-grid-2,.install-page .setup-summary div{grid-template-columns:minmax(0,1fr)}
+ .install-page .setup-summary dd{text-align:left}
+ .install-page .setup-actions .auth-submit{max-width:none;font-size:13px}
+ .install-page .setup-actions .auth-back-link{flex-basis:54px}
+}

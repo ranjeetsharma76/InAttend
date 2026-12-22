@@ -1,4 +1,6 @@
-import {useEffect, useState, type FormEvent} from 'react';
+import {InAttendLogo} from '../components/brand/InAttendLogo';
+import {Check, Database, HardDrive, ShieldCheck, Settings2} from 'lucide-react';
+import {useEffect, useRef, useState, type FormEvent} from 'react';
 import {api} from '../api';
 
 const sqliteSteps=['Database','Organization','Administrator','Review'] as const;
@@ -71,7 +73,7 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
   const [sqlUser,setSqlUser]=useState('');
   const [sqlPassword,setSqlPassword]=useState('');
   const [sqlEncrypt,setSqlEncrypt]=useState(true);
-  const [sqlTrustCert,setSqlTrustCert]=useState(true);
+  const [sqlTrustCert,setSqlTrustCert]=useState(false);
   const [createDbIfMissing,setCreateDbIfMissing]=useState(true);
   const [probe,setProbe]=useState<MssqlProbeResult|null>(null);
   const [saved,setSaved]=useState<MssqlSaveResult|null>(null);
@@ -102,8 +104,8 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
     setError('');setCopied(false);setGenerating(true);
     try{
       const res=await api<{token:string;source:'local'}>('/setup/generate-token',{method:'POST'});
-      setSetupKey(res.token);
-      setShowToken(true);
+      setSetupKey(res.token);setProbe(null);
+      setShowToken(false);
       setLifecycle(prev=>({...prev,setupTokenConfigured:true,activeTokenSource:'local'}));
     }catch(err){setError((err as Error).message)}finally{setGenerating(false)}
   }
@@ -124,15 +126,15 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
       <div className="setup-token-head">
         <span>One-time setup token</span>
         <span className={`setup-badge ${tokenReady?'teal':''}`}>
-          {lifecycle.activeTokenSource==='env'?'Server env':lifecycle.activeTokenSource==='local'?'Generated locally':'Not set'}
+          {lifecycle.activeTokenSource==='env'?'Server token':lifecycle.activeTokenSource==='local'?'Generated locally':'Not set'}
         </span>
       </div>
       <div className="setup-token-row">
         <input
           type={showToken?'text':'password'}
           value={setupKey}
-          onChange={e=>setSetupKey(e.target.value)}
-          placeholder="Paste 32+ char token or click Generate"
+          onChange={e=>{setSetupKey(e.target.value);setProbe(null);setCopied(false);setError('')}}
+          placeholder={lifecycle.canGenerateLocalToken?'Paste a token or choose Generate':'Paste your server setup token'}
           autoComplete="off"
           required
           aria-label="One-time setup token"
@@ -153,9 +155,9 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
       <li>Click <strong>Generate</strong> on localhost to create a secure one-time token (no manual env restart needed).</li>
       <li>Check <strong>Create database if it does not exist</strong> to enter a brand-new database name (requires <code>CREATE DATABASE</code> permission on SQL Server).</li>
       <li>If using a local self-signed SQL Server certificate, keep <strong>Trust server certificate</strong> checked. Uncheck it in production with a CA-trusted cert.</li>
-      <li>On this local instance, <code>sa</code> is disabled. Use <strong>Windows Integrated Auth</strong> or an enabled SQL login.</li>
+      <li>Use <strong>Windows Integrated Auth</strong> or an enabled SQL login.</li>
     </ul></details>;
-    if((isMssql&&step===2)||(!isMssql&&step===2))return <details className="setup-help"><summary>Administrator account guidance</summary><ul>
+    if(step===2)return <details className="setup-help"><summary>Administrator account guidance</summary><ul>
       <li>This user receives <code>hr_admin</code>, <code>attendance_admin</code>, and <code>system_admin</code> roles so you can configure the whole system.</li>
       <li>Store the password in a password manager — there is no hardcoded default password.</li>
     </ul></details>;
@@ -177,7 +179,7 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
     return {
       setupKey,
       server:sqlServer.trim(),
-      port:Number(sqlPort||1433),
+      port:sqlInstance.trim()?1433:Number(sqlPort||1433),
       instance:sqlInstance.trim(),
       database:sqlDatabase.trim(),
       authMode:sqlAuthMode,
@@ -199,6 +201,10 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
     if(!tokenReady){setError('Click Generate to create a local setup token, or configure INATTEND_SETUP_KEY (32+ chars) on the server.');return}
     if(!setupKey.trim()){setError('Enter or generate the setup token before testing SQL Server.');return}
     if(!sqlServer.trim()||!sqlDatabase.trim()){setError('Enter a SQL Server host and database name.');return}
+    if(!sqlInstance.trim()&&(!Number.isInteger(Number(sqlPort))||Number(sqlPort)<1||Number(sqlPort)>65535)){
+      setError('Enter a port from 1 to 65535 or specify a named instance.');return;
+    }
+    if(sqlAuthMode==='sql'&&!sqlPassword){setError('Enter the password for the SQL login.');return}
     if(sqlAuthMode==='sql'&&!sqlUser.trim()){setError('Enter a SQL username.');return}
     setTesting(true);
     try{
@@ -220,6 +226,7 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
 
   async function submit(event:FormEvent<HTMLFormElement>){
     event.preventDefault();
+    if(busy||testing||generating||lifecycle.locked)return;
     setError('');
     if(isMssql){
       if(step===0){if(!selectedReady)return;setStep(1);return}
@@ -227,7 +234,7 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
         if(!sqlServer.trim()||!sqlDatabase.trim()){setError('Enter a SQL Server host and database name.');return}
         if(sqlAuthMode==='sql'&&(!sqlUser.trim()||!sqlPassword)){setError('Enter SQL username and password.');return}
         if(!probe?.ok){setError('Test the SQL Server connection successfully before continuing.');return}
-        setStep(2);return;
+        setShowToken(false);setStep(2);return;
       }
       if(step===2){
         if(mssqlNeedsAdmin&&!validateAdminFields())return;
@@ -288,8 +295,20 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
     setError('The server is taking longer than expected to switch to SQL Server. Check the terminal and refresh.');
   }
 
+  const formRef=useRef<HTMLFormElement>(null);
+  useEffect(()=>{
+    const title=formRef.current?.querySelector('h1');
+    title?.focus({preventScroll:true});
+    window.scrollTo(0,0);
+  },[step]);
+  const pending=busy||testing||generating;
+  function revisit(index:number){
+    if(pending||index>=step)return;
+    setShowToken(false);setError('');setStep(index);
+  }
+
   if(saved){
-    return <div className="auth-fields setup-wizard">
+    return <main className="install-page"><div className="auth-fields setup-wizard install-complete"><InAttendLogo variant="full-light"/><h1>Ready to sign in</h1>
       <div className="setup-hero-bar"><strong>Setup Complete</strong><span>Locked &amp; Verified</span></div>
       <p className="setup-note success">{saved.note}</p>
       <dl className="setup-summary">
@@ -306,7 +325,7 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
       <div className="setup-actions">
         <button type="button" className="auth-submit" disabled={switching} onClick={launchMssqlAndSignIn}>{switching?'Switching server to SQL Server…':'Switch to SQL Server & Sign In'}</button>
       </div>
-    </div>;
+    </div></main>;
   }
 
   const renderAdminInputs=()=> <>
@@ -323,38 +342,53 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
     <label>Confirm password<input type="password" value={confirmation} onChange={e=>setConfirmation(e.target.value)} required minLength={12} maxLength={256} autoComplete="new-password"/></label>
   </>;
 
-  return <form className="auth-fields setup-wizard" onSubmit={submit}>
-    <div className="setup-hero-bar"><strong>InAttend Enterprise Setup</strong><span>Step {step+1} of {steps.length}</span></div>
-    <ol className="setup-steps" aria-label="Setup progress">
-      {steps.map((name,index)=><li key={name} aria-current={index===step?'step':undefined} className={index===step?'active':index<step?'done':''}><span>{index<step?'✓':index+1}</span>{name}</li>)}
-    </ol>
+  return <main className="install-page">
+    <div className="install-frame">
+      <aside className="install-rail">
+        <InAttendLogo variant="full-dark"/>
+        <div className="install-track">
+          <div className="install-eyebrow">Installation · Step {step+1} of {steps.length}</div>
+          <progress value={step+1} max={steps.length} aria-label="Installation progress"/>
+          <ol aria-label="Setup progress">
+            {steps.map((name,index)=><li key={name} aria-current={index===step?'step':undefined}>
+              <button type="button" disabled={pending||index>=step} onClick={()=>revisit(index)}
+                aria-label={index<step?'Edit '+name:name}>
+                <span>{index<step?<Check size={16}/>:index+1}</span>{name}
+              </button>
+            </li>)}
+          </ol>
+        </div>
+        <div className="install-foot"><ShieldCheck size={22}/><strong>One-time setup</strong>
+          <p>Setup locks after completion. You can manage sites and employees after sign-in.</p>
+        </div>
+      </aside>
+      <form ref={formRef} className="auth-fields setup-wizard" onSubmit={submit} aria-busy={pending}>
+        <div className="install-eyebrow">{step===0?'Get started':databaseLabel} / {steps[step]}</div>
     {step===0&&<>
-      <h3>Choose a database</h3>
-      <p>Select how you want to initialize InAttend. SQL Server setup follows the AssetPlus-style token-gated wizard and locks automatically on finish.</p>
+      <h1 tabIndex={-1}>Choose a database</h1>
+      <p>Choose where InAttend will store your company records. You can review everything before setup makes changes.</p>
       <div className="setup-db-cards" role="radiogroup" aria-label="Database option">
         <button type="button" role="radio" aria-checked={database==='mssql'} className={`setup-db-card ${database==='mssql'?'selected':''}`} onClick={()=>{setDatabase('mssql');setProbe(null);setError('')}}>
-          <div><strong>Microsoft SQL Server</strong><small>Create or connect a database, provision admin &amp; optional org, save protected <code>.env.mssql</code>.</small></div>
+          <Database/><div><strong>Microsoft SQL Server</strong><small>For shared office installations. Connect to a dedicated database or create one on SQL Server 2022 or 2025.</small></div>
           <span className="setup-badge teal">Enterprise</span>
         </button>
-        <button type="button" role="radio" aria-checked={database==='sqlite'} className={`setup-db-card ${database==='sqlite'?'selected':''}`} onClick={()=>{setDatabase('sqlite');setProbe(null);setError('')}}>
-          <div><strong>SQLite</strong><small>Fast single-machine local database initialized directly in this wizard.</small></div>
+        <button type="button" role="radio" disabled={dbProvider!=='sqlite'} aria-checked={database==='sqlite'} className={`setup-db-card ${database==='sqlite'?'selected':''}`} onClick={()=>{setDatabase('sqlite');setProbe(null);setError('')}}>
+          <HardDrive/><div><strong>SQLite</strong><small>{dbProvider==='sqlite'?'For evaluation on a single computer. No database server required.':'Unavailable with the current server configuration.'}</small></div>
           <span className="setup-badge">Local</span>
         </button>
-        <button type="button" role="radio" aria-checked={false} disabled className="setup-db-card">
-          <div><strong>PostgreSQL</strong><small>Guided setup is not yet available in this build.</small></div>
-          <span className="setup-badge">Planned</span>
-        </button>
+
       </div>
     </>}
     {isMssql&&step===1&&<>
-      <h3>SQL Server connection</h3>
-      <p>Generate or enter the one-time setup token, configure your SQL Server target, and test connectivity.</p>
+      <h1 tabIndex={-1}>SQL Server connection</h1>
+      <p>Enter your setup token and connection details. Test the connection before continuing.</p>
+      <fieldset disabled={testing||generating} className="install-connection">
       {renderTokenBox()}
       <div className="setup-grid-2">
         <label>Server / host<input value={sqlServer} onChange={e=>{setSqlServer(e.target.value);setProbe(null)}} required maxLength={255}/></label>
         <label>Port<input type="number" value={sqlPort} onChange={e=>{setSqlPort(e.target.value);setProbe(null)}} min={1} max={65535} disabled={Boolean(sqlInstance.trim())}/></label>
       </div>
-      <div className="setup-grid-2" style={{gridTemplateColumns:'1fr 1fr'}}>
+      <div className="setup-grid-2">
         <label>Database name<input value={sqlDatabase} onChange={e=>{setSqlDatabase(e.target.value);setProbe(null)}} required maxLength={128} placeholder="e.g. inattendE"/></label>
         <label>Named instance (optional)<input value={sqlInstance} onChange={e=>{setSqlInstance(e.target.value);setProbe(null)}} maxLength={64} placeholder="e.g. SQLEXPRESS"/></label>
       </div>
@@ -363,22 +397,26 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
         <option value="windows">Windows Integrated Auth</option>
         <option value="sql">SQL Login</option>
       </select></label>
-      {sqlAuthMode==='sql'&&<div className="setup-grid-2" style={{gridTemplateColumns:'1fr 1fr'}}>
+      {sqlAuthMode==='sql'&&<div className="setup-grid-2">
         <label>SQL username<input value={sqlUser} onChange={e=>{setSqlUser(e.target.value);setProbe(null)}} required maxLength={128} autoComplete="off"/></label>
         <label>SQL password<input type="password" value={sqlPassword} onChange={e=>{setSqlPassword(e.target.value);setProbe(null)}} required maxLength={256} autoComplete="new-password"/></label>
       </div>}
+      <details className="install-security">
+        <summary><Settings2 size={16}/>Connection security · {sqlEncrypt?(sqlTrustCert?'Certificate trusted manually':'TLS with certificate check'):'Encryption off'}</summary>
       <label className="setup-toggle"><input type="checkbox" checked={sqlEncrypt} onChange={e=>{setSqlEncrypt(e.target.checked);setProbe(null)}}/><span><strong>Encrypt connection (TLS)</strong><small>Recommended for all environments.</small></span></label>
       <label className="setup-toggle"><input type="checkbox" checked={sqlTrustCert} onChange={e=>{setSqlTrustCert(e.target.checked);setProbe(null)}}/><span><strong>Trust server certificate</strong><small>Local/dev self-signed certificates only. Keep off in production.</small></span></label>
+      </details>
+      </fieldset>
       <div className="setup-test-row">
-        <button type="button" className="setup-btn-ghost" disabled={testing||!setupKey.trim()} onClick={testMssql}>{testing?'Testing connection…':'Test connection'}</button>
-        {probe?.ok&&probe.willCreateDatabase&&<span className="setup-badge amber">Ready · Will create DB</span>}
+        <button type="button" className="setup-btn-ghost" disabled={pending||!setupKey.trim()||lifecycle.locked} onClick={testMssql}>{testing?'Testing connection…':'Test connection'}</button>
+        {probe?.ok&&probe.willCreateDatabase&&<span className="setup-badge amber">Ready to create</span>}
         {probe?.ok&&!probe.willCreateDatabase&&<span className="setup-badge teal">Connected · v{probe.schemaVersion??'none'} · Users: {probe.userCount??'?'}</span>}
       </div>
       {probe?.ok&&probe.willCreateDatabase&&<div className="setup-note warn" role="status">SQL Server {probe.productVersion} reached. Database <strong>{probe.databaseName}</strong> does not exist yet — it will be created and migrated automatically when you click <strong>Complete &amp; lock setup</strong>.</div>}
       {probe?.ok&&!probe.willCreateDatabase&&<div className="setup-note success" role="status">Verified <strong>{probe.databaseName}</strong> on SQL Server {probe.productVersion} (schema v{probe.schemaVersion??'none'}, RLS: {probe.rlsPolicies}, existing users: {probe.userCount??'unknown'}).</div>}
     </>}
     {isMssql&&step===2&&<>
-      <h3>First administrator</h3>
+      <h1 tabIndex={-1}>First administrator</h1>
       {mssqlNeedsAdmin?<>
         <p>Create the initial administrator account directly in <strong>{probe?.databaseName}</strong>.</p>
         {renderAdminInputs()}
@@ -387,7 +425,7 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
       </div>}
     </>}
     {isMssql&&step===3&&<>
-      <h3>Organization (optional)</h3>
+      <h1 tabIndex={-1}>Organization (optional)</h1>
       {mssqlNeedsAdmin?<>
         <p>Optionally create your first legal entity now, or skip and configure it after signing in.</p>
         <label className="setup-toggle"><input type="checkbox" checked={skipOrg} onChange={e=>setSkipOrg(e.target.checked)}/><span><strong>Skip organization setup for now</strong><small>Creates a placeholder entity you can rename inside Organization settings.</small></span></label>
@@ -397,8 +435,9 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
       </div>}
     </>}
     {isMssql&&step===4&&<>
-      <h3>Review and finish</h3>
-      <p>Confirm the details below. Finishing {probe?.willCreateDatabase?'creates and migrates the database, ':'saves protected .env.mssql, '}provisions any new admin/org atomically, and locks the setup token.</p>
+      <h1 tabIndex={-1}>Review and finish</h1>
+      <p>Check the database and account details. Use the edit links to make changes before locking setup.</p>
+      {(!sqlEncrypt||sqlTrustCert)&&<div className="setup-note warn" role="status">{!sqlEncrypt?'Connection encryption is off.':'Server certificate verification is off.'} For production, enable encryption and verify the server certificate.</div>}
       <dl className="setup-summary">
         <div><dt>Database</dt><dd>{sqlDatabase} on {sqlInstance?`${sqlServer}\\${sqlInstance}`:`${sqlServer}:${sqlPort}`} {probe?.willCreateDatabase?'(will create)':''}</dd></div>
         <div><dt>Application SQL accounts</dt><dd>{!probe?.willCreateDatabase?'Existing connection':lifecycle.mssqlIdentityModel==='single'?'One account (experimental)':lifecycle.mssqlIdentityModel==='legacy'?'Three accounts (existing setup)':'Checking configuration'}</dd></div>
@@ -409,28 +448,31 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
       </dl>
     </>}
     {!isMssql&&step===1&&<>
-      <h3>Your organization</h3>
+      <h1 tabIndex={-1}>Your organization</h1>
       <p>Enter the legal entity name. You can configure sites, shifts, leave and employees after signing in.</p>
       <label>Organization name<input value={companyName} onChange={e=>setCompanyName(e.target.value)} required maxLength={160} autoComplete="organization"/></label>
     </>}
     {!isMssql&&step===2&&<>
-      <h3>First administrator</h3>
+      <h1 tabIndex={-1}>First administrator</h1>
       <p>This account manages the initial setup. Use a unique account and store its password securely.</p>
       {renderAdminInputs()}
     </>}
     {!isMssql&&step===3&&<>
-      <h3>Review and create</h3>
+      <h1 tabIndex={-1}>Review and create</h1>
       <p>Confirm the details, then enter or generate the one-time setup token.</p>
       <dl className="setup-summary"><div><dt>Database</dt><dd>{databaseLabel}</dd></div><div><dt>Organization</dt><dd>{companyName}</dd></div><div><dt>Administrator</dt><dd>{displayName} ({username})</dd></div></dl>
       {renderTokenBox()}
     </>}
+    {step===steps.length-1&&<div className="install-edit">{steps.slice(0,step).map((label,i)=><button key={label} type="button" disabled={pending} onClick={()=>revisit(i)}>Edit {label}</button>)}</div>}
     {renderGuidedHelp()}
-    {lifecycle.locked&&<div className="alert error" role="alert">Setup is already locked ({lifecycle.lifecycleState}). Remove the external lifecycle file only during authorized recovery.</div>}
+    {lifecycle.locked&&<div className="alert error" role="alert">Setup is already locked ({lifecycle.lifecycleState}). Contact your administrator for recovery.</div>}
     {!tokenReady&&!lifecycle.canGenerateLocalToken&&!lifecycle.locked&&<div className="alert error" role="alert">Setup is disabled. Configure INATTEND_SETUP_KEY (32+ characters) in the server environment and restart.</div>}
     {error&&<div className="alert error" role="alert">{error}</div>}
     <div className="setup-actions">
-      {step>0&&<button type="button" className="auth-back-link" disabled={busy} onClick={()=>{setError('');setStep(step-1)}}>Back</button>}
-      <button className="auth-submit" disabled={busy||lifecycle.locked||(step===0&&!selectedReady)||(isMssql&&step===1&&!probe?.ok)||(step===steps.length-1&&!tokenReady)}>{busy?(isMssql?(probe?.willCreateDatabase?'Creating database & finishing…':'Completing setup…'):'Creating organization…'):step===steps.length-1?(isMssql?'Complete & lock setup':'Create organization'):'Continue'}</button>
+      {step>0&&<button type="button" className="auth-back-link" disabled={pending} onClick={()=>revisit(step-1)}>Back</button>}
+      <button className="auth-submit" disabled={pending||lifecycle.locked||(step===0&&!selectedReady)||(isMssql&&step===1&&!probe?.ok)||(step===steps.length-1&&!tokenReady)}>{busy?(isMssql?(probe?.willCreateDatabase?'Creating database & finishing…':'Completing setup…'):'Creating organization…'):step===steps.length-1?(isMssql?'Complete & lock setup':'Create organization'):'Continue'}</button>
     </div>
-  </form>;
+      </form>
+    </div>
+  </main>;
 }

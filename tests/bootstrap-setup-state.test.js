@@ -168,13 +168,14 @@ test('SetupWizard offers the guided SQL Server setup without asking for credenti
  const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
  const mod=new Module(filename);mod.filename=filename;mod.paths=Module._nodeModulePaths(dirname(filename));
  const require=createRequire(filename);
- mod.require=id=>id==='../api'?{api:()=>{throw Error('must not call api')}}:require(id);
+ mod.require=id=>id==='../components/brand/InAttendLogo'?{InAttendLogo:()=>null}:id==='../api'?{api:()=>{throw Error('must not call api')}}:require(id);
  mod._compile(compiled,filename);
  const html=renderToStaticMarkup(React.createElement(mod.exports.SetupWizard,{setupEnabled:true,dbProvider:'mssql',onComplete:()=>{}}));
- assert.match(html,/InAttend Enterprise Setup/);
+ assert.match(html,/aria-label="Setup progress"/);
+ assert.match(html,/Installation · Step 1 of 5/);
  assert.match(html,/Microsoft SQL Server/);
  assert.match(html,/Step 1 of 5/);
- assert.match(html,/<button type="button" role="radio" aria-checked="true"[^>]*><div><strong>Microsoft SQL Server/);
+ assert.match(html,/<button type="button" role="radio" aria-checked="true"[^>]*>(?:(?!<\/button>)[\s\S])*?<strong>Microsoft SQL Server/);
  assert.doesNotMatch(html,/<button[^>]*disabled[^>]*>Continue<\/button>/);
  assert.doesNotMatch(html,/name="dbPassword"|connectionString/i);
 });

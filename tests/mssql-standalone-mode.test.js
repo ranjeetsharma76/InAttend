@@ -21,7 +21,7 @@ function loadWizard(){
  const compiled=ts.transpileModule(readFileSync(filename,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
  const mod=new Module(filename);mod.filename=filename;mod.paths=Module._nodeModulePaths(dirname(filename));
  const require=createRequire(filename);
- mod.require=id=>id==='../api'?{api:()=>{throw Error('must not call api')}}:require(id);
+ mod.require=id=>id==='../components/brand/InAttendLogo'?{InAttendLogo:()=>null}:id==='../api'?{api:()=>{throw Error('must not call api')}}:require(id);
  mod._compile(compiled,filename);
  return mod.exports.SetupWizard;
 }
