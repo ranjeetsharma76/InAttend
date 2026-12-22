@@ -1,6 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {canAtSite,canAtSiteRead} from '../server/access.js';
+import {canAtSite,canAtSiteRead,canSignPayrollSite} from '../server/access.js';
+
+test('site payroll sign-off retains its site list without enabling other scoped writes',()=>{
+ const grants={'payroll.close':['site-a','site-a'],'payroll.read':['site-b']};
+ const sign=(provider,roles,sites)=>invoke(provider,roles,sites,null,()=>canSignPayrollSite);
+ const scoped=sign('mssql',[],grants);
+ assert.equal(scoped.result.next,true);
+ assert.deepEqual(scoped.req.siteScope,['site-a']);
+ assert.equal(sign('mssql',['payroll.close'],grants).req.siteScope,null);
+ assert.equal(sign('mssql',[],{'payroll.read':['site-a']}).result.status,403);
+ assert.equal(sign('postgres',[],grants).result.status,409);
+ assert.equal(invoke('mssql',[],grants,'payroll.close').result.status,409);
+});
 
 function invoke(provider,permissions,sitePermissions,required,middleware=canAtSite){
  const req={app:{locals:{dbProvider:provider}},user:{permissions,sitePermissions},siteScope:'unset'};

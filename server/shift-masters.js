@@ -99,7 +99,7 @@ function enumerateDates(from, to) {
   return out;
 }
 
-export function registerShiftMastersAndOutcomes(app, { db, auth, can, canAtSite, wrap, audit }) {
+export function registerShiftMastersAndOutcomes(app, { db, auth, can, canAtSiteRead, wrap, audit }) {
   const linked = async (q, user) => {
     const rows = await q('SELECT e.id FROM employee_accounts a JOIN employees e ON e.id=a.employee_id AND e.company_id=a.company_id WHERE a.user_id=? AND a.company_id=? AND e.status=?', [user.id, user.company_id, 'Active']);
     if (!rows.length) throw fail('No active employee is linked to this account.', 403);
@@ -874,7 +874,7 @@ export function registerShiftMastersAndOutcomes(app, { db, auth, can, canAtSite,
   }));
 
   // ---------- 4. Unified Attendance Outcomes ----------
-  app.get('/api/attendance/outcomes', auth, canAtSite('attendance.read'), wrap(async (req, res) => {
+  app.get('/api/attendance/outcomes', auth, canAtSiteRead('attendance.read'), wrap(async (req, res) => {
     const from = isoDate.parse(req.query.from), to = isoDate.parse(req.query.to);
     if (to < from || Date.parse(to) - Date.parse(from) > 35 * 86400000) throw fail('Select up to 35 days.', 400);
     const employeeFilter = typeof req.query.employeeId === 'string' && req.query.employeeId.trim() ? z.string().uuid().parse(req.query.employeeId.trim()) : null;
@@ -887,8 +887,12 @@ export function registerShiftMastersAndOutcomes(app, { db, auth, can, canAtSite,
        JOIN employees e ON e.id=r.employee_id AND e.company_id=r.company_id
        LEFT JOIN shift_masters m ON m.id=r.shift_master_id
        WHERE r.company_id=? AND r.shift_date>=? AND r.shift_date<=?${employeeFilter ? ' AND r.employee_id=?' : ''}
+       ${req.siteScope ? `AND EXISTS (SELECT 1 FROM employee_assignments a
+         WHERE a.company_id=r.company_id AND a.employee_id=r.employee_id
+         AND a.effective_from<=r.shift_date AND (a.effective_to IS NULL OR a.effective_to>=r.shift_date)
+         AND a.site_id IN (${req.siteScope.map(()=>'?').join(',')}))` : ''}
        ORDER BY r.shift_date DESC, e.display_name LIMIT 300`,
-      employeeFilter ? [c, from, to, employeeFilter] : [c, from, to]
+      [c, from, to, ...(employeeFilter ? [employeeFilter] : []), ...(req.siteScope||[])]
     );
     const [orgSites, orgDepts] = await Promise.all([
       req.siteScope

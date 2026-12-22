@@ -1,6 +1,14 @@
 # Restore only a verified InAttend backup recorded on this instance.
-param([string]$BackupName,[switch]$CheckDemoPayroll,[switch]$WithFirstLog,[switch]$Rehearse115,[switch]$WithAllLogs)
+param([string]$BackupName,[switch]$CheckDemoPayroll,[switch]$WithFirstLog,[switch]$Rehearse115,[switch]$WithAllLogs,[switch]$CloseDemo)
 $ErrorActionPreference='Stop'
+if($CloseDemo){
+  if($Rehearse115){throw 'Use a current demo backup for closing.'}
+  $CheckDemoPayroll=$true
+  $root=(Resolve-Path "$PSScriptRoot\..\..").Path
+  foreach($file in 'scripts\mssql\close-demo.mjs','.data\p8-accounts.json','.data\p19\node_modules\playwright-core\package.json','dist\index.html'){
+    if(!(Test-Path -LiteralPath "$root\$file")){throw "Missing demo prerequisite $file"}
+  }
+}
 if($WithAllLogs -and $WithFirstLog){throw 'Choose one log replay mode.'}
 if($Rehearse115 -and (!$BackupName -or $WithFirstLog -or $WithAllLogs)){throw 'Choose a specific pre-upgrade full backup without forward replay.'}
 $limit=if($Rehearse115){115}else{2147483647}
@@ -92,6 +100,11 @@ END;
 IF ISNULL(DB_ID(N'$scratch'),0)<>@id OR (SELECT COUNT(*) FROM sys.master_files WHERE database_id=@id)<>2
  OR (SELECT COUNT(*) FROM sys.master_files WHERE database_id=@id AND physical_name IN (@data,@log))<>2
  THROW 51000,'Scratch identity mismatch. Cleanup stopped.',1;
+IF $([int]$CloseDemo.IsPresent)=1 AND @failure IS NULL
+BEGIN
+ ALTER DATABASE [$scratch] SET MULTI_USER;
+ RETURN;
+END;
 DROP DATABASE [$scratch];
 IF DB_ID(N'$scratch') IS NOT NULL THROW 51000,'Cleanup incomplete.',1;
 IF @failure IS NOT NULL THROW 51000,@failure,1;
@@ -99,4 +112,26 @@ IF @failure IS NOT NULL THROW 51000,@failure,1;
 Write-Host "Recovery target $scratch"
 & sqlcmd -S localhost -d master -E -C -b -W -Q $sql
 if($LASTEXITCODE){throw "Recovery drill failed. Inspect $scratch before cleanup."}
+if($CloseDemo){
+  Push-Location $root
+  try{
+    & node.exe scripts/mssql/close-demo.mjs $scratch
+    if($LASTEXITCODE){throw 'Demo closing checks failed.'}
+  }finally{
+    Pop-Location
+    $cleanup=@"
+DECLARE @id int=DB_ID(N'$scratch');
+IF @id IS NULL OR @id<5 OR (SELECT COUNT(*) FROM sys.master_files WHERE database_id=@id)<>2
+ OR (SELECT COUNT(*) FROM sys.master_files WHERE database_id=@id AND physical_name IN
+ (CONVERT(nvarchar(1000),SERVERPROPERTY('InstanceDefaultDataPath'))+N'$scratch.mdf',
+  CONVERT(nvarchar(1000),SERVERPROPERTY('InstanceDefaultLogPath'))+N'${scratch}_log.ldf'))<>2
+ THROW 51000,'Scratch file ownership check failed.',1;
+DROP DATABASE [$scratch];
+IF DB_ID(N'$scratch') IS NOT NULL THROW 51000,'Cleanup incomplete.',1;
+"@
+    & sqlcmd -S localhost -d master -E -C -x -b -Q $cleanup
+    if($LASTEXITCODE){throw "Inspect $scratch before cleanup."}
+    Write-Host "Removed $scratch"
+  }
+}
 Write-Host 'Recovery verified and scratch copy removed.'

@@ -88,8 +88,19 @@ export const can=(...needed)=>(req,res,next)=>needed.some(p=>req.user.permission
 // continue to require a company-wide grant, so a restricted role cannot leak other sites.
 export const canAtSite=(...needed)=>(req,res,next)=>{if(needed.some(p=>req.user.permissions.includes(p))){req.siteScope=null;return next()}const ids=[...new Set(needed.flatMap(p=>req.user.sitePermissions?.[p]||[]))];if(!ids.length)return res.status(403).json({error:'Not permitted.'});if(req.app.locals.dbProvider!=='sqlite')return res.status(409).json({error:'Site-scoped access requires the verified SQLite provider.'});req.siteScope=ids;next()};
 // Explicitly verified site-scoped READ middleware (live SQL Server 2022 matrix passed 20/20).
-// `canAtSite` writes remain SQLite-only until SQL Server write paths are verified.
-export const canAtSiteRead=(...needed)=>(req,res,next)=>{if(needed.some(p=>req.user.permissions.includes(p))){req.siteScope=null;return next()}const ids=[...new Set(needed.flatMap(p=>req.user.sitePermissions?.[p]||[]))];if(!ids.length)return res.status(403).json({error:'Not permitted.'});if(!['sqlite','mssql'].includes(req.app.locals.dbProvider))return res.status(409).json({error:'Site-scoped read access requires a verified provider.'});req.siteScope=ids;next()};
+function verifiedSiteScope(needed,operation){
+  return (req,res,next)=>{
+    if(needed.some(p=>req.user.permissions.includes(p))){req.siteScope=null;return next()}
+    const ids=[...new Set(needed.flatMap(p=>req.user.sitePermissions?.[p]||[]))];
+    if(!ids.length)return res.status(403).json({error:'Not permitted.'});
+    if(!['sqlite','mssql'].includes(req.app.locals.dbProvider))return res.status(409).json({error:`Site-scoped ${operation} requires a verified provider.`});
+    req.siteScope=ids;
+    next();
+  };
+}
+export const canAtSiteRead=(...needed)=>verifiedSiteScope(needed,'read access');
+// Only the site sign-off and withdrawal handlers check the target site in their transaction.
+export const canSignPayrollSite=verifiedSiteScope(['payroll.close'],'payroll sign-off');
 
 export function registerAccess(app,{db,auth,wrap,audit}){
   app.get('/api/access/roles',auth,can('access.admins','access.employees'),(req,res)=>res.json({roles:Object.entries(ROLES).map(([id,r])=>({id,...r})),permissions:PERMISSIONS}));
