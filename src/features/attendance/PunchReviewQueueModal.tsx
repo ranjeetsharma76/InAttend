@@ -113,12 +113,12 @@ export function PunchReviewQueueModal({
           columns={[
             {id:'emp',label:'Employee',render:p=><><strong>{p.display_name}</strong><small className="mono">{p.employee_number}</small></>},
             {id:'time',label:'Punch',render:p=><span className="mono tabular-nums">{dateTime(p.occurred_at)} · {p.direction}</span>},
-            {id:'flags',label:'Signals',render:p=><span className="inline-actions" style={{flexWrap:'wrap'}}>{p.reviewFlags.map(f=><Pill key={f} tone="warn">{flagLabel(f)}</Pill>)}</span>},
+            {id:'flags',label:'Signals',render:p=><><span className="inline-actions" style={{flexWrap:'wrap'}}>{p.reviewFlags.map(f=><Pill key={f} tone="warn">{flagLabel(f)}</Pill>)}</span>{p.gps_accuracy_m!=null&&<small>GPS accuracy: {p.gps_accuracy_m} m</small>}</>},
             {id:'selfie',label:'Evidence',render:p=>p.has_selfie?<button type="button" className="button sm" onClick={()=>void viewSelfie(p)}><Camera size={12}/>Selfie</button>:<span className="muted">No photo</span>},
             {id:'act',label:'Review',render:p=>p.review_status==='REVIEW_PENDING'?<span className="inline-actions">
               <button type="button" className="button sm primary" onClick={()=>{setErr('');setReason('');setSelected({punch:p,decision:'APPROVED'})}}><Check size={12}/>Approve</button>
               <button type="button" className="button sm danger" onClick={()=>{setErr('');setReason('');setSelected({punch:p,decision:'REJECTED'})}}><X size={12}/>Reject</button>
-            </span>:<Pill tone={p.review_status==='APPROVED'?'ok':'bad'}>{p.review_status}</Pill>},
+            </span>:<><Pill tone={p.review_status==='APPROVED'?'ok':'bad'}>{p.review_status}</Pill>{p.review_note&&<small>{p.review_note}</small>}</>},
           ]}
         />
       )}
