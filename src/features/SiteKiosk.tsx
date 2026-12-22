@@ -10,6 +10,7 @@ import {useApp} from '../lib/context';
 import {go} from '../lib/router';
 import {dateTime} from '../lib/time';
 import {geolocationErrorMessage} from '../lib/geolocation';
+import {writeOfflinePunchQueue} from '../lib/offlineQueueStorage';
 
 type KioskSite={id:string;code:string;name:string;time_zone:string;latitude:number|null;longitude:number|null;geofence_radius_m:number|null;require_geofence:number;require_selfie?:number};
 type KioskPunch={id:string;occurred_at:string;direction:string;source:string;employee_number:string;display_name:string;has_selfie?:number};
@@ -29,8 +30,10 @@ function loadKioskQueue():QueuedKioskPunch[]{
 function saveKioskQueue(items:QueuedKioskPunch[]){
   try{
     if(!items.length)sessionStorage.removeItem(KIOSK_QUEUE_KEY);
-    else sessionStorage.setItem(KIOSK_QUEUE_KEY,JSON.stringify(items));
-  }catch{/* ignore quota errors */}
+    else writeOfflinePunchQueue(sessionStorage,KIOSK_QUEUE_KEY,items);
+  }catch(error){
+    throw error instanceof Error?error:new Error('Could not update the offline kiosk queue on this device.');
+  }
 }
 
 export function SiteKioskPage(){
@@ -172,7 +175,10 @@ export function SiteKioskPage(){
       ...(finalSelfie?{selfieData:finalSelfie}:{})
     };
     const next=[...loadKioskQueue(),item];
-    saveKioskQueue(next);
+    try{saveKioskQueue(next)}catch(error){
+      setErr((error as Error).message||'Could not save the offline kiosk punch on this device.');
+      return;
+    }
     setQueue(next);
     setOk({name:item.employeeNumber,code:item.employeeNumber,direction,time:item.occurredAt,site:`${item.siteName} (queued offline)`,hasSelfie:Boolean(finalSelfie)});
     setEmpCode('');

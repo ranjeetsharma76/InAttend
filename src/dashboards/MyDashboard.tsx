@@ -15,6 +15,7 @@ import type {Roster} from '../features/Rosters';
 import {go} from '../lib/router';
 import {useApp} from '../lib/context';
 import {enqueueOfflinePunch,useOfflinePunchQueue} from '../lib/offlineQueue';
+import {pendingPunchDirection} from '../lib/offlineQueueStorage';
 import {geolocationErrorMessage} from '../lib/geolocation';
 import {fromYmd,greeting,hm,monthWindow,qs,shortDate,tz,ymd,zoneDate,zonedDay,zonedMonth} from '../lib/time';
 
@@ -135,6 +136,7 @@ export function MyDashboard({user,leaveOn=true}:{user:string;leaveOn?:boolean}){
  const bal=useData(()=>leaveOn?api<Balance>('/self/leave-balance'):Promise.resolve(null),[leaveOn]);
  const hol=useData(()=>api<{holiday_date:string;name:string}[]>(`/self/upcoming-holidays?${qs({from:today.date})}`),[today.date]);
  const milestones=useData(()=>api<{events:{employeeId:string;name:string;type:'birthday'|'anniversary';date:string;years?:number}[]}>(`/self/team-milestones?${qs({from:today.date})}`),[today.date]);
+ useEffect(()=>{if(offlineQueue.syncRevision){void t.reload();void days.reload();void rosters.reload()}},[offlineQueue.syncRevision]);
  useEffect(()=>{const i=setInterval(()=>setTick(Date.now()),1000);return()=>clearInterval(i)},[]);
  useEffect(()=>()=>{if(successTimerRef.current)window.clearTimeout(successTimerRef.current)},[]);
 
@@ -210,6 +212,7 @@ export function MyDashboard({user,leaveOn=true}:{user:string;leaveOn?:boolean}){
   }
 
   const queueOffline=()=>{
+   try{
    enqueueOfflinePunch({
     direction,
     workMode:mode,
@@ -222,6 +225,11 @@ export function MyDashboard({user,leaveOn=true}:{user:string;leaveOn?:boolean}){
    setLocationNote('');
    triggerSuccessCheck(direction);
    setMsg(`Saved ${direction} punch offline on this device (${mode==='Site'?'Site / office':mode==='Duty'?'On-duty':mode}${coords?' · GPS tagged':''}). It will sync automatically when connectivity returns.`);
+   }catch(error){
+    const message=(error as Error).message||'Could not save the offline punch on this device.';
+    setErr(message);
+    notifyToast(message,'bad');
+   }
   };
   if(typeof navigator!=='undefined'&&!navigator.onLine){
    queueOffline();
@@ -279,6 +287,8 @@ export function MyDashboard({user,leaveOn=true}:{user:string;leaveOn?:boolean}){
  const holidaysMonth=Object.values(cells).filter(c=>c.cls==='d-h').length;
  // Normalize elapsed open shift duration against current UTC instant & strictly clamp >= 0 to prevent negative worked time
  const st=t.data;
+ const pendingDirection=pendingPunchDirection(offlineQueue.items.filter(p=>p.occurredAt>=today.from&&p.occurredAt<today.to),st?.lastPunchAt);
+ const currentlyIn=pendingDirection?pendingDirection==='IN':Boolean(st?.currentlyIn);
  const lastInMs=st?.currentlyIn&&st.lastPunchAt?Date.parse(st.lastPunchAt):NaN;
  const openMs=Number.isFinite(lastInMs)?Math.max(0,tick-lastInMs):0;
  const workedMs=Math.max(0,(st?.workedMinutes||0)*60000+openMs);
@@ -293,8 +303,8 @@ export function MyDashboard({user,leaveOn=true}:{user:string;leaveOn?:boolean}){
       <time className="punch-clock" dateTime={new Date(tick).toISOString()}>
        {new Intl.DateTimeFormat('en-IN',{timeZone:zone,hour:'2-digit',minute:'2-digit',hour12:true}).format(tick)}
       </time>
-      <span className={`punch-state-text${st?.currentlyIn?' is-in':''}`}>
-       {t.loading&&!st?'Loading':t.error&&!st?'Unavailable':st?.currentlyIn?'Punched in':'Not punched in'}
+      <span className={`punch-state-text${currentlyIn?' is-in':''}`}>
+       {t.loading&&!st&&!pendingDirection?'Loading':t.error&&!st&&!pendingDirection?'Unavailable':currentlyIn?'Punched in':'Not punched in'}{pendingDirection?' (pending sync)':''}
       </span>
      </div>
 
@@ -316,9 +326,9 @@ export function MyDashboard({user,leaveOn=true}:{user:string;leaveOn?:boolean}){
     <div className="punch-action-stack">
      <button
       type="button"
-      className={`punch-circle ${punchSuccess?'is-success':st?.currentlyIn?'punch-out':'punch-in'}`}
-      disabled={busy||(t.loading&&!st)}
-      onClick={()=>punch(st?.currentlyIn?'OUT':'IN')}
+      className={`punch-circle ${punchSuccess?'is-success':currentlyIn?'punch-out':'punch-in'}`}
+      disabled={busy||offlineQueue.syncing||(t.loading&&(!st||offlineQueue.syncRevision>0))}
+      onClick={()=>punch(currentlyIn?'OUT':'IN')}
       aria-live="polite"
      >
       {punchSuccess?(
@@ -331,7 +341,7 @@ export function MyDashboard({user,leaveOn=true}:{user:string;leaveOn?:boolean}){
         <Clock3 size={18} className="punch-spin"/>
         <span>Saving…</span>
        </>
-      ):st?.currentlyIn?(
+      ):currentlyIn?(
        <>
         <LogOut size={18}/>
         <span>Punch Out</span>
@@ -344,7 +354,7 @@ export function MyDashboard({user,leaveOn=true}:{user:string;leaveOn?:boolean}){
       )}
      </button>
      {!requireSelfie&&(
-      <button type="button" className="punch-selfie-link" disabled={busy||t.loading} onClick={()=>setSelfiePrompt(st?.currentlyIn?'OUT':'IN')}>
+      <button type="button" className="punch-selfie-link" disabled={busy||t.loading} onClick={()=>setSelfiePrompt(currentlyIn?'OUT':'IN')}>
        <Camera size={11}/><span>Selfie</span>
       </button>
      )}

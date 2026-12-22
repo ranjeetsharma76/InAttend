@@ -1,5 +1,6 @@
 import {useEffect,useState} from 'react';
 import {api} from '../api';
+import {writeOfflinePunchQueue} from './offlineQueueStorage';
 
 export type OfflinePunchItem={
   clientEventId:string;
@@ -25,6 +26,7 @@ export type SyncResult={
 const LEGACY_STORAGE_KEY='inattend.offline.punches.v1';
 const STORAGE_PREFIX='inattend.offline.punches.v2.';
 const EVENT_NAME='inattend:offline-queue-changed';
+const SYNC_EVENT_NAME='inattend:offline-queue-synced';
 let activeUserId='';
 
 function currentStorageKey(){
@@ -68,16 +70,7 @@ export function getOfflinePunches():OfflinePunchItem[]{
 
 function saveOfflinePunches(items:OfflinePunchItem[]){
   const key=currentStorageKey();
-  if(!key)return;
-  try{
-    localStorage.setItem(key,JSON.stringify(items.slice(-50)));
-  }catch{
-    // If localStorage is full (e.g., large selfies), drop selfie payload on oldest item
-    try{
-      const trimmed=items.slice(-30).map((x,i)=>i===0?{...x,selfieData:null}:x);
-      localStorage.setItem(key,JSON.stringify(trimmed));
-    }catch{}
-  }
+  writeOfflinePunchQueue(localStorage,key,items);
   notifyChange();
 }
 
@@ -118,6 +111,7 @@ export async function syncOfflinePunches():Promise<SyncResult>{
   ]);
   if(doneIds.size){
     saveOfflinePunches(getOfflinePunches().filter(p=>!doneIds.has(p.clientEventId)));
+    window.dispatchEvent(new CustomEvent(SYNC_EVENT_NAME));
   }
   return res;
 }
@@ -127,9 +121,11 @@ export function useOfflinePunchQueue(){
   const [online,setOnline]=useState(()=>typeof navigator==='undefined'?true:navigator.onLine);
   const [syncing,setSyncing]=useState(false);
   const [lastSyncMsg,setLastSyncMsg]=useState('');
+  const [syncRevision,setSyncRevision]=useState(0);
 
   useEffect(()=>{
     const reload=()=>setItems(getOfflinePunches());
+    const onSynced=()=>setSyncRevision(value=>value+1);
     const onOnline=async()=>{
       setOnline(true);
       if(getOfflinePunches().length){
@@ -144,11 +140,13 @@ export function useOfflinePunchQueue(){
     };
     const onOffline=()=>setOnline(false);
     window.addEventListener(EVENT_NAME,reload);
+    window.addEventListener(SYNC_EVENT_NAME,onSynced);
     window.addEventListener('storage',reload);
     window.addEventListener('online',onOnline);
     window.addEventListener('offline',onOffline);
     return()=>{
       window.removeEventListener(EVENT_NAME,reload);
+      window.removeEventListener(SYNC_EVENT_NAME,onSynced);
       window.removeEventListener('storage',reload);
       window.removeEventListener('online',onOnline);
       window.removeEventListener('offline',onOffline);
@@ -171,5 +169,5 @@ export function useOfflinePunchQueue(){
     }
   }
 
-  return {items,online,syncing,lastSyncMsg,syncNow};
+  return {items,online,syncing,lastSyncMsg,syncNow,syncRevision};
 }
