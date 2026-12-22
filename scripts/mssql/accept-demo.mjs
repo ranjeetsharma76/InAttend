@@ -41,6 +41,14 @@ async function check(username,verify) {
 }
 
 await check('localadmin',async api=>{
+  const diagnostic=await api('system/database/test',{})
+  assert.equal(diagnostic.ok,true)
+  assert.equal(diagnostic.provider,'mssql')
+  assert.equal(diagnostic.schemaVersion,141)
+  assert.equal(diagnostic.migrationCount,140)
+  const health=await api('system/health')
+  assert.equal(health.database.reachable,true)
+  assert.ok(health.databaseDetails)
   assert.equal((await api('employees')).length,6)
   assert.deepEqual((await api('org/sites')).map(x=>x.code).sort(),['MAIN','MHDEMO'])
   const runs=await api('payroll-runs')

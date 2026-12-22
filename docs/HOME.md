@@ -14,7 +14,7 @@ npm.cmd ci --omit=dev
 powershell.exe -NoProfile -File .\scripts\windows\install-home.ps1
 ```
 
-3. Confirm engine major 16, schema 115, 45 checks and scratch cleanup. If another major version is detected, stop. For installation reopen the same directory in elevated Windows PowerShell using the same account.
+3. Confirm engine major 16, schema 141, 45 checks and scratch cleanup. If another major version is detected, stop. For installation reopen the same directory in elevated Windows PowerShell using the same account.
 
 ```powershell
 powershell.exe -NoProfile -File .\scripts\windows\install-home.ps1 -Install

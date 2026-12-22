@@ -140,7 +140,7 @@ export async function readSafeDatabaseDetails(db, scopedQuery) {
       lastLogBackupAt,
       lastBackupSizeMb,
       backupCommand: `.\\scripts\\mssql\\backup-database.ps1 -Database "${dbName}"`,
-      verifyCommand: `.\\scripts\\mssql\\test-recovery.ps1 -Database "${dbName}"`,
+      verifyCommand: dbName.toLowerCase()==='inattend' ? '.\\scripts\\mssql\\test-recovery.ps1' : null,
     },
   };
 }
