@@ -176,7 +176,7 @@ export function ExtendedStatutoryPanel(){
 
     {sub==='24q'&&<Panel
       title="Form 24Q — Quarterly TDS statement"
-      sub="Aggregated quarterly salary gross and income-tax deductions for TRACES Form 24Q filing."
+      sub="Quarterly gross pay and income-tax deductions from approved and published runs. Held payslips are excluded."
       actions={<div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center'}}>
         <input value={fy} onChange={e=>setFy(e.target.value)} aria-label="Financial year" style={{width:100}}/>
         <select value={quarter} onChange={e=>setQuarter(e.target.value)} aria-label="Quarter" style={{width:96}}>

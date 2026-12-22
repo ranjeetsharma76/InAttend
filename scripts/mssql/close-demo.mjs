@@ -83,6 +83,7 @@ async function login(username){
 }
 async function run(){
   const admin=await login('localadmin'),reviewer=await login('p8review')
+  const exportsDemo=process.argv.includes('--exports') ? await import('./exports-demo.mjs') : null
   const corrections=process.argv.includes('--corrections')
   let sessions
   if(corrections){
@@ -105,7 +106,7 @@ async function run(){
     assert.deepEqual((await operator('org/sites')).map(s=>s.id),[siteId])
     const employeeNumber='P20-00'+(i+1)
     const {id:employeeId}=await admin('employees',{employeeNumber,firstName:'Demo',lastName:i?'West':'South',hireDate:effectiveFrom,siteId,email:employeeNumber+'@example.invalid'})
-    await admin('salary/employees/'+employeeId,{templateId:templates.find(t=>t.code==='DEMO_STAFF').id,annualCtc:i?480000:840000,effectiveFrom,taxRegime:'new',pfEnabled:true,pfCapped:true,esiEnabled:true,ptEnabled:true,revisionReason:reason})
+    await admin('salary/employees/'+employeeId,{templateId:templates.find(t=>t.code==='DEMO_STAFF').id,annualCtc:i?480000:(exportsDemo?180000:840000),...exportsDemo?.syntheticDetails(i),effectiveFrom,taxRegime:'new',pfEnabled:true,pfCapped:true,esiEnabled:true,ptEnabled:true,revisionReason:reason})
     const recipient='p20staff'+i
     accounts[recipient]={password:'Aa9!'+randomUUID()}
     await admin('employee-accounts',{employeeId,username:recipient,password:passwordFor(recipient),role:'employee',notifyEmployee:false,notifyHr:false,notifyManager:false})
@@ -183,8 +184,14 @@ async function run(){
   assert.equal(run.generatedCount,2)
   const path='payroll-runs/'+run.id
   const details=await reviewer(path)
-  assert.equal(details.run.total_net_pay,102400)
-  assert.deepEqual(details.payslips.map(p=>p.netPay).sort(),[36200,66200])
+  if(exportsDemo){
+    for(const person of operators)person.net=details.payslips.find(p=>p.employeeNumber===person.employeeNumber).netPay
+    assert.equal(operators[1].net,36200)
+    assert.ok(operators[0].net>0&&operators[0].net<15000)
+  }else{
+    assert.equal(details.run.total_net_pay,102400)
+    assert.deepEqual(details.payslips.map(p=>p.netPay).sort(),[36200,66200])
+  }
   for(const {operator,employeeNumber,site} of operators){
     const visible=await operator('payroll/site-sealed?period='+period)
     assert.deepEqual(visible.records.map(r=>r.employeeNumber),[employeeNumber])
@@ -200,6 +207,7 @@ async function run(){
     await page.getByRole('tab',{name:'Pay Runs & Payslips'}).click()
   }
   await page.locator('tr').filter({hasText:'October 2026'}).getByRole('button',{name:'Open pay run'}).click()
+  if(exportsDemo)await exportsDemo.preview({page,button,reviewer,run,openPage})
   await button(page,'Approve pay run').click()
   if(corrections){
     await button(page,'Reopen draft').click()
@@ -228,7 +236,8 @@ async function run(){
   await page.getByText(/Locked · Published/).first().waitFor()
   const result=await admin(path)
   assert.equal(result.run.status,'Published')
-  assert.equal(result.run.total_net_pay,corrections?102500:102400)
+  assert.equal(result.run.total_net_pay,operators.reduce((sum,p)=>sum+p.net,0))
+  if(exportsDemo)await exportsDemo.verify({page,button,admin,reviewer,result})
   await admin(path+'/status',{status:'Draft'},409)
   assert.ok(result.payslips.every(p=>p.status==='Published'&&p.payableDays===31))
   for(const {employeeNumber,recipient,net} of operators){

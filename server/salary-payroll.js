@@ -1,3 +1,5 @@
+import {snapshotRows, payoutRows} from './modules/payroll/payout.js';
+import {bankExportAmount} from './modules/payroll/statutoryExportAmounts.js';
 import {arrearsByEmployee} from './approved-arrears.js';
 import {requestScopedDb} from './db-scoped-view.js';
 import {loadPayrollStateRules,welfareForSite} from './payroll-state-rules.js';
@@ -2086,7 +2088,8 @@ export function registerSalaryPayroll(app, { db, auth, can, wrap, audit }) {
         p.period, snap.employeeNumber || '', snap.displayName || '', snap.siteName || '', snap.departmentName || '', p.status,
         Number(p.calendar_days), Number(p.payable_days), Number(p.lop_days), Number(p.annual_ctc), Number(p.gross_earnings),
         Number(p.overtime_pay), Number(p.arrears_pay), Number(p.encashment_pay), Number(p.bonus_amount), Number(p.reimbursement_amount), Number(p.total_earnings),
-        dedVal('PF_EE'), dedVal('ESI_EE'), dedVal('PT'), dedVal('TDS'), Number(p.other_deduction_amount),
+        dedVal('PF_EE'), dedVal('ESI_EE'), dedVal('PT'), dedVal('TDS'),
+        subExact(p.total_deductions, addExact(['PF_EE','ESI_EE','PT','TDS'].map(dedVal))),
         Number(p.total_deductions), Number(p.total_employer_contrib), Number(p.net_pay),
       ]);
     }
@@ -2094,23 +2097,26 @@ export function registerSalaryPayroll(app, { db, auth, can, wrap, audit }) {
     res.type('text/csv').set('Content-Disposition', `attachment; filename="payroll-register-${runs[0].period}.csv"`).send(lines.map(r => r.map(csvCell).join(',')).join('\r\n') + '\r\n');
   }));
 
-  app.get('/api/payroll-runs/:id/bank-file.csv', auth, can('payroll.read'), wrap(async (req, res) => {
+  app.get('/api/payroll-runs/:id/bank-file.csv', auth, can('payroll.close'), wrap(async (req, res) => {
     const runId = z.string().uuid().parse(req.params.id);
     const c = req.user.company_id;
-    const runs = await requestScopedDb(db,req.user).query('SELECT period,pay_date FROM payroll_runs WHERE id=? AND company_id=?', [runId, c]);
+    const runs = await requestScopedDb(db,req.user).query('SELECT period,pay_date,status,total_net_pay FROM payroll_runs WHERE id=? AND company_id=?', [runId, c]);
     if (!runs.length) throw fail('Pay run not found.', 404);
     const slips = await requestScopedDb(db,req.user).query("SELECT * FROM payslips WHERE company_id=? AND payroll_run_id=? AND status!='Hold'", [c, runId]);
     const lines = [['Transfer Type', 'Employee Code', 'Beneficiary Name', 'Bank Name', 'Account Number', 'IFSC Code', 'Currency', 'Net Payable Amount', 'Value Date', 'Narration']];
-    for (const p of slips) {
+    const preview = runs[0].status === 'Draft';
+    const payments = snapshotRows(slips);
+    for (const p of preview ? payments : payoutRows(runs[0], payments)) {
+      if (bankExportAmount(p.net_pay) === '0.00') continue;
       const snap = safeJson(p.bank_snapshot_json, {});
       lines.push([
-        'NEFT', snap.employeeNumber || '', snap.displayName || '', snap.bankName || '',
-        snap.bankAccountNo || '', snap.bankIfsc || '', p.currency || 'INR', Number(p.net_pay),
+        preview ? 'DRAFT PREVIEW' : 'NEFT', p.employee_number, p.display_name, p.bank_name,
+        preview ? maskAccount(p.bank_account_no) : p.bank_account_no, p.bank_ifsc, p.currency || 'INR', bankExportAmount(p.net_pay),
         runs[0].pay_date || '', `SALARY ${runs[0].period} ${snap.employeeNumber || ''}`.trim(),
       ]);
     }
     await requestScopedDb(db,req.user).transaction(async q => audit(q, req.user, 'payroll_run.bank_file_exported', runId));
-    res.type('text/csv').set('Content-Disposition', `attachment; filename="bank-payout-${runs[0].period}.csv"`).send(lines.map(r => r.map(csvCell).join(',')).join('\r\n') + '\r\n');
+    res.type('text/csv').set('Content-Disposition', `attachment; filename="${preview?'draft-preview':'bank-payout'}-${runs[0].period}.csv"`).send(lines.map(r => r.map(csvCell).join(',')).join('\r\n') + '\r\n');
   }));
 
   app.get('/api/payroll-runs/:id/statutory.csv', auth, can('payroll.read'), wrap(async (req, res) => {

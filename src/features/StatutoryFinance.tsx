@@ -17,7 +17,7 @@ const BANKS=[
   {id:'icici',name:'ICICI Bank CIB Payout',desc:'ICICI Corporate Internet Banking NEFT/FT bulk upload template'},
   {id:'axis',name:'Axis Bank Corporate Bulk',desc:'Axis Bank corporate payment upload with corporate ref and value date'},
   {id:'sbi',name:'SBI Corporate CMP',desc:'State Bank of India CMP salary transfer template'},
-  {id:'generic',name:'Generic NEFT / IMPS CSV',desc:'Universal bank advice file compatible with Tally, Zoho Books, and ERP treasury imports'}
+  {id:'generic',name:'Generic NEFT / IMPS CSV',desc:'Generic CSV for reconciliation. Verify the column mapping before import.'}
 ] as const;
 
 function normalizeSub(raw:string|undefined,fullStatutory:boolean):'filings'|'bank'|'fnf'|'tax'{
@@ -63,6 +63,9 @@ export function StatutoryFinanceSection({initialSub}:{initialSub?:string}){
   const runs=summary.data?.runs||[];
   const activeRun=runs.find(r=>r.id===selectedRunId)||runs[0]||null;
   const currency=activeRun?.currency||'INR';
+  const payout=useData(()=>activeSub==='bank'&&activeRun&&can('payroll.close')
+    ?api<{count:number;amount:string;balanced:boolean;missing:number;problem:string}>(`/payroll/runs/${activeRun.id}/payout-check`)
+    :Promise.resolve(null),[activeSub,activeRun?.id,can('payroll.close')]);
 
   async function downloadFile(path:string,filename:string,mime:string,key:string){
     setDlBusy(key);setErr('');setMsg('');
@@ -176,7 +179,7 @@ export function StatutoryFinanceSection({initialSub}:{initialSub?:string}){
 
     {(activeSub==='filings'||activeSub==='bank')&&<Panel
       title={activeSub==='filings'?'Monthly statutory filing packs':'Bank Advice / NEFT salary disbursement'}
-      sub={activeSub==='filings'?'Select a monthly payroll run to generate portal-ready EPFO ECR v2, ESIC monthly upload, and State Professional Tax registers.':'Export audited bank payout files with full beneficiary account numbers and IFSC codes (requires Payroll Close permission).'}
+      sub={activeSub==='filings'?'Select a monthly payroll run to review EPFO ECR v2, ESIC monthly upload, and State Professional Tax registers.':'Export audited bank payout files with full beneficiary account numbers and IFSC codes (requires Payroll Close permission).'}
       actions={runs.length>0&&<select value={activeRun?.id||''} onChange={e=>setSelectedRunId(e.target.value)} aria-label="Select payroll run" style={{width:'auto'}}>
         {runs.map(r=><option key={r.id} value={r.id}>{periodLabel(r.period)} ({r.status} · {r.employee_count} staff)</option>)}
       </select>}
@@ -190,14 +193,14 @@ export function StatutoryFinanceSection({initialSub}:{initialSub?:string}){
         activeSub==='filings'?<div className="panel-body"><div className="grid g-3">
           <article className="panel" style={{padding:16,display:'grid',gap:10}}>
             <div style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}><strong>EPF Electronic Challan (ECR v2)</strong><Pill tone="ok">#~# TXT</Pill></div>
-            <p className="muted" style={{fontSize:12.5,margin:0}}>EPFO Unified Portal compliant text file with UAN, Gross, EPF/EPS/EDLI wages, 12% EE, 8.33% EPS, 3.67% ER diff, and NCP days.</p>
+            <p className="muted" style={{fontSize:12.5,margin:0}}>ECR review file with UAN, Gross, EPF/EPS/EDLI wages, 12% EE, 8.33% EPS, 3.67% ER diff, and NCP days.</p>
             <button type="button" className="button primary sm" disabled={dlBusy==='epf'} onClick={()=>void downloadFile(`/payroll/runs/${activeRun.id}/statutory/epf-ecr.txt`,`EPF-ECR-${activeRun.period}.txt`,'text/plain;charset=utf-8','epf')}>
               <Download size={13}/>{dlBusy==='epf'?'Generating…':'Download EPF ECR (.txt)'}
             </button>
           </article>
           <article className="panel" style={{padding:16,display:'grid',gap:10}}>
             <div style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}><strong>ESIC Monthly Contribution</strong><Pill tone="info">CSV</Pill></div>
-            <p className="muted" style={{fontSize:12.5,margin:0}}>ESIC portal upload sheet with IP Number, days worked, monthly wages, 0.75% employee share, 3.25% employer share, and reason codes.</p>
+            <p className="muted" style={{fontSize:12.5,margin:0}}>ESIC contribution report with IP Number, days worked, monthly wages, 0.75% employee share, 3.25% employer share, and reason codes.</p>
             <button type="button" className="button primary sm" disabled={dlBusy==='esic'} onClick={()=>void downloadFile(`/payroll/runs/${activeRun.id}/statutory/esic.csv`,`ESIC-${activeRun.period}.csv`,'text/csv;charset=utf-8','esic')}>
               <Download size={13}/>{dlBusy==='esic'?'Generating…':'Download ESIC (.csv)'}
             </button>
@@ -211,11 +214,16 @@ export function StatutoryFinanceSection({initialSub}:{initialSub?:string}){
           </article>
         </div></div>:
         <div className="panel-body">
+          {can('payroll.close')&&activeRun&&(payout.loading?<Loading/>:payout.error?<ErrorState error={payout.error} retry={payout.reload}/>:payout.data&&
+            <div aria-label="Payout reconciliation" className="stack">
+              <p><strong>{payout.data.count} payments</strong> · Bank total {fmtMoney(Number(payout.data.amount),currency,2)} · Payroll net {fmtMoney(activeRun.total_net_pay,currency,2)}</p>
+              {payout.data.problem?<p className="alert warn">{payout.data.problem}</p>:<p className="note">Payout matches payroll. Confirm settlement separately with your bank.</p>}
+            </div>)}
           <div className="grid g-3">
             {BANKS.map(b=><article key={b.id} className="panel" style={{padding:16,display:'grid',gap:10}}>
               <div style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}><strong>{b.name}</strong><Pill tone="accent">NEFT</Pill></div>
               <p className="muted" style={{fontSize:12.5,margin:0}}>{b.desc}</p>
-              <button type="button" className="button primary sm" disabled={!can('payroll.close')||dlBusy===b.id} onClick={()=>void downloadFile(`/payroll/runs/${activeRun.id}/bank-advice/${b.id}.csv`,`Bank-Advice-${b.id.toUpperCase()}-${activeRun.period}.csv`,'text/csv;charset=utf-8',b.id)}>
+              <button type="button" className="button primary sm" disabled={!can('payroll.close')||payout.loading||!payout.data||!!payout.data.problem||dlBusy===b.id} onClick={()=>void downloadFile(`/payroll/runs/${activeRun.id}/bank-advice/${b.id}.csv`,`Bank-Advice-${b.id.toUpperCase()}-${activeRun.period}.csv`,'text/csv;charset=utf-8',b.id)}>
                 <Download size={13}/>{dlBusy===b.id?'Exporting…':`Export ${b.id.toUpperCase()} CSV`}
               </button>
             </article>)}

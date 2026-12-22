@@ -17,11 +17,11 @@ test('bank and ESI export amounts retain decimal input and statutory rounding', 
 
 test('statutory HTTP exports preserve bank decimals and neutralize formula fields', async t => {
   const company = '11111111-1111-4111-8111-111111111111';
-  const slip = { employee_number: 'E1', display_name: '=formula', bank_account_no: '123', bank_ifsc: 'HDFC00001',
+  const slip = { bank_snapshot_json: JSON.stringify({employeeNumber:'E1', displayName:'=formula', bankAccountNo:'123', bankIfsc:'HDFC0000001', esiNumber:'1234567890'}),
     net_pay: '70368744177664.01', gross_earnings: '20000.50', payable_days: 30,
     earnings_json: '[]', deductions_json: '[{"code":"ESI","amount":"1.0000000000000001"}]', employer_contrib_json: '[]' };
   const q = async sql => {
-    if (sql.includes('FROM payroll_runs')) return [{ id: 'r', period: '2026-01', currency: 'INR' }];
+    if (sql.includes('FROM payroll_runs')) return [{ id: 'r', period: '2026-01', currency: 'INR', status:'Approved', total_net_pay:slip.net_pay }];
     if (sql.includes('FROM payslips')) return [slip];
     if (sql.includes('FROM fnf_settlements')) return [{ status: 'Draft', net_payable: '0.10' }, { status: 'Draft', net_payable: '0.20' }, { status: 'Draft', net_payable: '0.005' }];
     if (sql.includes('FROM tax_declarations')) return [];

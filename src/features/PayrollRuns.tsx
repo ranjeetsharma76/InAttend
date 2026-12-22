@@ -362,7 +362,7 @@ function PayRunDetail({runId,initialMsg,onBack}:{runId:string;initialMsg?:string
         <button className="button sm" onClick={()=>void openBulkPayslips()} disabled={!slips.length}><Printer size={13}/>Print all payslips</button>
         <button className="button sm" onClick={()=>void downloadCsv('register')}><FileSpreadsheet size={13}/>Register CSV</button>
         <button className="button sm" onClick={()=>void downloadCsv('statutory')}><Download size={13}/>Statutory CSV</button>
-        <button className="button sm primary" onClick={()=>void downloadCsv('bank-file')}><Landmark size={13}/>{isDraft?'Draft NEFT Preview CSV':'NEFT Bank CSV'}</button>
+        {canClose&&<button className="button sm primary" onClick={()=>void downloadCsv('bank-file')}><Landmark size={13}/>{isDraft?'Draft NEFT Preview CSV':'NEFT Bank CSV'}</button>}
       </span>}
     >
       <div className="toolbar">

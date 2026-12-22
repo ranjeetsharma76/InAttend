@@ -1,3 +1,4 @@
+import {snapshotRows, payoutRows, reconcilePayout, validDestination} from './modules/payroll/payout.js';
 import {requestScopedDb} from './db-scoped-view.js';
 import {neutralizeCsvCell as csvCell} from '../shared/imports/csvUtils.js';
 import { randomUUID } from 'node:crypto';
@@ -103,19 +104,10 @@ export function registerStatutoryFinance(app, { db, auth, can, wrap, audit }) {
     if (!runs.length) throw fail('Payroll run not found.', 404);
     const run = runs[0];
     const slips = await q(
-      `SELECT p.*, e.employee_number, e.display_name, e.email,
-              s.uan_number, s.pf_number, s.esi_number, s.pan_number, s.bank_name, s.bank_account_no, s.bank_ifsc,
-              st.name AS site_name, st.state AS site_state
-       FROM payslips p
-       JOIN employees e ON e.id = p.employee_id AND e.company_id = p.company_id
-       LEFT JOIN employee_salary_structures s ON s.id = p.salary_structure_id AND s.company_id = p.company_id
-       LEFT JOIN employee_assignments a ON a.employee_id = e.id AND a.company_id = e.company_id AND a.effective_to IS NULL
-       LEFT JOIN sites st ON st.id = a.site_id AND st.company_id = e.company_id
-       WHERE p.company_id = ? AND p.payroll_run_id = ?
-       ORDER BY e.employee_number`,
+      "SELECT * FROM payslips WHERE company_id=? AND payroll_run_id=? AND status!='Hold' ORDER BY employee_id",
       [companyId, runId]
     );
-    return { run, slips };
+    return { run, slips:snapshotRows(slips) };
   }
 
   // Summary endpoint for Statutory & Finance hub
@@ -136,6 +128,11 @@ export function registerStatutoryFinance(app, { db, auth, can, wrap, audit }) {
     });
   }));
 
+  app.get('/api/payroll/runs/:runId/payout-check', auth, can('payroll.close'), wrap(async (req, res) => {
+    const {run, slips} = await loadRunContext(requestScopedDb(db,req.user).query, req.user.company_id, req.params.runId);
+    res.json(reconcilePayout(run, slips));
+  }));
+
   // 1. EPF ECR v2 Text File (#~# delimited)
   app.get('/api/payroll/runs/:runId/statutory/epf-ecr.txt', auth, can('payroll.read'), wrap(async (req, res) => {
     const { run, slips } = await loadRunContext(requestScopedDb(db,req.user).query, req.user.company_id, req.params.runId);
@@ -145,7 +142,8 @@ export function registerStatutoryFinance(app, { db, auth, can, wrap, audit }) {
       const empCont = parseJson(sl.employer_contrib_json, []);
       const pfDed = deds.find(x => String(x.code || '').toUpperCase().includes('PF'));
       const eePf = round0Exact(pfDed?.amount ?? 0);
-      if (!eePf && !sl.uan_number) continue;
+      if (!eePf) continue;
+      if (!sl.uan_number) throw fail('UAN missing for ' + sl.employee_number + '. Check the payroll snapshot before exporting ECR.', 409);
       const gross = round0Exact(sl.gross_earnings || sl.total_earnings || 0);
       const epfWages = Math.min(gross, eePf > 0 ? divExact(eePf, 0.12, 0) : 15000);
       const epsWages = Math.min(epfWages, 15000);
@@ -155,7 +153,7 @@ export function registerStatutoryFinance(app, { db, auth, can, wrap, audit }) {
       const epfEpsDiff = Math.max(0, subExact(erPfTotal, epsContrib));
       const ncpDays = round0Exact(sl.lop_days ?? 0);
       lines.push([
-        ecrClean(sl.uan_number || sl.employee_number),
+        ecrClean(sl.uan_number),
         ecrClean(sl.display_name),
         gross,
         epfWages,
@@ -182,11 +180,14 @@ export function registerStatutoryFinance(app, { db, auth, can, wrap, audit }) {
       const deds = parseJson(sl.deductions_json, []);
       const empCont = parseJson(sl.employer_contrib_json, []);
       const esiDed = deds.find(x => String(x.code || '').toUpperCase().includes('ESI'));
-      const { gross, employee: eeEsi, employer: erEsi } = esicExportAmounts({ gross: sl.gross_earnings || sl.total_earnings || 0,
-        employeeContribution: esiDed?.amount, employerContribution: empCont.find(x => String(x.code || '').toUpperCase().includes('ESI'))?.amount });
-      if (!eeEsi && gross > 21000 && !sl.esi_number) continue;
+      const esiEmployer = empCont.find(x => String(x.code || '').toUpperCase().includes('ESI'));
+      if (!esiDed?.amount && !esiEmployer?.amount) continue;
+      const basis = sl.total_earnings == null ? sl.gross_earnings : subExact(sl.total_earnings, sl.reimbursement_amount ?? 0);
+      const { gross, employee: eeEsi, employer: erEsi } = esicExportAmounts({ gross: basis,
+        employeeContribution: esiDed?.amount, employerContribution: esiEmployer?.amount });
+      if (!sl.esi_number) throw fail('ESI number missing for ' + sl.employee_number + '. Check the payroll snapshot.', 409);
       rows.push([
-        sl.esi_number || sl.employee_number,
+        sl.esi_number,
         sl.display_name,
         Number(sl.payable_days || 0),
         gross,
@@ -215,7 +216,7 @@ export function registerStatutoryFinance(app, { db, auth, can, wrap, audit }) {
         sl.display_name,
         sl.site_name || 'Main Site',
         sl.site_state || 'Not set',
-        round2(sl.total_earnings || sl.gross_earnings || 0),
+        round2(sl.gross_earnings ?? sl.total_earnings ?? 0),
         round2(pt)
       ]);
     }
@@ -243,13 +244,9 @@ export function registerStatutoryFinance(app, { db, auth, can, wrap, audit }) {
       rows.push(['Employee Number', 'Employee Name', 'Bank Name', 'Account Number', 'IFSC Code', 'Currency', 'Net Pay', 'Pay Date', 'Period', 'Narration']);
     }
 
-    for (const sl of slips) {
-      const net = bankExportAmount(sl.net_pay ?? 0);
-      if (net === '0.00') continue;
-      const bankSnap = parseJson(sl.bank_snapshot_json, {});
-      const acctNo = sl.bank_account_no || bankSnap.bankAccountNo || '';
-      const ifsc = sl.bank_ifsc || bankSnap.bankIfsc || '';
-      const bankName = sl.bank_name || bankSnap.bankName || '';
+    for (const sl of payoutRows(run, slips)) {
+      const net = bankExportAmount(sl.net_pay);
+      const {bank_account_no:acctNo, bank_ifsc:ifsc, bank_name:bankName} = sl;
       const mode = ifsc.toUpperCase().startsWith(bank.toUpperCase().slice(0, 4)) ? 'I' : 'N';
       const narration = `Salary ${run.period} ${sl.employee_number}`;
 
@@ -421,7 +418,7 @@ export function registerStatutoryFinance(app, { db, auth, can, wrap, audit }) {
     res.json({ status: 'Approved', leaveDaysDebited });
   }));
 
-  app.get('/api/payroll/fnf/:id/bank-advice/:bank.csv', auth, can('payroll.read'), wrap(async (req, res) => {
+  app.get('/api/payroll/fnf/:id/bank-advice/:bank.csv', auth, can('payroll.close'), wrap(async (req, res) => {
     const bank = String(req.params.bank || 'generic').toLowerCase();
     if (!['hdfc', 'icici', 'axis', 'sbi', 'generic'].includes(bank)) throw fail('Unsupported bank template.', 400);
     const c = req.user.company_id;
@@ -440,8 +437,9 @@ export function registerStatutoryFinance(app, { db, auth, can, wrap, audit }) {
     if (fnf.status !== 'Approved') throw fail('Approve the F&F settlement before exporting a bank payout advice file.', 409);
 
     const net = bankExportAmount(fnf.net_payable);
-    const acctNo = fnf.bank_account_no || '';
-    const ifsc = fnf.bank_ifsc || '';
+    const acctNo = String(fnf.bank_account_no || '').trim();
+    const ifsc = String(fnf.bank_ifsc || '').trim().toUpperCase();
+    if (net === '0.00' || !validDestination(acctNo,ifsc)) throw fail('Check the settlement amount, bank account and IFSC before export.',409);
     const bankName = fnf.bank_name || '';
     const payDate = (fnf.approved_at || new Date().toISOString()).slice(0, 10);
     const mode = ifsc.toUpperCase().startsWith(bank.toUpperCase().slice(0, 4)) ? 'I' : 'N';

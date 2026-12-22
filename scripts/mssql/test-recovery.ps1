@@ -1,6 +1,8 @@
 # Restore only a verified InAttend backup recorded on this instance.
-param([string]$BackupName,[switch]$CheckDemoPayroll,[switch]$WithFirstLog,[switch]$Rehearse115,[switch]$WithAllLogs,[switch]$CloseDemo,[switch]$CorrectionsDemo)
+param([string]$BackupName,[switch]$CheckDemoPayroll,[switch]$WithFirstLog,[switch]$Rehearse115,[switch]$WithAllLogs,[switch]$CloseDemo,[switch]$CorrectionsDemo,[switch]$ExportsDemo)
 $ErrorActionPreference='Stop'
+if($ExportsDemo -and ($CorrectionsDemo -or $CloseDemo)){throw 'Select one payroll rehearsal.'}
+if($ExportsDemo){$CloseDemo=$true}
 if($CorrectionsDemo -and $CloseDemo){throw 'Select one payroll rehearsal.'}
 if($CorrectionsDemo){$CloseDemo=$true}
 if($CloseDemo){
@@ -119,6 +121,7 @@ if($CloseDemo){
   try{
     $options=@()
     if($CorrectionsDemo){$options+='--corrections'}
+    if($ExportsDemo){$options+='--exports'}
     & node.exe scripts/mssql/close-demo.mjs $scratch @options
     if($LASTEXITCODE){throw 'Demo closing checks failed.'}
   }finally{

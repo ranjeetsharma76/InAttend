@@ -1,3 +1,4 @@
+import {snapshotRows} from './modules/payroll/payout.js';
 import {requestScopedDb} from './db-scoped-view.js';
 import {neutralizeCsvCell as csvCell} from '../shared/imports/csvUtils.js';
 import { randomUUID } from 'node:crypto';
@@ -468,25 +469,23 @@ export function registerPayrollLeaveAutomation(app, { db, auth, can, wrap, audit
     const periods = quarterPeriods(fy, quarter);
     const marks = periods.map(() => '?').join(',');
     const slips = periods.length ? await q(
-      `SELECT p.employee_id, e.employee_number, e.display_name, r.period, p.gross_earnings, p.deductions_json, p.net_pay,
-        sal.pan_number, sal.tax_regime
+      `SELECT p.employee_id, p.bank_snapshot_json, r.period, p.gross_earnings, p.deductions_json
        FROM payslips p
        JOIN payroll_runs r ON r.id=p.payroll_run_id AND r.company_id=p.company_id
-       JOIN employees e ON e.id=p.employee_id AND e.company_id=p.company_id
-       LEFT JOIN employee_salary_structures sal ON sal.employee_id=p.employee_id AND sal.company_id=p.company_id AND sal.status='Active'
-       WHERE p.company_id=? AND r.period IN (${marks})
-       ORDER BY e.display_name, r.period`,
+       WHERE p.company_id=? AND r.period IN (${marks}) AND r.status IN ('Approved','Published') AND p.status!='Hold'
+       ORDER BY r.period DESC, p.employee_id`,
       [companyId, ...periods]
     ) : [];
 
     const byEmp = new Map();
     for (const s of slips) {
+      const snap = JSON.parse(s.bank_snapshot_json || '{}');
       const cur = byEmp.get(s.employee_id) || {
         employeeId: s.employee_id,
-        employeeNumber: s.employee_number,
-        displayName: s.display_name,
-        panNumber: s.pan_number || 'MISSING',
-        taxRegime: s.tax_regime || 'new',
+        employeeNumber: snap.employeeNumber,
+        displayName: snap.displayName,
+        panNumber: snap.panNumber || 'MISSING',
+        taxRegime: snap.taxRegime || 'new',
         monthsIncluded: 0,
         grossPaid: 0,
         tdsDeducted: 0,
@@ -612,20 +611,15 @@ export function registerPayrollLeaveAutomation(app, { db, auth, can, wrap, audit
     );
     const prevRun = prevRuns[0] || null;
 
-    const [currSlips, prevSlips, salRows] = [
-      await q(`SELECT p.*, e.employee_number, e.display_name
-         FROM payslips p JOIN employees e ON e.id=p.employee_id AND e.company_id=p.company_id
-         WHERE p.company_id=? AND p.payroll_run_id=? ORDER BY e.display_name`, [companyId, currentRun.id]),
-      prevRun ? await q(`SELECT p.*, e.employee_number, e.display_name
-         FROM payslips p JOIN employees e ON e.id=p.employee_id AND e.company_id=p.company_id
-         WHERE p.company_id=? AND p.payroll_run_id=?`, [companyId, prevRun.id]) : [],
-      await q("SELECT employee_id, bank_account_no, bank_ifsc, pan_number, uan_number, pf_enabled FROM employee_salary_structures WHERE company_id=? AND status='Active'", [companyId]),
-    ];
-
+    async function readVarianceSlips(run) {
+      if (!run) return [];
+      const slips = await q('SELECT * FROM payslips WHERE company_id=? AND payroll_run_id=? ORDER BY employee_id', [companyId, run.id]);
+      return snapshotRows(slips);
+    }
+    const currSlips = await readVarianceSlips(currentRun);
+    const prevSlips = await readVarianceSlips(prevRun);
     const prevMap = new Map(prevSlips.map(s => [s.employee_id, s]));
     const currMap = new Map(currSlips.map(s => [s.employee_id, s]));
-    const salMap = new Map(salRows.map(s => [s.employee_id, s]));
-
     const rows = [];
     let newJoiners = 0;
     let exits = 0;
@@ -634,7 +628,6 @@ export function registerPayrollLeaveAutomation(app, { db, auth, can, wrap, audit
 
     for (const c of currSlips) {
       const p = prevMap.get(c.employee_id);
-      const sal = salMap.get(c.employee_id);
       const currGross = round2(c.gross_earnings);
       const prevGross = p ? round2(p.gross_earnings) : 0;
       const currNet = round2(c.net_pay);
@@ -645,9 +638,9 @@ export function registerPayrollLeaveAutomation(app, { db, auth, can, wrap, audit
       const flags = [];
       if (!p && prevRun) { flags.push('New Joiner'); newJoiners++; }
       else if (p && Math.abs(netDeltaPct) >= 10) { flags.push(netDelta > 0 ? `+${netDeltaPct}% Net Jump` : `${netDeltaPct}% Net Drop`); largeSpikes++; }
-      if (!sal?.bank_account_no || !sal?.bank_ifsc) { flags.push('Missing Bank/IFSC'); complianceWarnings++; }
-      if (Number(sal?.pf_enabled) === 1 && !sal?.uan_number) { flags.push('Missing UAN'); complianceWarnings++; }
-      if (extractTds(c.deductions_json) > 0 && !sal?.pan_number) { flags.push('Missing PAN'); complianceWarnings++; }
+      if (!c.bank_account_no || !c.bank_ifsc) { flags.push('Missing Bank/IFSC'); complianceWarnings++; }
+      if (!c.uan_number && JSON.parse(c.deductions_json || '[]').some(d => d.code === 'PF_EE' && d.amount > 0)) { flags.push('Missing UAN'); complianceWarnings++; }
+      if (extractTds(c.deductions_json) > 0 && !c.pan_number) { flags.push('Missing PAN'); complianceWarnings++; }
 
       rows.push({
         employeeId: c.employee_id,

@@ -378,6 +378,11 @@ test('Points 1, 2, 3: Bulk CSV Imports, Password Reset, Backups, Auto-Shift/OT C
 
   // Form 24Q Q1 (Apr-Jun covers 2026-06)
   r = await req('/api/payroll/statutory/form24q?fy=2026-27&quarter=Q1', 'GET', undefined, adminCookie);
+  assert.equal((await r.json()).totals.deductees, 0);
+  r = await req(`/api/payroll-runs/${runJune.id}/status`, 'POST',
+    {status:'Approved', overrideReason:'Synthetic quarterly export regression test'}, adminCookie);
+  assert.equal(r.status,204);
+  r = await req('/api/payroll/statutory/form24q?fy=2026-27&quarter=Q1', 'GET', undefined, adminCookie);
   assert.equal(r.status, 200);
   const q1 = await r.json();
   assert.equal(q1.totals.deductees, 2);

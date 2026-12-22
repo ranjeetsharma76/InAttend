@@ -5,7 +5,6 @@ import { createApp } from '../server/app.js';
 import { generateTotp, isIpAllowed, ipMatchesRule } from '../server/security-governance.js';
 import { isSafeWebhookUrl } from '../server/analytics-alerts.js';
 import { haversineMeters } from '../server/field-kiosk.js';
-
 const origin = 'http://localhost:3000';
 const cookie = r => (r.headers.get('set-cookie') || '').split(';')[0];
 
@@ -228,7 +227,16 @@ test('Phase 7 E2E: Geofence, Kiosk PIN, Statutory/Bank/F&F/Tax, Analytics, Alert
 
   const bankDenied = await req(`/api/payroll/runs/${payRun.id}/bank-advice/hdfc.csv`, 'GET', undefined, worker);
   assert.equal(bankDenied.status, 403);
-  const bankOk = await req(`/api/payroll/runs/${payRun.id}/bank-advice/hdfc.csv`, 'GET', undefined, admin);
+  const advice = `/api/payroll/runs/${payRun.id}/bank-advice/hdfc.csv`;
+  assert.equal((await req(advice, 'GET', undefined, admin)).status, 409);
+  assert.equal((await req(`/api/payroll-runs/${payRun.id}/bank-file.csv`, 'GET', undefined, worker)).status, 403);
+  const preview = await req(`/api/payroll-runs/${payRun.id}/bank-file.csv`, 'GET', undefined, admin);
+  assert.equal(preview.status, 200);
+  assert.ok(!(await preview.text()).includes('50100099887766'));
+  const approval = await req(`/api/payroll-runs/${payRun.id}/status`, 'POST',
+    {status:'Approved', overrideReason:'Synthetic payroll export regression test'}, admin);
+  assert.equal(approval.status,204);
+  const bankOk = await req(advice, 'GET', undefined, admin);
   assert.ok(bankOk.ok);
   const bankCsv = await bankOk.text();
   assert.ok(bankCsv.includes('50100099887766'));
