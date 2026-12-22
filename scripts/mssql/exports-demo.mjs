@@ -7,7 +7,7 @@ export function syntheticDetails(i){
     uanNumber:'00000000000'+(i+1),esiNumber:i?undefined:'0000000001'}
 }
 
-async function download(page,label,scope=page){
+export async function download(page,label,scope=page){
   const [file]=await Promise.all([page.waitForEvent('download'),scope.getByRole('button',{name:label,exact:true}).click()])
   const text=readFileSync(await file.path(),'utf8').replace(/^\uFEFF/,'')
   await file.delete()

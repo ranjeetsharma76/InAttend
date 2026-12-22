@@ -1,10 +1,9 @@
 # Restore only a verified InAttend backup recorded on this instance.
-param([string]$BackupName,[switch]$CheckDemoPayroll,[switch]$WithFirstLog,[switch]$Rehearse115,[switch]$WithAllLogs,[switch]$CloseDemo,[switch]$CorrectionsDemo,[switch]$ExportsDemo)
+param([string]$BackupName,[switch]$CheckDemoPayroll,[switch]$WithFirstLog,[switch]$Rehearse115,[switch]$WithAllLogs,[switch]$CloseDemo,[switch]$CorrectionsDemo,[switch]$ExportsDemo,[switch]$BeneficiariesDemo)
 $ErrorActionPreference='Stop'
-if($ExportsDemo -and ($CorrectionsDemo -or $CloseDemo)){throw 'Select one payroll rehearsal.'}
-if($ExportsDemo){$CloseDemo=$true}
-if($CorrectionsDemo -and $CloseDemo){throw 'Select one payroll rehearsal.'}
-if($CorrectionsDemo){$CloseDemo=$true}
+$rehearsals=@($CloseDemo,$CorrectionsDemo,$ExportsDemo,$BeneficiariesDemo | Where-Object {$_})
+if($rehearsals.Count -gt 1){throw 'Select one payroll rehearsal.'}
+if($rehearsals.Count -eq 1){$CloseDemo=$true}
 if($CloseDemo){
   if($Rehearse115){throw 'Use a current demo backup for closing.'}
   $CheckDemoPayroll=$true
@@ -120,6 +119,13 @@ if($CloseDemo){
   Push-Location $root
   try{
     $options=@()
+    if($BeneficiariesDemo){
+      foreach($pass in 1,2){
+        & sqlcmd -S localhost -d $scratch -E -C -b -W -v "Target=$scratch" -i scripts/mssql/demo-beneficiaries.sql
+        if($LASTEXITCODE){throw 'Demo beneficiary update failed.'}
+      }
+      $options+='--beneficiaries'
+    }
     if($CorrectionsDemo){$options+='--corrections'}
     if($ExportsDemo){$options+='--exports'}
     & node.exe scripts/mssql/close-demo.mjs $scratch @options

@@ -1,3 +1,4 @@
+import {recordOverride} from './modules/payroll/overrideAudit.js';
 import {snapshotRows, payoutRows} from './modules/payroll/payout.js';
 import {bankExportAmount} from './modules/payroll/statutoryExportAmounts.js';
 import {arrearsByEmployee} from './approved-arrears.js';
@@ -1888,7 +1889,9 @@ export function registerSalaryPayroll(app, { db, auth, can, wrap, audit }) {
         if (!gate.ok) {
           const isSuperAdmin = Array.isArray(req.user.roles) && req.user.roles.includes('system_admin');
           if (isSuperAdmin && d.overrideReason) {
-            await audit(
+            if (db.provider === 'mssql') {
+              await recordOverride(q, req.user, runId, d.status, d.overrideReason, gate.blockers);
+            } else await audit(
               q,
               req.user,
               'payroll_run.governance_override',

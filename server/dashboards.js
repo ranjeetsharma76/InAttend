@@ -1,3 +1,4 @@
+import {auditSource,partPrefix} from './modules/payroll/overrideAudit.js';
 import {requestScopedDb} from './db-scoped-view.js';
 import {employeeWeeklyOffByDate} from './modules/onboarding/siteWeeklyOff.js';
 import { randomUUID } from 'node:crypto';
@@ -157,7 +158,7 @@ export function registerDashboards(app,{db,auth,can,wrap,audit}) {
       requestScopedDb(db,req.user).query('SELECT COUNT(*) AS count FROM sessions s JOIN users u ON u.id=s.user_id WHERE u.company_id=? AND s.expires_at>?',[c,now]),
       requestScopedDb(db,req.user).query('SELECT COUNT(*) AS count FROM sessions s JOIN users u ON u.id=s.user_id WHERE u.company_id=? AND s.expires_at<=?',[c,now]),
       requestScopedDb(db,req.user).query('SELECT COUNT(*) AS count FROM users WHERE company_id=? AND role=?',[c,'admin']),
-      requestScopedDb(db,req.user).query('SELECT COUNT(*) AS count FROM audit_events WHERE company_id=? AND occurred_at>=?',[c,since]),
+      requestScopedDb(db,req.user).query(`SELECT COUNT(*) AS count FROM audit_events WHERE company_id=? AND occurred_at>=? AND action NOT LIKE '${partPrefix}%'`,[c,since]),
       requestScopedDb(db,req.user).query('SELECT version,name,applied_at FROM schema_migrations ORDER BY version'),
       requestScopedDb(db,req.user).query('SELECT COUNT(*) AS count FROM user_mfa m JOIN users u ON u.id=m.user_id WHERE u.company_id=? AND m.enabled=1',[c]).catch(()=>[{count:0}]),
       requestScopedDb(db,req.user).query('SELECT require_admin_mfa FROM company_security_policies WHERE company_id=?',[c]).catch(()=>[]),
@@ -247,7 +248,7 @@ export function registerDashboards(app,{db,auth,can,wrap,audit}) {
     people:['employee.','reporting.','employment.','transfer.','separation.'],
     attendance:['punch.','regularization.','work_mode.','overtime.','shift.','roster.','attendance.'],
     leave:['leave.','holiday.','comp_off.','encashment.','accrual.'],
-    payroll:['payroll.','reconciliation.','seal.','snapshot.','arrears.'],
+    payroll:['payroll_run.','payroll.','reconciliation.','seal.','snapshot.','arrears.'],
     devices:['device.'],
     organization:['company.','site.','org.','feature.','settings.']
   };
@@ -262,6 +263,7 @@ export function registerDashboards(app,{db,auth,can,wrap,audit}) {
     });
     const parsed=querySchema.parse(req.query);
     const c=req.user.company_id;
+    const auditTable=db.provider==='mssql'?auditSource:'audit_events';
     const where=['a.company_id=?'];
     const params=[c];
     if(parsed.from){where.push('a.occurred_at>=?');params.push(`${validDate(parsed.from)}T00:00:00.000Z`)}
@@ -284,10 +286,10 @@ export function registerDashboards(app,{db,auth,can,wrap,audit}) {
     const secPrefixes=AUDIT_CATEGORIES.security;
     const secWhere=`(${secPrefixes.map(()=>'LOWER(action) LIKE ?').join(' OR ')})`;
     const [totalRows,items,c24,c7d,cSec,cActors]=await Promise.all([
-      requestScopedDb(db,req.user).query(`SELECT COUNT(*) AS count FROM audit_events a LEFT JOIN users u ON u.id=a.actor_id WHERE ${whereSql}`,params),
-      requestScopedDb(db,req.user).query(`SELECT a.id,a.action,a.target_id,a.occurred_at,a.actor_id,COALESCE(u.display_name,'System / Automated') AS actor_name,COALESCE(u.username,'system') AS actor_username FROM audit_events a LEFT JOIN users u ON u.id=a.actor_id WHERE ${whereSql} ORDER BY a.occurred_at DESC,a.id DESC LIMIT ? OFFSET ?`,[...params,parsed.pageSize,offset]),
-      requestScopedDb(db,req.user).query('SELECT COUNT(*) AS count FROM audit_events WHERE company_id=? AND occurred_at>=?',[c,since24]),
-      requestScopedDb(db,req.user).query('SELECT COUNT(*) AS count FROM audit_events WHERE company_id=? AND occurred_at>=?',[c,since7d]),
+      requestScopedDb(db,req.user).query(`SELECT COUNT(*) AS count FROM ${auditTable} a LEFT JOIN users u ON u.id=a.actor_id WHERE ${whereSql}`,params),
+      requestScopedDb(db,req.user).query(`SELECT a.id,a.action,a.target_id,a.occurred_at,a.actor_id,COALESCE(u.display_name,'System / Automated') AS actor_name,COALESCE(u.username,'system') AS actor_username FROM ${auditTable} a LEFT JOIN users u ON u.id=a.actor_id WHERE ${whereSql} ORDER BY a.occurred_at DESC,a.id DESC LIMIT ? OFFSET ?`,[...params,parsed.pageSize,offset]),
+      requestScopedDb(db,req.user).query(`SELECT COUNT(*) AS count FROM audit_events WHERE company_id=? AND occurred_at>=? AND action NOT LIKE '${partPrefix}%'`,[c,since24]),
+      requestScopedDb(db,req.user).query(`SELECT COUNT(*) AS count FROM audit_events WHERE company_id=? AND occurred_at>=? AND action NOT LIKE '${partPrefix}%'`,[c,since7d]),
       requestScopedDb(db,req.user).query(`SELECT COUNT(*) AS count FROM audit_events WHERE company_id=? AND ${secWhere}`,[c,...secPrefixes.map(p=>`${p}%`)]),
       requestScopedDb(db,req.user).query('SELECT COUNT(DISTINCT actor_id) AS count FROM audit_events WHERE company_id=?',[c])
     ]);
