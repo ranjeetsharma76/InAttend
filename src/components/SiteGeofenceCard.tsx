@@ -247,6 +247,7 @@ export function SiteGeofenceCard({
     site.longitude!==null&&site.longitude!==undefined
   );
   const radiusM=Number(site?.geofence_radius_m)||250;
+  const hasConfiguredGeo=hasSavedGeo&&Number(site?.geofence_radius_m)>0;
   const siteEnforced=Boolean(site&&Number(site.require_geofence)===1);
   const siteCenter=hasSavedGeo
     ? {lat:Number(site!.latitude),lng:Number(site!.longitude)}
@@ -269,7 +270,7 @@ export function SiteGeofenceCard({
   async function saveSiteGeofence(){
     if(!site?.id)return;
     const lat=Number(draftLat),lng=Number(draftLng),rad=Number(draftRadius);
-    if(!Number.isFinite(lat)||lat<-90||lat>90||!Number.isFinite(lng)||lng<-180||lng>180){
+    if(!draftLat.trim()||!draftLng.trim()||!Number.isFinite(lat)||lat<-90||lat>90||!Number.isFinite(lng)||lng<-180||lng>180){
       notifyToast('Click on the map or tap Locate me to set valid site coordinates first.','warn');
       return;
     }
@@ -305,6 +306,8 @@ export function SiteGeofenceCard({
 
   const statusText=!appliesNow
     ? `${workMode==='WFH'?'WFH':'On-duty'} · Site geofence paused`
+    : !hasConfiguredGeo
+      ? 'Site geofence not configured'
     : !validateGeofence
       ? `Validation off · ${radiusM} m site radius`
       : !siteCenter
@@ -330,7 +333,7 @@ export function SiteGeofenceCard({
           <div className="geo-card-title">
             <h3>{site?.name||'Assigned Site'}</h3>
             <p className="geo-meta">
-              <span>{radiusM} m radius</span>
+              <span>{hasConfiguredGeo?`${radiusM} m radius`:'Geofence not configured'}</span>
               {shiftLabel&&<>
                 <span aria-hidden="true">·</span>
                 <span>{shiftLabel}</span>
