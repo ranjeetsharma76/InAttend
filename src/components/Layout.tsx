@@ -383,11 +383,11 @@ export function Layout({identity,workspaces,workspace,page,prefs,orgDefaults,onP
             <hr/>
 
             <div className="pop-title">Account &amp; self-service</div>
-            {identity.user.hasEmployee&&<>
-              <button type="button" className="pop-item" role="menuitem" onClick={()=>{me.setOpen(false);go('my','account')}}>
+              <button type="button" className="pop-item" role="menuitem" onClick={()=>{me.setOpen(false);go(identity.user.hasEmployee?'my':workspace.id,'account')}}>
                 <KeyRound size={15}/>
-                <span><b>My Profile &amp; Security</b><small>Profile details, password, 2FA &amp; active sessions</small></span>
+                <span><b>My Account</b><small>Password, 2FA &amp; active sessions</small></span>
               </button>
+            {identity.user.hasEmployee&&<>
               <button type="button" className="pop-item" role="menuitem" onClick={()=>{me.setOpen(false);go('my','attendance')}}>
                 <Clock3 size={15}/>
                 <span><b>My Attendance Log</b><small>Daily punches, work hours &amp; regularization</small></span>

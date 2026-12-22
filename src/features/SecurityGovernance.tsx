@@ -159,7 +159,14 @@ export function PersonalMfaPanel({onChanged,enforcedMode}:{onChanged?:()=>void;e
   </>;
 }
 
-export function AccountSecurityCards(){
+export function AccountSecurityCards({hasEmployee}:{hasEmployee:boolean}){
+  return <div className="grid g-2">
+    <PersonalMfaPanel/>
+    {hasEmployee&&<KioskPinPanel/>}
+  </div>;
+}
+
+function KioskPinPanel(){
   const pin=useData(()=>api<KioskPinStatus>('/self/kiosk-pin'),[]);
   const [pinValue,setPinValue]=useState('');
   const [pinMsg,setPinMsg]=useState('');
@@ -177,10 +184,7 @@ export function AccountSecurityCards(){
     }catch(ex){setPinErr((ex as Error).message)}finally{setPinBusy(false)}
   }
 
-  return <div className="grid g-2">
-    <PersonalMfaPanel/>
-
-    <Panel
+  return <Panel
       title="Site kiosk PIN"
       sub="Set a personal 4–8 digit numeric PIN to clock in or out on shared site tablet terminals."
     >
@@ -208,8 +212,7 @@ export function AccountSecurityCards(){
         {pinMsg&&<div className="alert" role="status">{pinMsg}</div>}
         <button className="button primary" disabled={pinBusy}><KeyRound size={14}/>{pinBusy?'Saving…':pin.data?.configured?'Update Kiosk PIN':'Save Kiosk PIN'}</button>
       </form>
-    </Panel>
-  </div>;
+    </Panel>;
 }
 
 type SecurityPolicyData={requireAdminMfa:boolean;requireAllMfa:boolean;updatedAt:string|null;activeAllowlistCount:number;enrolledMfaUsers:number;clientIp:string};

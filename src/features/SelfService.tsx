@@ -538,17 +538,20 @@ export function MyLeavePage({params}:{params:URLSearchParams}){
 
 type SelfSession={sessionId:string;createdAt:string|null;lastSeenAt:string|null;expiresAt:string;ipAddress:string|null;userAgent:string|null;isCurrent:boolean};
 
-export function AccountPage({onLogout}:{onLogout:()=>void}){
-  const {moduleOn}=useApp();
-  const profile=useData(()=>api<SelfProfile>('/self'),[]);
+export function AccountPage({user,onLogout}:{user:{displayName:string;hasEmployee:boolean};onLogout:()=>void}){
+  const {moduleOn,companyName}=useApp();
+  const profile=useData(()=>user.hasEmployee?api<SelfProfile>('/self'):Promise.resolve(null),[user.hasEmployee]);
   const sessions=useData(()=>api<{items:SelfSession[]}>('/self/sessions'),[]);
   const [error,setError]=useState(''),[busy,setBusy]=useState(false);
   const [sessMsg,setSessMsg]=useState(''),[sessErr,setSessErr]=useState(''),[sessBusy,setSessBusy]=useState('');
 
   async function password(e:FormEvent<HTMLFormElement>){
-    e.preventDefault();setBusy(true);setError('');
+    e.preventDefault();
+    const form=new FormData(e.currentTarget);
+    if(form.get('newPassword')!==form.get('confirmation')){setError('The new passwords do not match.');return}
+    setBusy(true);setError('');
     try{
-      await api('/password/change',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.currentTarget)))});
+      await api('/password/change',{method:'POST',body:JSON.stringify({currentPassword:form.get('currentPassword'),newPassword:form.get('newPassword')})});
       onLogout();
     }catch(err){setError((err as Error).message);setBusy(false)}
   }
@@ -578,10 +581,10 @@ export function AccountPage({onLogout}:{onLogout:()=>void}){
   const otherCount=sessionList.filter(s=>!s.isCurrent).length;
 
   return <>
-    <PageHeader title="My account" tag="Profile & Security" sub="View your linked employee profile, update your password, and manage active sign-in sessions."/>
+    <PageHeader title="My account" tag="Profile & Security" sub="Update your password, manage two-factor authentication and review active sessions."/>
     <div className="stack">
       <div className="grid g-2">
-        <Panel title="Employee profile" sub="Managed by HR Administration. Contact HR for transfer or detail updates.">
+        {user.hasEmployee?<Panel title="Employee profile" sub="Managed by HR Administration. Contact HR for transfer or detail updates.">
           {profile.loading?<Loading/>:profile.error?<ErrorState error={profile.error} retry={profile.reload}/>:profile.data&&<div className="panel-body">
             <div className="profile-banner">
               <span className="avatar-lg">{initials(profile.data.employee.display_name)}</span>
@@ -597,11 +600,17 @@ export function AccountPage({onLogout}:{onLogout:()=>void}){
               <dt>Assigned since</dt><dd className="mono">{currentSite?.effective_from||'—'}</dd>
             </dl>
           </div>}
-        </Panel>
+        </Panel>:<Panel title="Signed in as">
+          <div className="panel-body profile-banner">
+            <span className="avatar-lg">{initials(user.displayName)}</span>
+            <div><h3>{user.displayName}</h3><p className="muted">{companyName}</p></div>
+          </div>
+        </Panel>}
         <Panel title="Change password" sub="Changing your password signs you out of all active sessions immediately.">
           <form className="panel-body" onSubmit={password}>
             <label>Current password<input name="currentPassword" type="password" autoComplete="current-password" required/></label>
-            <label>New password<input name="newPassword" type="password" autoComplete="new-password" minLength={12} required/></label>
+            <label>New password<input name="newPassword" type="password" autoComplete="new-password" minLength={12} maxLength={256} required/></label>
+            <label>Confirm new password<input name="confirmation" type="password" autoComplete="new-password" minLength={12} maxLength={256} required/></label>
             <p className="muted" style={{fontSize:12,margin:'0 0 12px'}}>Use at least 12 characters with uppercase, lowercase, a number, and a special character.</p>
             {error&&<div className="alert error" role="alert">{error}</div>}
             <button className="button primary" disabled={busy}><KeyRound size={14}/>{busy?'Updating…':'Change password'}</button>
@@ -609,9 +618,9 @@ export function AccountPage({onLogout}:{onLogout:()=>void}){
         </Panel>
       </div>
 
-      <AccountSecurityCards/>
+      <AccountSecurityCards hasEmployee={user.hasEmployee}/>
 
-      {moduleOn('assets')&&<MyAssignedAssetsPanel/>}
+      {user.hasEmployee&&moduleOn('assets')&&<MyAssignedAssetsPanel/>}
 
       <Panel
         title="Active sign-in sessions"

@@ -112,7 +112,9 @@ export function workspacesFor(identity:Identity):Workspace[]{
   nav:w.nav
    .filter(n=>has(n.needs)&&hasSite(n.siteNeeds)&&(!n.leave||isModuleEnabled(identity.features,'leave'))&&(!n.module||isModuleEnabled(identity.features,n.module))&&(!n.anyModule||n.anyModule.some(m=>isModuleEnabled(identity.features,m)))&&(!n.salary||salaryOn))
    .map(n=>n.page==='payroll'&&(w.id==='hr'||w.id==='ops')?{...n,label:salaryOn?'Payroll & Closing':'Attendance Closing'}:n)
- })).filter(w=>w.nav.length);
+ })).filter(w=>w.nav.length).map(w=>identity.user.hasEmployee?w:{
+  ...w,nav:[...w.nav,{page:'account',label:'My Account',icon:KeyRound,section:'Account'}]
+ });
 }
 export function defaultWorkspace(list:Workspace[],preferred?:string):WorkspaceId{return (list.find(w=>w.id===preferred)||list.find(w=>w.id==='my')||list[0]).id}
 const roleNames:Record<string,string>={hr_admin:'HR Admin',attendance_admin:'Attendance Admin',system_admin:'System Admin',manager:'Manager'};
