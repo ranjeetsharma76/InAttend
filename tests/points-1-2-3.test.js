@@ -386,6 +386,8 @@ test('Points 1, 2, 3: Bulk CSV Imports, Password Reset, Backups, Auto-Shift/OT C
   assert.equal(r.status, 200);
   const q1 = await r.json();
   assert.equal(q1.totals.deductees, 0);
+  assert.ok(q1.filing.blockers.includes('2026-06 has held or unpublished payroll.'));
+  assert.deepEqual(q1.filing.monthly.map(row=>row.tds),[0,0,0]);
   const preview24 = await (await req('/api/payroll/statutory/form24q?fy=2026-2027&quarter=Q1&preview=1', 'GET', undefined, adminCookie)).json();
   assert.equal(preview24.totals.deductees, 2);
   assert.equal(preview24.totals.missingPanCount, preview24.rows.filter(r=>r.panNumber==='MISSING').length);

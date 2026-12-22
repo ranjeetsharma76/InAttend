@@ -5,6 +5,8 @@ import {notifyToast} from '../components/Toast';
 import {DataGrid,ErrorState,Kpis,Panel,Pill,Tabs,useData} from '../components/ui';
 import {useApp} from '../lib/context';
 import {triggerFileDownload} from '../lib/money';
+import {TdsChallans,type Register} from './TdsChallans'
+import {cin,type Filing} from '../../shared/finance/tdsChallans'
 import {StateRules} from './StateRules';
 
 type RunItem={id:string;period:string;status:string};
@@ -13,7 +15,7 @@ type VarianceResp={currentRun:{id:string;period:string;status:string};previousRu
 
 export type LwfConfig={stateCode:string;stateName:string;enabled:boolean;applicableMonths:string;employeeContribution:number;employerContribution:number;frequency:'monthly'|'half_yearly'|'annual';bonusPct:number;bonusWageCeiling:number;presets:Record<string,{state:string;employee:number;employer:number;frequency:'monthly'|'half_yearly'|'annual';applicableMonths:string}>;overrides:Record<string,{employee_contribution:number;employer_contribution:number;frequency:'monthly'|'half_yearly'|'annual';applicable_months:string}>};
 type LwfResp={period:string;config:LwfConfig;totals:{employees:number;employeeTotal:number;employerTotal:number;grandTotal:number};rows:{employeeId:string;employeeNumber:string;displayName:string;siteName:string;monthlyGross:number;employeeShare:number;employerShare:number;totalContribution:number}[]};
-type Form24QResp={preview:boolean;yearTotals:{grossPaid:number;tdsDeducted:number};reconciliation:{quarter:string;missingPeriods:string[];grossPaid:number;tdsDeducted:number}[];financialYear:string;quarter:string;periods:string[];totals:{deductees:number;grossPaid:number;tdsDeducted:number;missingPanCount:number};rows:{employeeId:string;employeeNumber:string;displayName:string;panNumber:string;taxRegime:string;monthsIncluded:number;grossPaid:number;tdsDeducted:number}[]};
+type Form24QResp={filing:Filing;preview:boolean;yearTotals:{grossPaid:number;tdsDeducted:number};reconciliation:{quarter:string;missingPeriods:string[];grossPaid:number;tdsDeducted:number}[];financialYear:string;quarter:string;periods:string[];totals:{deductees:number;grossPaid:number;tdsDeducted:number;missingPanCount:number};rows:{employeeId:string;employeeNumber:string;displayName:string;panNumber:string;taxRegime:string;monthsIncluded:number;grossPaid:number;tdsDeducted:number}[]};
 type GratuityResp={formula:string;totals:{employees:number;eligibleCount:number;eligibleLiability:number;totalProvision:number};rows:{employeeId:string;employeeNumber:string;displayName:string;hireDate:string;tenureYears:number;completedYears:number;eligible:boolean;basicMonthly:number;accruedProvision:number}[]};
 type BonusResp={financialYear:string;bonusPct:number;wageCeiling:number;totals:{employees:number;eligibleCount:number;totalBonusPayable:number};rows:{employeeId:string;employeeNumber:string;displayName:string;monthlyGross:number;basicMonthly:number;eligible:boolean;calcWageMonthly:number;bonusPct:number;annualBonus:number}[]};
 
@@ -94,6 +96,7 @@ export function ExtendedStatutoryPanel(){
   const [fy,setFy]=useState(start+'-'+String(start+1).slice(-2));
   const [yearInput,setYearInput]=useState(fy);
   const [preview,setPreview]=useState(false);
+  const [registers,setRegisters]=useState<Record<string,Register>>({});
   function changeYear(value:string){
     setYearInput(value);
     const y=Number(value.slice(0,4));
@@ -119,6 +122,10 @@ export function ExtendedStatutoryPanel(){
   const query='?fy='+fy+'&quarter='+quarter+(preview?'&preview=1':'');
   const form24q=useData(()=>api<Form24QResp>('/payroll/statutory/form24q'+query),[query]);
   const report=yearInput===fy&&!form24q.loading&&!form24q.error&&form24q.data?.financialYear===fy&&form24q.data.quarter===quarter&&form24q.data.preview===preview?form24q.data:null;
+  const registerKey=JSON.stringify([report?.filing.companyId,fy,quarter]);
+  const otherReceipts=new Set(Object.entries(registers)
+    .filter(([key])=>key!==registerKey&&JSON.parse(key)[0]===report?.filing.companyId)
+    .flatMap(([,register])=>register.rows.map(cin)));
   const gratuity=useData(()=>api<GratuityResp>('/payroll/statutory/gratuity'),[]);
   const bonus=useData(()=>api<BonusResp>(`/payroll/statutory/bonus?fy=${encodeURIComponent(fy)}`),[fy]);
 
@@ -202,6 +209,9 @@ export function ExtendedStatutoryPanel(){
     >
       {yearInput!==fy?<div className="alert error" role="alert">Enter consecutive years in YYYY-YY format.</div>:form24q.error?<ErrorState error={form24q.error} retry={form24q.reload}/>:null}
       {report&&<div className="panel-body" style={{paddingBottom:0}}>
+        {report.preview?<p className="alert">Switch off preview for challan reconciliation and filing checks.</p>:
+          <TdsChallans otherReceipts={otherReceipts} key={registerKey} filing={report.filing} register={registers[registerKey]||{tan:'',rows:[]}}
+            save={data=>setRegisters(current=>({...current,[registerKey]:data}))} refresh={form24q.reload}/>}
         <h3>Published payroll reconciliation · FY {fy}</h3>
         <table aria-label="Published payroll reconciliation">
           <thead><tr><th>Quarter</th><th>Months without published payslips</th><th>Gross earnings</th><th>TDS</th></tr></thead>

@@ -475,14 +475,39 @@ export function registerPayrollLeaveAutomation(app, { db, auth, can, wrap, audit
     const preview = params.preview === '1';
     const periods = quarterPeriods(fy, quarter);
     const yearSlips = await q(
-      `SELECT p.employee_id, p.bank_snapshot_json, r.period, r.status, p.total_earnings, p.deductions_json
+      `SELECT p.employee_id, p.bank_snapshot_json, r.period, r.status, p.status AS slip_status, p.total_earnings, p.deductions_json
        FROM payslips p
        JOIN payroll_runs r ON r.id=p.payroll_run_id AND r.company_id=p.company_id
-       WHERE p.company_id=? AND r.period BETWEEN ? AND ? AND r.status IN ('Approved','Published') AND p.status=r.status
+       WHERE p.company_id=? AND r.period BETWEEN ? AND ? AND r.status IN ('Approved','Published','Draft')
        ORDER BY r.period DESC, p.employee_id`,
       [companyId, year+'-04', (year+1)+'-03']
     );
-    const published = yearSlips.filter(s => s.status === 'Published');
+    const included = yearSlips.filter(s => s.status !== 'Draft' && s.slip_status === s.status);
+    const published = included.filter(s => s.status === 'Published');
+    const blockers = new Set();
+    const pans = new Map();
+    const identities = new Map();
+    const monthly = periods.map(period => {
+      const paid = published.filter(s => s.period === period);
+      if (!paid.length) blockers.add(period + ' has no published payslips.');
+      if (yearSlips.some(s => s.period === period && (s.status !== 'Published' || s.slip_status !== 'Published')))
+        blockers.add(period + ' has held or unpublished payroll.');
+      for (const s of paid) {
+        const snap = JSON.parse(s.bank_snapshot_json || '{}') || {};
+        const pan = String(snap.panNumber || '').trim().toUpperCase();
+        const code = snap.employeeNumber || 'Unknown employee';
+        if (!snap.employeeNumber || !snap.displayName) blockers.add(period + ' has incomplete employee details.');
+        if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(pan)) blockers.add(code + ' has a missing or invalid PAN.');
+        else {
+          if (pans.has(pan) && pans.get(pan) !== s.employee_id) blockers.add(code + ' shares a PAN with another employee.');
+          if (identities.has(s.employee_id) && identities.get(s.employee_id) !== pan) blockers.add(code + ' has inconsistent PANs.');
+          pans.set(pan,s.employee_id);
+          identities.set(s.employee_id,pan);
+        }
+        if (extractTds(s.deductions_json) < 0) blockers.add(code + ' has a negative TDS adjustment to review.');
+      }
+      return {period, tds: addExact(paid.map(s => extractTds(s.deductions_json)))};
+    });
     const reconciliation = quarters.map(key => {
       const months = quarterPeriods(fy,key);
       const paid = published.filter(s => months.includes(s.period));
@@ -494,10 +519,10 @@ export function registerPayrollLeaveAutomation(app, { db, auth, can, wrap, audit
         tdsDeducted: addExact(paid.map(s => extractTds(s.deductions_json))),
       };
     });
-    const slips = (preview ? yearSlips : published).filter(s => periods.includes(s.period));
+    const slips = (preview ? included : published).filter(s => periods.includes(s.period));
     const byEmp = new Map();
     for (const s of slips) {
-      const snap = JSON.parse(s.bank_snapshot_json || '{}');
+      const snap = JSON.parse(s.bank_snapshot_json || '{}') || {};
       const cur = byEmp.get(s.employee_id) || {
         employeeId: s.employee_id,
         employeeNumber: snap.employeeNumber,
@@ -520,6 +545,7 @@ export function registerPayrollLeaveAutomation(app, { db, auth, can, wrap, audit
       financialYear: fy,
       quarter,
       preview,
+      filing: {companyId, monthly, blockers:[...blockers]},
       reconciliation,
       yearTotals: {
         grossPaid: addExact(reconciliation.map(r => r.grossPaid)),

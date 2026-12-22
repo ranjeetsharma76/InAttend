@@ -34,6 +34,17 @@ export async function checkQuarters({admin,reviewer,checker,emp,button,tab,jan,e
   for(let i=0;i<=15;i++){
     const date=new Date(Date.UTC(2027,i+1,0)).toISOString().slice(0,10)
     const period=date.slice(0,7)
+    if(i===3){
+      const demo=(await admin('salary/employees')).employees.filter(e=>/^P8-00[1-6]$/.test(e.employeeNumber))
+      assert.equal(demo.length,6)
+      for(const e of demo){
+        const s=e.structure
+        await admin('salary/employees/'+e.employeeId,{
+          ...s,templateId:s.templateId||undefined,components:undefined,effectiveFrom:period+'-01',
+          panNumber:'ZZZPZ000'+e.employeeNumber.slice(-1)+'Z',revisionReason:'P27 disposable synthetic PAN'
+        })
+      }
+    }
     const run=i===0?jan:await admin('payroll-runs',{period,payDate:date})
     const close=status=>admin(runPath(run.id)+'/status',{status,overrideReason:'P26 isolated synthetic year-end rehearsal'},204)
     await close('Approved')
@@ -104,5 +115,10 @@ export async function checkQuarters({admin,reviewer,checker,emp,button,tab,jan,e
     await emp.getByRole('dialog').getByText(/Total TDS Deducted/).waitFor()
     await emp.keyboard.press('Escape')
     console.log('P26 reconciled',fy,year.length,report.yearTotals)
+    if(y===2026)assert.ok(report.filing.blockers.some(reason=>reason.includes('PAN')))
+    if(y===2027){
+      const {checkChallans}=await import('./challan-demo.mjs')
+      await checkChallans({checker,report,button,quarter,open,fy})
+    }
   }
 }
