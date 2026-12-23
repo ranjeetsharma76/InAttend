@@ -2,7 +2,7 @@
 
 This guide is for a **new** installation on Windows with one application SQL account. Each person still signs in with their own InAttend account. The application enforces company permissions; the shared SQL account does not provide a database-enforced boundary between companies. No RLS is configured by this setup.
 
-The one-account browser setup is currently marked experimental in the application. The home SQL Server tests cover many workflows, but the kiosk PIN, physical biometric device and recovery on a second computer remain to be tested when those resources are available. Validate the actual target and backup arrangements before relying on it. This is not an upgrade or database-restore procedure; preserve existing installations and backups.
+The one-account browser setup is currently marked experimental in the application. A guarded local SQL Server test created and migrated a fresh database, provisioned one restricted login, stored its credential using DPAPI, and exercised production startup and sign-in. The kiosk PIN, physical biometric device, actual Windows service identity and recovery on a second computer remain to be tested when those resources are available. Validate the actual target and backup arrangements before relying on it. This is not an upgrade or database-restore procedure; preserve existing installations and backups.
 
 ## 1. Prepare the computer
 
