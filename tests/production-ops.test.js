@@ -7,7 +7,7 @@ import {join} from 'node:path'
 
 const windows={skip:process.platform!=='win32'}
 function ps(...args){
-  const p=spawnSync('powershell.exe',['-NoProfile','-NonInteractive',...args],{encoding:'utf8',windowsHide:true,timeout:20000})
+  const p=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass',...args],{encoding:'utf8',windowsHide:true,timeout:20000})
   if(p.error)throw p.error
   return {code:p.status,text:p.stdout+p.stderr}
 }

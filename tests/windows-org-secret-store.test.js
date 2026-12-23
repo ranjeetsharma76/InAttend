@@ -41,8 +41,8 @@ test('signed encrypted recovery capsule restores a secret into a new protected s
  execFileSync('icacls.exe',[directory,'/inheritance:r','/grant:r',`*${sid}:(OI)(CI)F`],{stdio:'ignore'});
  const helper=fileURLToPath(new URL('./fixtures/org-recovery-certs.ps1',import.meta.url));
  const env={...process.env,PSModulePath:join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','Modules')};
- const certs=JSON.parse(execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-File',helper,'create',directory],{encoding:'utf8',env}));
- t.after(()=>execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-File',helper,'cleanup',directory,certs.signerThumb,certs.recipientThumb],{stdio:'ignore',env}));
+ const certs=JSON.parse(execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',helper,'create',directory],{encoding:'utf8',env}));
+ t.after(()=>execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',helper,'cleanup',directory,certs.signerThumb,certs.recipientThumb],{stdio:'ignore',env}));
  const first=createWindowsOrgSecretStore({directory});await first.put('original','fixture-recovery-secret-23!');
  const recovery=createWindowsOrgSecretRecovery({store:first,recipientFingerprint:certs.recipientHash,signerFingerprint:certs.signerHash});
  const capsule=await recovery.exportSecret('original',join(directory,'recovery.cer'));
@@ -67,9 +67,9 @@ test('signed encrypted recovery capsule restores a secret into a new protected s
  await assert.rejects(untrusted.restoreSecret('original',capsule),/recovery operation failed/i);
  const wrongRecipient=createWindowsOrgSecretRecovery({store:restored,recipientFingerprint:'b'.repeat(64),signerFingerprint:certs.signerHash});
  await assert.rejects(wrongRecipient.restoreSecret('original',capsule),/recovery operation failed/i);
- execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-File',helper,'remove-recipient',directory,certs.signerThumb,certs.recipientThumb],{stdio:'ignore',env});
+ execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',helper,'remove-recipient',directory,certs.signerThumb,certs.recipientThumb],{stdio:'ignore',env});
  try{await assert.rejects(importer.restoreSecret('original',capsule),/recovery operation failed/i)}
- finally{execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-File',helper,'import-recipient',directory,certs.signerThumb,certs.recipientThumb],{stdio:'ignore',env})}
+ finally{execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',helper,'import-recipient',directory,certs.signerThumb,certs.recipientThumb],{stdio:'ignore',env})}
  await assert.rejects(importer.restoreSecret('different',capsule),/recovery operation failed/i);
  const tampered=Buffer.from(capsule);tampered[tampered.length-10]^=1;await assert.rejects(importer.restoreSecret('original',tampered),/recovery operation failed/i);
  const recoveryCli=fileURLToPath(new URL('../scripts/windows/recover-org-secret.mjs',import.meta.url));

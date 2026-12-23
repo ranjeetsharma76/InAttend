@@ -13,7 +13,7 @@ export function createWindowsOrgSecretStore({directory}){
   if(typeof reference!=='string'||!/^[a-z0-9][a-z0-9-]{0,79}$/.test(reference))return reject(failed());
   const systemRoot=process.env.SystemRoot;if(typeof systemRoot!=='string'||!isAbsolute(systemRoot))return reject(failed());
   const executable=join(systemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
-  const child=spawn(executable,['-NoProfile','-NonInteractive','-File',script,operation,directory,reference],{windowsHide:true,stdio:['pipe','pipe','pipe']});
+  const child=spawn(executable,['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',script,operation,directory,reference],{windowsHide:true,stdio:['pipe','pipe','pipe']});
   const timer=setTimeout(()=>child.kill(),30000);timer.unref();
   const chunks=[];let size=0,bad=false;
   child.stdout.on('data',data=>{size+=data.length;if(size>16384){bad=true;child.kill()}else chunks.push(data)});

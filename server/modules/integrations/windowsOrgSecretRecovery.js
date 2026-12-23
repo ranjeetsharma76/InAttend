@@ -13,7 +13,7 @@ export function createWindowsOrgSecretRecovery({store,recipientFingerprint,signe
  const run=(operation,reference,recipient,input)=>new Promise((resolve,reject)=>{
   if(!/^[a-z0-9][a-z0-9-]{0,79}$/.test(reference||'')||typeof recipient!=='string'||input.length>131072)return reject(failed());
   const root=process.env.SystemRoot;if(!root||!isAbsolute(root))return reject(failed());
-  const child=spawn(join(root,'System32','WindowsPowerShell','v1.0','powershell.exe'),['-NoProfile','-NonInteractive','-File',script,operation,reference,recipient,recipientFingerprint,signerFingerprint],{windowsHide:true,stdio:['pipe','pipe','pipe']});
+  const child=spawn(join(root,'System32','WindowsPowerShell','v1.0','powershell.exe'),['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',script,operation,reference,recipient,recipientFingerprint,signerFingerprint],{windowsHide:true,stdio:['pipe','pipe','pipe']});
   let size=0,bad=false;const chunks=[],timer=setTimeout(()=>child.kill(),30000);timer.unref();
   child.stdout.on('data',x=>{size+=x.length;if(size>131072){bad=true;child.kill()}else chunks.push(x)});child.stderr.resume();child.stdin.on('error',()=>{});child.on('error',()=>reject(failed()));
   child.on('close',code=>{clearTimeout(timer);code===0&&!bad?resolve(Buffer.concat(chunks).toString('utf8')):reject(failed())});child.stdin.end(input);

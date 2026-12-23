@@ -14,7 +14,7 @@ async function verifyProtectedConfig(path){
  if(process.platform!=='win32'||!localPath(path)||!localPath(process.env.SystemRoot))throw fail();
  const executable=join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
  await new Promise((done,reject)=>{
-  const child=spawn(executable,['-NoProfile','-NonInteractive','-File',script,path],{windowsHide:true,stdio:['ignore','pipe','pipe']});
+  const child=spawn(executable,['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',script,path],{windowsHide:true,stdio:['ignore','pipe','pipe']});
   let output='',size=0;const timer=setTimeout(()=>child.kill(),30000);timer.unref();
   child.stdout.on('data',chunk=>{size+=chunk.length;if(size>32)child.kill();else output+=chunk.toString('utf8')});child.stderr.resume();
   child.on('error',()=>reject(fail()));child.on('close',code=>{clearTimeout(timer);code===0&&output==='ok'?done():reject(fail())});
