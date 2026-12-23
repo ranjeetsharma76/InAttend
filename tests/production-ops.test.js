@@ -29,7 +29,7 @@ test('production and demo backup names cannot be crossed',windows,()=>{
 })
 
 test('Windows deployment and recovery scripts parse without executing them',windows,()=>{
-  const paths=['mssql/production-backups','mssql/test-recovery','mssql/configure-retention','mssql/test-agent-backup','windows/monitor','windows/update-service']
+  const paths=['mssql/production-backups','mssql/test-recovery','mssql/configure-retention','mssql/test-agent-backup','windows/monitor','windows/update-service','windows/start-setup']
   for(const path of paths)assert.ok(readFileSync('scripts/'+path+'.ps1','utf8').length)
   const check=ps('-Command',"$ErrorActionPreference='Stop';foreach($f in @("+paths.map(p=>"'scripts/"+p+".ps1'").join(',')+")){[void][scriptblock]::Create((Get-Content $f -Raw))}")
   assert.equal(check.code,0,check.text)

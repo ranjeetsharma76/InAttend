@@ -234,7 +234,7 @@ const isLoopbackReq = req => {
 // the just-written database configuration instead of stale parent credentials.
 export function mssqlSetupRelaunchEnv(source=process.env){
  const env={...source,DB_PROVIDER:'mssql'};
- for(const key of ['DATABASE_URL','INATTEND_BOOTSTRAP_DATABASE_URL','INATTEND_COMPANY_DB_URLS','INATTEND_SINGLE_SQL_IDENTITY','INATTEND_SINGLE_SQL_COMPANIES','INATTEND_SQL_SECRET_REF','INATTEND_SQL_SECRET_DIR_B64','INATTEND_TRUSTED_TENANT_ROUTING'])delete env[key];
+ for(const key of ['DATABASE_URL','INATTEND_BOOTSTRAP_DATABASE_URL','INATTEND_COMPANY_DB_URLS','INATTEND_SINGLE_SQL_IDENTITY','INATTEND_SINGLE_SQL_COMPANIES','INATTEND_SQL_SECRET_REF','INATTEND_SQL_SECRET_DIR_B64','INATTEND_TRUSTED_TENANT_ROUTING','INATTEND_SETUP_KEY'])delete env[key];
  return env;
 }
 
@@ -248,7 +248,7 @@ function describeMssqlProbeError(err, cfg) {
     return `Database "${cfg.database}" does not exist or this login cannot open it. Check "Create database if it does not exist" to create it automatically, or pick an existing database.`;
   }
   if (code === 'ELOGIN' || /login failed/i.test(msg)) {
-    return 'SQL Server rejected the login. Verify the username/password and confirm the login is enabled and unlocked (note: "sa" is disabled on this server).';
+    return 'SQL Server rejected the login. Verify the username and password, and confirm the login is enabled and unlocked.';
   }
   if (code === 'ESOCKET' || code === 'ETIMEOUT' || code === 'EINSTLOOKUP' || /failed to connect/i.test(msg)) {
     return `Cannot reach SQL Server at ${cfg.server}${cfg.instance ? `\\${cfg.instance}` : `:${cfg.port}`}. Verify the host, port, and SQL Server TCP/IP service.`;

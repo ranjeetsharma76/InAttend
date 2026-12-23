@@ -18,9 +18,9 @@ import { buildIdentityNames, buildTrustedRoutingEnvLines } from '../server/setup
 const TOKEN = 'a'.repeat(40);
 
 test('installer relaunch lets its newly written database settings override inherited credentials',()=>{
- const source={DATABASE_URL:'stale',INATTEND_COMPANY_DB_URLS:'stale',INATTEND_SQL_SECRET_REF:'stale',INATTEND_SINGLE_SQL_IDENTITY:'1',PORT:'3000'};
+ const source={DATABASE_URL:'stale',INATTEND_COMPANY_DB_URLS:'stale',INATTEND_SQL_SECRET_REF:'stale',INATTEND_SINGLE_SQL_IDENTITY:'1',INATTEND_SETUP_KEY:TOKEN,PORT:'3000'};
  const env=mssqlSetupRelaunchEnv(source);assert.equal(env.DB_PROVIDER,'mssql');assert.equal(env.PORT,'3000');
- assert.equal(env.DATABASE_URL,undefined);assert.equal(env.INATTEND_COMPANY_DB_URLS,undefined);assert.equal(env.INATTEND_SQL_SECRET_REF,undefined);assert.equal(env.INATTEND_SINGLE_SQL_IDENTITY,undefined);assert.equal(source.DATABASE_URL,'stale');
+ assert.equal(env.DATABASE_URL,undefined);assert.equal(env.INATTEND_COMPANY_DB_URLS,undefined);assert.equal(env.INATTEND_SQL_SECRET_REF,undefined);assert.equal(env.INATTEND_SINGLE_SQL_IDENTITY,undefined);assert.equal(env.INATTEND_SETUP_KEY,undefined);assert.equal(source.DATABASE_URL,'stale');
 });
 
 test('single identity installer requires a new database and an initial administrator before creating anything',async()=>{

@@ -9,7 +9,7 @@ if(!$SkipBuild){
 if(!(Test-Path dist/index.html)){throw 'Missing compiled UI'}
 [IO.Directory]::CreateDirectory((Join-Path $PWD '.data')) | Out-Null
 $dir=New-Item -ItemType Directory -Path (Join-Path '.data' ('release-'+[guid]::NewGuid().ToString('N')))
-$files=@('dist','package.json','package-lock.json','docs/DEPLOY.md','docs/P28.md','docs/P28-STATUTORY.md','scripts/mssql/production-backups.ps1','scripts/start-prod.mjs',
+$files=@('dist','package.json','package-lock.json','docs/DEPLOY.md','docs/PRODUCTION_RELEASE_GUIDE.md','docs/SINGLE_SQL_IDENTITY_MIGRATION.md','docs/SINGLE_SQL_SERVICE_RECOVERY.md','docs/P28.md','docs/P28-STATUTORY.md','scripts/mssql/production-backups.ps1','scripts/start-prod.mjs','scripts/windows/start-setup.ps1',
   'scripts/mssql/install-agent.sql','scripts/mssql/test-recovery.ps1','scripts/mssql/check-local.mjs',
   'scripts/mssql/test-agent-backup.ps1','scripts/windows/health-mail.mjs','docs/P18.md',
   'scripts/verify-mssql-schema-health.mjs','scripts/rest-gateway.mjs',
@@ -31,6 +31,12 @@ foreach($file in $files){
   [IO.Directory]::CreateDirectory((Split-Path $target)) | Out-Null
   Copy-Item -LiteralPath $file -Destination $target -Recurse
 }
+$revision=(& git rev-parse HEAD).Trim()
+if($LASTEXITCODE -ne 0 -or $revision -notmatch '^[a-f0-9]{40}$'){throw 'Unable to identify source revision'}
+$trackedChanges=@(& git status --porcelain --untracked-files=no)
+if($LASTEXITCODE -ne 0){throw 'Unable to inspect source status'}
+$manifest=@{sourceRevision=$revision;trackedChangesPresent=($trackedChanges.Count -gt 0);packagedAtUtc=[DateTime]::UtcNow.ToString('o')} | ConvertTo-Json
+[IO.File]::WriteAllText((Join-Path $dir.FullName 'release-manifest.json'),$manifest,[Text.UTF8Encoding]::new($false))
 $unsafe=Get-ChildItem -LiteralPath $dir.FullName -File -Recurse -Force |
   Where-Object { $_.Name -match '^\.env|\.(bak|trn|pem|cer|crt|pfx|p12|key|db|sqlite|map)$' }
 if($unsafe){throw 'Check release contents before packaging'}

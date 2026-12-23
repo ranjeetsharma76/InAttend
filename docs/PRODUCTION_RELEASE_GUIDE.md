@@ -1,0 +1,49 @@
+# InAttend: first-time SQL Server setup
+
+This guide is for a **new** installation on Windows with one application SQL account. Each person still signs in with their own InAttend account. The application enforces company permissions; the shared SQL account does not provide a database-enforced boundary between companies. No RLS is configured by this setup.
+
+The one-account browser setup is currently marked experimental in the application. The home SQL Server tests cover many workflows, but the kiosk PIN, physical biometric device and recovery on a second computer remain to be tested when those resources are available. Validate the actual target and backup arrangements before relying on it. This is not an upgrade or database-restore procedure; preserve existing installations and backups.
+
+## 1. Prepare the computer
+
+- Install a supported Windows x64 system, Node.js 22.13 or newer with npm, and SQL Server 2022 or 2025. Use a SQL Server edition licensed for your deployment.
+- Enable SQL Server TCP/IP and have the server name, port or named instance, and a **new, dedicated database name** ready. Arrange a temporary SQL setup login with permission to create the database and application login; remove that temporary access according to your administrator's process after setup.
+- Use a trusted SQL Server certificate for production. The wizard can test the connection before making changes.
+- Choose the Windows identity that will run InAttend. Create an existing, access-controlled local directory for its protected SQL credential. The wizard checks whether that directory is writable by other identities. Windows DPAPI ties the credential to the identity used for setup; running as a different identity requires the separately configured and tested recovery process in [SINGLE_SQL_SERVICE_RECOVERY.md](SINGLE_SQL_SERVICE_RECOVERY.md).
+- Reserve local port 3000 and choose a restricted installation folder. The setup wizard listens only on `127.0.0.1`.
+
+## 2. Extract and start setup
+
+1. Verify the ZIP's SHA-256 digest against its accompanying `.sha256` file. Extract it into a new, access-controlled directory on the target computer.
+2. Open Windows PowerShell in the extracted directory under the **same Windows identity** that will run InAttend. Install the locked production dependencies:
+
+   ```powershell
+   npm ci --omit=dev
+   ```
+
+3. Start the wizard, replacing the example with your existing protected local directory:
+
+   ```powershell
+   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\windows\start-setup.ps1 -SecretDirectory 'C:\Protected\InAttendSecrets'
+   ```
+
+4. At the prompt, choose a one-time setup token of 32–256 characters. Input is hidden. Keep the PowerShell window open and open `http://127.0.0.1:3000` in a browser.
+
+The launcher refuses to overwrite an existing setup state or `.env.mssql`. If setup is interrupted or reports an error, inspect the database, SQL login, protected credential directory and setup state before retrying; do not blindly rerun a fresh installation over an existing target.
+
+## 3. Complete the wizard
+
+1. Choose **Microsoft SQL Server** and continue.
+2. Enter the setup token, server, database name and temporary SQL setup credentials. Keep TLS and certificate verification enabled for production. Select **Test connection** and resolve any reported error before continuing.
+3. Enter the first administrator's name, username and strong password. Keep the administrator credentials in your approved password manager.
+4. Enter your organization name, or choose the placeholder if you will complete it after signing in.
+5. Review the database, account model and security settings. Select **Complete & lock setup**. Creating a database and applying migrations can take time.
+6. On **Configuration saved**, select **Start InAttend**. The wizard opens sign-in only after it confirms the restarted server is connected to SQL Server. If it cannot confirm startup, inspect the server and configuration before trying again.
+
+## 4. Finish configuration and operations
+
+Sign in as the new administrator. Configure sites and time zones, departments, employees and reporting managers, shifts, weekly offs, leave types and holidays, then review any optional modules and policies you intend to use. Check the home and team workflows with representative accounts before entering live data.
+
+The wizard saves `.env.mssql` and the protected credential in the directory you supplied. Restrict access to both, retain the application encryption key, and back up the configuration and credential recovery materials separately from the database. Do not distribute temporary setup credentials or the setup token. Establish automatic database backups, off-machine copies, retention, failure alerts and a recovery procedure for the actual installation.
+
+Automatic startup must use the **same Windows identity** as the DPAPI credential unless credential recovery has been configured and tested for the service identity. The older `deploy-service.ps1` uses a different virtual service account and must not be used directly with a wizard-created CurrentUser credential. LAN access requires a separately configured trusted HTTPS endpoint, firewall rules and client connectivity checks; see [DEPLOY.md](DEPLOY.md) for the existing LAN procedure.

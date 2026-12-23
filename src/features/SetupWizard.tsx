@@ -69,7 +69,7 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
   const [sqlPort,setSqlPort]=useState('1433');
   const [sqlInstance,setSqlInstance]=useState('');
   const [sqlDatabase,setSqlDatabase]=useState('inattend_local');
-  const [sqlAuthMode,setSqlAuthMode]=useState<'sql'|'windows'>('windows');
+  const [sqlAuthMode,setSqlAuthMode]=useState<'sql'|'windows'>('sql');
   const [sqlUser,setSqlUser]=useState('');
   const [sqlPassword,setSqlPassword]=useState('');
   const [sqlEncrypt,setSqlEncrypt]=useState(true);
@@ -155,7 +155,7 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
       <li>Click <strong>Generate</strong> on localhost to create a secure one-time token (no manual env restart needed).</li>
       <li>Check <strong>Create database if it does not exist</strong> to enter a brand-new database name (requires <code>CREATE DATABASE</code> permission on SQL Server).</li>
       <li>If using a local self-signed SQL Server certificate, keep <strong>Trust server certificate</strong> checked. Uncheck it in production with a CA-trusted cert.</li>
-      <li>Use <strong>Windows Integrated Auth</strong> or an enabled SQL login.</li>
+      <li>Use an enabled SQL setup login with permissions to create the database and application login.</li>
     </ul></details>;
     if(step===2)return <details className="setup-help"><summary>Administrator account guidance</summary><ul>
       <li>This user receives <code>hr_admin</code>, <code>attendance_admin</code>, and <code>system_admin</code> roles so you can configure the whole system.</li>
@@ -169,8 +169,8 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
       <li>The one-time setup token is locked after setup finishes.</li>
     </ul></details>;
     return <details className="setup-help" open><summary>What happens when you finish?</summary><ul>
-      <li>InAttend configures the database connection and creates the application SQL logins needed by the current setup.</li>
-      <li>Setup generates credentials and stores them in <code>.env.mssql</code>. Keep that file protected and included in your recovery plan.</li>
+      <li>InAttend configures the database connection and provisions the selected application access model.</li>
+      <li>{lifecycle.mssqlIdentityModel==='single'?'The application SQL credential is protected in the configured Windows secret store; the configuration file contains its reference.':'Protect the generated configuration file and its database credentials.'} Keep the configuration and recovery materials in a secure backup.</li>
       <li>Setup then locks the one-time token. Existing databases with users are not overwritten.</li>
     </ul></details>;
   }
@@ -277,22 +277,19 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
 
   async function launchMssqlAndSignIn(){
     setError('');setSwitching(true);
+    let launchError='';
     try{
       await api('/setup/relaunch',{method:'POST'});
-    }catch{
-      setSwitching(false);
-      onComplete();
-      return;
-    }
+    }catch(err){launchError=(err as Error).message}
     for(let i=0;i<25;i++){
       await new Promise(r=>setTimeout(r,800));
       try{
         const st=await api<{setupRequired?:boolean;dbProvider?:string}>('/status');
-        if(st&&st.setupRequired===false){window.location.href='/';return}
+        if(st&&st.setupRequired===false&&st.dbProvider==='mssql'){window.location.href='/';return}
       }catch{}
     }
     setSwitching(false);
-    setError('The server is taking longer than expected to switch to SQL Server. Check the terminal and refresh.');
+    setError(launchError?`Could not confirm the switch to SQL Server: ${launchError}. Check the server and try again.`:'The server is taking longer than expected to switch to SQL Server. Check the server and try again.');
   }
 
   const formRef=useRef<HTMLFormElement>(null);
@@ -308,22 +305,21 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
   }
 
   if(saved){
-    return <main className="install-page"><div className="auth-fields setup-wizard install-complete"><InAttendLogo variant="full-light"/><h1>Ready to sign in</h1>
-      <div className="setup-hero-bar"><strong>Setup Complete</strong><span>Locked &amp; Verified</span></div>
+    return <main className="install-page"><div className="auth-fields setup-wizard install-complete"><InAttendLogo variant="full-light"/><h1>Configuration saved</h1>
+      <div className="setup-hero-bar"><strong>Setup complete</strong><span>One final step</span></div>
       <p className="setup-note success">{saved.note}</p>
       <dl className="setup-summary">
         <div><dt>Database</dt><dd>{saved.databaseName} {saved.createdDatabase?'(newly created)':''}</dd></div>
         <div><dt>Schema version</dt><dd>{saved.schemaVersion??'Not initialized'}</dd></div>
-        <div><dt>RLS policies</dt><dd>{saved.rlsPolicies}</dd></div>
         <div><dt>Administrator</dt><dd>{saved.initialAdminProvisioned?`${displayName} (${username})`:'Existing users preserved'}</dd></div>
         <div><dt>Organization</dt><dd>{saved.organizationProvisioned?(saved.organizationName||companyName):'Skipped / configure after sign-in'}</dd></div>
         {saved.identities&&<div><dt>Database access</dt><dd>Application connections configured</dd></div>}
         <div><dt>Saved config</dt><dd><code>{saved.configPath}</code></dd></div>
       </dl>
       {error&&<div className="alert error" role="alert">{error}</div>}
-      <p className="setup-note">Click <strong>Switch to SQL Server &amp; Sign In</strong> to automatically restart this server on <code>.env.mssql</code> and open Sign In.</p>
+      <p className="setup-note">Select <strong>Start InAttend</strong> to restart the server with the saved configuration. Sign-in opens once the SQL Server connection is confirmed.</p>
       <div className="setup-actions">
-        <button type="button" className="auth-submit" disabled={switching} onClick={launchMssqlAndSignIn}>{switching?'Switching server to SQL Server…':'Switch to SQL Server & Sign In'}</button>
+        <button type="button" className="auth-submit" disabled={switching} onClick={launchMssqlAndSignIn}>{switching?'Starting InAttend…':'Start InAttend'}</button>
       </div>
     </div></main>;
   }
@@ -413,7 +409,7 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
         {probe?.ok&&!probe.willCreateDatabase&&<span className="setup-badge teal">Connected · v{probe.schemaVersion??'none'} · Users: {probe.userCount??'?'}</span>}
       </div>
       {probe?.ok&&probe.willCreateDatabase&&<div className="setup-note warn" role="status">SQL Server {probe.productVersion} reached. Database <strong>{probe.databaseName}</strong> does not exist yet — it will be created and migrated automatically when you click <strong>Complete &amp; lock setup</strong>.</div>}
-      {probe?.ok&&!probe.willCreateDatabase&&<div className="setup-note success" role="status">Verified <strong>{probe.databaseName}</strong> on SQL Server {probe.productVersion} (schema v{probe.schemaVersion??'none'}, RLS: {probe.rlsPolicies}, existing users: {probe.userCount??'unknown'}).</div>}
+      {probe?.ok&&!probe.willCreateDatabase&&<div className="setup-note success" role="status">Verified <strong>{probe.databaseName}</strong> on SQL Server {probe.productVersion} (schema v{probe.schemaVersion??'none'}, existing users: {probe.userCount??'unknown'}).</div>}
     </>}
     {isMssql&&step===2&&<>
       <h1 tabIndex={-1}>First administrator</h1>

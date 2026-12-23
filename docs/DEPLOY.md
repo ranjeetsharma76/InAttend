@@ -1,5 +1,7 @@
 # InAttend SQL application deployment
 
+For the one-account browser setup, start with [PRODUCTION_RELEASE_GUIDE.md](PRODUCTION_RELEASE_GUIDE.md). This document also describes older deployment models and must not be used as the one-account wizard instructions.
+
 For a fresh home PC installation follow [HOME.md](HOME.md). For an existing installation, do not run the fresh database installer.
 
 ## Private HTTPS
