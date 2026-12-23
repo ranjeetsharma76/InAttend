@@ -23,6 +23,7 @@ import {readMssqlStartupState} from './mssql-startup-state.js';
 import {configureOrganizationFlags} from './mssql-organization-flags.js';
 import {singleIdentityCompanyIds} from './mssql-single-identity-config.js';
 import {resolveSingleIdentityConnection} from './mssql-single-identity-secret.js';
+import {serveProductionAssets} from './static-assets.js';
 
 function readCliArg(flag) {
   const idx = process.argv.indexOf(flag);
@@ -178,26 +179,7 @@ rootApp.use((req, res, next) => {
 let vite = null;
 const distDir = resolve('dist');
 if (process.env.NODE_ENV === 'production' && existsSync(resolve(distDir, 'index.html'))) {
-  rootApp.use(
-    '/assets',
-    express.static(resolve(distDir, 'assets'), {
-      maxAge: '1y',
-      immutable: true,
-    })
-  );
-  rootApp.use(
-    express.static(distDir, {
-      setHeaders: (res, filePath) => {
-        if (filePath.endsWith('index.html') || filePath.endsWith('sw.js')) {
-          res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-        }
-      },
-    })
-  );
-  rootApp.get('*', (_req, res) => {
-    res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
-    res.sendFile(resolve(distDir, 'index.html'));
-  });
+  serveProductionAssets(rootApp,distDir);
 } else {
   const { createServer: createViteServer } = await import('vite');
   vite = await createViteServer({

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'inattend-shell-v6';
+const CACHE_NAME = 'inattend-shell-v7';
 const STATIC_ASSETS = ['/manifest.webmanifest', '/favicon.svg', '/icon.svg', '/pwa-192x192.png', '/pwa-512x512.png', '/apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {
@@ -11,7 +11,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('inattend-') && k !== CACHE_NAME).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -50,15 +50,15 @@ self.addEventListener('fetch', (event) => {
   if (!isStaticAsset) return;
 
   event.respondWith(
-    caches.match(request).then((cached) => {
+    caches.open(CACHE_NAME).then((cache) => cache.match(request).then((cached) => {
       if (cached) return cached;
       return fetch(request).then((res) => {
-        if (res.ok && !res.redirected && res.type === 'basic') {
-          const clone = res.clone();
-          caches.open(CACHE_NAME).then((c) => c.put(request, clone)).catch(() => {});
+        const isHtml = (res.headers.get('content-type') || '').toLowerCase().includes('text/html');
+        if (res.ok && !res.redirected && res.type === 'basic' && !isHtml) {
+          return cache.put(request, res.clone()).catch(() => {}).then(() => res);
         }
         return res;
       });
-    })
+    }))
   );
 });
