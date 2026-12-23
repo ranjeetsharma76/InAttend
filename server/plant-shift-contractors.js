@@ -451,21 +451,22 @@ export function registerPlantShiftContractors(app, { db, auth, can, canAtSite, w
         if (item.selfieData && !isSafeImageDataUrl(item.selfieData)) { rejected.push({ clientEventId: item.clientEventId, error: 'Invalid selfie format.' }); continue; }
         if (Number(sites[0].require_selfie) === 1 && !item.selfieData) { rejected.push({ clientEventId: item.clientEventId, error: 'Selfie required by site policy.' }); continue; }
 
-        const dup = await requestScopedDb(db,req.user).query('SELECT id FROM punches WHERE company_id=? AND employee_id=? AND client_event_id=? LIMIT 1', [req.user.company_id, emp.id, item.clientEventId]);
-        if (dup.length) {
-          duplicates.push({ clientEventId: item.clientEventId, id: dup[0].id });
-          continue;
-        }
-        const geo = evaluateKioskGeofence(sites[0], item);
         const punchId = randomUUID();
+        let duplicateId = null;
         await requestScopedDb(db,req.user).transaction(async q => {
+          // Serialize check-and-insert with other kiosk sync transactions in the company.
+          await q('UPDATE companies SET name=name WHERE id=?',[req.user.company_id]);
+          const dup = await q('SELECT id FROM punches WHERE company_id=? AND employee_id=? AND client_event_id=? LIMIT 1', [req.user.company_id, emp.id, item.clientEventId]);
+          if (dup.length) { duplicateId = dup[0].id; return; }
+          const geo = evaluateKioskGeofence(sites[0], item);
           await q(
             "INSERT INTO punches(id,company_id,employee_id,occurred_at,direction,source,work_mode,latitude,longitude,accuracy_m,geofence_status,distance_m,selfie_data,client_event_id,offline_queued,synced_at,created_at) VALUES(?,?,?,?,?,'Kiosk','Site',?,?,?,?,?,?,?,1,?,?)",
             [punchId, req.user.company_id, emp.id, item.occurredAt, item.direction, geo.latitude, geo.longitude, geo.accuracyM, geo.geofenceStatus, geo.distanceM, item.selfieData || null, item.clientEventId, nowIso, nowIso]
           );
           await audit(q, req.user, 'kiosk.offline_punch_synced', `${emp.employee_number}:${item.direction}`);
         });
-        synced.push({ clientEventId: item.clientEventId, id: punchId, employeeName: emp.display_name });
+        if (duplicateId) duplicates.push({ clientEventId: item.clientEventId, id: duplicateId });
+        else synced.push({ clientEventId: item.clientEventId, id: punchId, employeeName: emp.display_name });
       } catch (err) {
         rejected.push({ clientEventId: item.clientEventId, error: String(err?.message || 'Failed to sync punch').slice(0, 140) });
       }

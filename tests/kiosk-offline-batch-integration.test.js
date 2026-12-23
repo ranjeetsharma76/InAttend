@@ -1,0 +1,42 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import ts from 'typescript';
+import {openDatabase} from '../server/database.js';
+import {createApp} from '../server/app.js';
+
+const source=await readFile(new URL('../src/lib/offlineQueueSync.ts',import.meta.url),'utf8');
+const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
+const {syncQueueBatches}=await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
+
+test('offline kiosk batches use the real endpoint, retain rejected punches and deduplicate retries',async t=>{
+ const db=await openDatabase({sqlitePath:':memory:'});
+ const server=createApp(db,{setupKey:'kiosk-batch-fixture-key-123456789'}).listen(0,'127.0.0.1');
+ await new Promise(resolve=>server.once('listening',resolve));
+ t.after(async()=>{await new Promise(resolve=>server.close(resolve));await db.close()});
+ const base=`http://127.0.0.1:${server.address().port}`,password='Fixture-Password-2026!';
+ const req=(path,method='GET',body,cookie='')=>fetch(base+path,{method,headers:{origin:base,...(body?{'content-type':'application/json'}:{}),...(cookie?{cookie}:{})},...(body?{body:JSON.stringify(body)}:{})});
+ assert.equal((await req('/api/setup','POST',{setupKey:'kiosk-batch-fixture-key-123456789',companyName:'Kiosk Fixture',username:'admin',displayName:'Admin',password})).status,201);
+ const login=async username=>(await req('/api/login','POST',{username,password})).headers.get('set-cookie').split(';')[0];
+ const admin=await login('admin');
+ const made=await req('/api/employees','POST',{employeeNumber:'FIX-001',displayName:'Demo Employee',email:'demo@example.test'},admin);assert.equal(made.status,201);const employee=await made.json();
+ assert.equal((await req('/api/employee-accounts','POST',{employeeId:employee.id,username:'demo',password,role:'employee'},admin)).status,201);
+ const employeeCookie=await login('demo');
+ assert.equal((await req('/api/self/kiosk-pin','POST',{pin:'4826'},employeeCookie)).status,200);
+ const sites=await (await req('/api/org/sites','GET',undefined,admin)).json();const siteId=sites[0].id;
+ let queue=Array.from({length:50},(_,index)=>({clientEventId:randomUUID(),siteId,employeeNumber:'FIX-001',pin:index===0?'0000':'4826',direction:index%2?'OUT':'IN',occurredAt:new Date(Date.now()-index*1000).toISOString()}));
+ const snapshot=[...queue],sizes=[];
+ const send=async batch=>{sizes.push(batch.length);const r=await req('/api/kiosk/punch/sync','POST',{punches:batch},admin);assert.equal(r.status,200,await r.clone().text());return r.json()};
+ const result=await syncQueueBatches(snapshot,send,ids=>{queue=queue.filter(item=>!ids.has(item.clientEventId))});
+ assert.deepEqual(sizes,[30,20]);assert.equal(result.syncedCount,49);assert.equal(result.rejectedCount,1);
+ assert.deepEqual(queue.map(item=>item.clientEventId),[snapshot[0].clientEventId]);
+ const replay=await send([snapshot[1]]);assert.equal(replay.duplicateCount,1);
+ assert.equal((await db.query('SELECT COUNT(*) AS n FROM punches WHERE employee_id=?',[employee.id]))[0].n,49);
+ const racing={...snapshot[1],clientEventId:randomUUID()};
+ const simultaneous=await Promise.all(Array.from({length:6},()=>send([racing])));
+ const matches=await db.query('SELECT id FROM punches WHERE employee_id=? AND client_event_id=?',[employee.id,racing.clientEventId]);
+ assert.equal(matches.length,1,'Concurrent retries must not create duplicate kiosk punches');
+ assert.equal(simultaneous.reduce((n,item)=>n+item.syncedCount,0),1);
+ assert.equal(simultaneous.reduce((n,item)=>n+item.duplicateCount,0),5);
+});
