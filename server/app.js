@@ -467,7 +467,7 @@ export function createApp(db,{setupKey='',allowedOrigins=process.env.NODE_ENV===
     const badges={approvals:0,teamLeave:0,hrLeave:0,devices:0,kiosks:0,payroll:0,helpdesk:0,expenses:0,offboarding:0,policies:0,hrPolicies:0,overtime:0};
     const tasks=[];
 
-    const empRows=await requestScopedDb(db,req.user).query('SELECT employee_id FROM employee_accounts WHERE user_id=? AND company_id=?',[req.user.id,c]);
+    const empRows=await requestScopedDb(db,req.user).query("SELECT a.employee_id FROM employee_accounts a JOIN employees e ON e.id=a.employee_id AND e.company_id=a.company_id WHERE a.user_id=? AND a.company_id=? AND e.status='Active'",[req.user.id,c]);
     const myEmpId=empRows[0]?.employee_id||null;
 
     if(myEmpId&&docsOn){
@@ -497,10 +497,10 @@ export function createApp(db,{setupKey='',allowedOrigins=process.env.NODE_ENV===
     }
 
     if(myEmpId&&roles.has('manager'))tasks.push(db.scopedTransaction(req.user,async q=>{
-      const linked=await q('SELECT employee_id FROM employee_accounts WHERE user_id=? AND company_id=?',[req.user.id,c]);
-      if(!linked.length)throw Object.assign(new Error('Manager account is no longer linked to an employee.'),{status:403});
-      const summary=await managerApprovals(q,req.user,modState,linked[0].employee_id);
-      if(req.query.includeApprovalItems==='true')summary.items=await managerApprovalItems(q,req.user,modState,linked[0].employee_id);
+      const linked=await q("SELECT a.employee_id FROM employee_accounts a JOIN employees e ON e.id=a.employee_id AND e.company_id=a.company_id WHERE a.user_id=? AND a.company_id=? AND e.status='Active'",[req.user.id,c]);
+      const employeeId=linked[0]?.employee_id||null;
+      const summary=await managerApprovals(q,req.user,modState,employeeId);
+      if(req.query.includeApprovalItems==='true')summary.items=await managerApprovalItems(q,req.user,modState,employeeId);
       return summary;
     }).then(async summary=>{
       managerSummary=summary;badges.approvals=summary.totalPending;badges.teamLeave=summary.allAssigned.leave;
