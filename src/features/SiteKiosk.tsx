@@ -1,5 +1,5 @@
 import {Building2,Camera,Clock3,Delete,KeyRound,LogIn,LogOut,MapPin,QrCode,RefreshCw,ShieldCheck,Users,WifiOff} from 'lucide-react';
-import {useCallback,useEffect,useState} from 'react';
+import {useCallback,useEffect,useRef,useState} from 'react';
 import {api} from '../api';
 import {SelfieCaptureModal} from '../components/SelfieCaptureModal';
 import {haversineMeters,SiteGeofenceCard,type GeoCoords} from '../components/SiteGeofenceCard';
@@ -10,7 +10,9 @@ import {useApp} from '../lib/context';
 import {go} from '../lib/router';
 import {dateTime} from '../lib/time';
 import {geolocationErrorMessage} from '../lib/geolocation';
-import {writeOfflinePunchQueue} from '../lib/offlineQueueStorage';
+import {readOfflinePunchQueue,writeOfflinePunchQueue} from '../lib/offlineQueueStorage';
+import {syncQueueBatches} from '../lib/offlineQueueSync';
+import {assignLegacyKioskQueue,kioskQueueKey,LEGACY_KIOSK_QUEUE_KEY} from '../lib/kioskQueue';
 
 type KioskSite={id:string;code:string;name:string;time_zone:string;latitude:number|null;longitude:number|null;geofence_radius_m:number|null;require_geofence:number;require_selfie?:number};
 type KioskPunch={id:string;occurred_at:string;direction:string;source:string;employee_number:string;display_name:string;has_selfie?:number};
@@ -18,19 +20,13 @@ type KioskTerminal={id:string;siteId:string;siteName:string;siteCode:string;term
 type KioskOverview={sites:KioskSite[];recent:KioskPunch[];enrolledEmployees:number;terminals?:KioskTerminal[]};
 type QueuedKioskPunch={clientId:string;siteId:string;siteName:string;employeeNumber:string;pin:string;direction:'IN'|'OUT';occurredAt:string;selfieData?:string;latitude?:number;longitude?:number;accuracyM?:number};
 
-const KIOSK_QUEUE_KEY='inattend.kiosk.offline.v1';
-function loadKioskQueue():QueuedKioskPunch[]{
-  try{
-    const raw=sessionStorage.getItem(KIOSK_QUEUE_KEY);
-    if(!raw)return [];
-    const parsed=JSON.parse(raw);
-    return Array.isArray(parsed)?parsed:[];
-  }catch{return []}
+function loadKioskQueue(key:string):QueuedKioskPunch[]{
+  return readOfflinePunchQueue<QueuedKioskPunch>(sessionStorage,key);
 }
-function saveKioskQueue(items:QueuedKioskPunch[]){
+function saveKioskQueue(key:string,items:QueuedKioskPunch[]){
   try{
-    if(!items.length)sessionStorage.removeItem(KIOSK_QUEUE_KEY);
-    else writeOfflinePunchQueue(sessionStorage,KIOSK_QUEUE_KEY,items);
+    if(!items.length)sessionStorage.removeItem(key);
+    else writeOfflinePunchQueue(sessionStorage,key,items);
   }catch(error){
     throw error instanceof Error?error:new Error('Could not update the offline kiosk queue on this device.');
   }
@@ -38,6 +34,7 @@ function saveKioskQueue(items:QueuedKioskPunch[]){
 
 export function SiteKioskPage(){
   const app=useApp();
+  const kioskKey=kioskQueueKey(app.userId,app.companyId);
   const data=useData(()=>api<KioskOverview>('/kiosk/overview'),[]);
   const [siteId,setSiteId]=useState('');
   const [empCode,setEmpCode]=useState('');
@@ -51,8 +48,14 @@ export function SiteKioskPage(){
   const [previewBusy,setPreviewBusy]=useState(false);
   const [now,setNow]=useState(()=>new Date());
   const [online,setOnline]=useState(()=>typeof navigator==='undefined'?true:navigator.onLine);
-  const [queue,setQueue]=useState<QueuedKioskPunch[]>(loadKioskQueue);
+  const [initialQueue]=useState(()=>{try{return {items:loadKioskQueue(kioskKey),legacy:loadKioskQueue(LEGACY_KIOSK_QUEUE_KEY).length,error:''}}catch(error){return {items:[] as QueuedKioskPunch[],legacy:0,error:(error as Error).message}}});
+  const [queue,setQueue]=useState<QueuedKioskPunch[]>(initialQueue.items);
+  const [queueError,setQueueError]=useState(initialQueue.error);
+  const [legacyCount,setLegacyCount]=useState(initialQueue.legacy);
   const [syncing,setSyncing]=useState(false);
+  const syncingRef=useRef(false);
+  const mountedRef=useRef(true);
+  useEffect(()=>{mountedRef.current=true;return()=>{mountedRef.current=false}},[]);
   const [validateGeofence,setValidateGeofence]=useState(true);
   const [terminalCoords,setTerminalCoords]=useState<GeoCoords|null>(null);
   const [locating,setLocating]=useState(false);
@@ -114,25 +117,31 @@ export function SiteKioskPage(){
   const selfieRequired=Boolean(activeSite&&Number(activeSite.require_selfie)===1);
 
   const syncQueue=useCallback(async(manual=false)=>{
-    const pending=loadKioskQueue();
-    if(!pending.length||!navigator.onLine)return;
+    let pending:QueuedKioskPunch[];
+    try{pending=loadKioskQueue(kioskKey);setQueueError('')}catch(error){setQueueError((error as Error).message);return}
+    if(!pending.length||!navigator.onLine||syncingRef.current)return;
+    syncingRef.current=true;
     setSyncing(true);
     try{
-      const resp=await api<{syncedCount:number;duplicateCount:number;rejectedCount:number;rejected:{clientEventId:string;error:string}[]}>('/kiosk/punch/sync',{
+      const resp=await syncQueueBatches(pending.map(p=>({...p,clientEventId:p.clientId})),batch=>{
+        if(!mountedRef.current)throw new Error('Kiosk session changed during sync.');
+        return api('/kiosk/punch/sync',{
         method:'POST',
+        headers:{'X-Company-Id':app.companyId},
         body:JSON.stringify({
-          punches:pending.map(p=>({
+          punches:batch.map(p=>({
             clientEventId:p.clientId,siteId:p.siteId,employeeNumber:p.employeeNumber,
             pin:p.pin,direction:p.direction,occurredAt:p.occurredAt,
             ...(p.latitude!=null&&p.longitude!=null?{latitude:p.latitude,longitude:p.longitude,...(p.accuracyM!=null?{accuracyM:p.accuracyM}:{})}:{}),
             ...(p.selfieData?{selfieData:p.selfieData}:{})
           }))
         })
+      })},doneIds=>{
+        if(!mountedRef.current)throw new Error('Kiosk session changed during sync.');
+        const remaining=loadKioskQueue(kioskKey).filter(p=>!doneIds.has(p.clientId));
+        saveKioskQueue(kioskKey,remaining);
+        setQueue(remaining);
       });
-      const failedIds=new Set((resp.rejected||[]).map(r=>r.clientEventId));
-      const remaining=pending.filter(p=>failedIds.has(p.clientId));
-      saveKioskQueue(remaining);
-      setQueue(remaining);
       if(resp.syncedCount>0){
         notifyToast(`Synced ${resp.syncedCount} offline kiosk punch(es).`,'ok');
         await data.reload();
@@ -144,18 +153,19 @@ export function SiteKioskPage(){
         notifyToast('All queued kiosk punches are up to date.','info');
       }
     }catch(e){
-      if(manual)setErr((e as Error).message);
+      setErr(`Offline kiosk sync failed: ${(e as Error).message}`);
     }finally{
+      syncingRef.current=false;
       setSyncing(false);
     }
-  },[data]);
+  },[data.reload,kioskKey,app.companyId]);
 
   useEffect(()=>{
     const onOnline=()=>{setOnline(true);void syncQueue(false);};
     const onOffline=()=>setOnline(false);
     window.addEventListener('online',onOnline);
     window.addEventListener('offline',onOffline);
-    if(navigator.onLine&&loadKioskQueue().length)void syncQueue(false);
+    if(navigator.onLine)void syncQueue(false);
     return()=>{
       window.removeEventListener('online',onOnline);
       window.removeEventListener('offline',onOffline);
@@ -174,8 +184,8 @@ export function SiteKioskPage(){
       ...(coords?{latitude:coords.latitude,longitude:coords.longitude,...(coords.accuracyM!=null?{accuracyM:coords.accuracyM}:{})}:{}),
       ...(finalSelfie?{selfieData:finalSelfie}:{})
     };
-    const next=[...loadKioskQueue(),item];
-    try{saveKioskQueue(next)}catch(error){
+    let next:QueuedKioskPunch[];
+    try{next=[...loadKioskQueue(kioskKey),item];saveKioskQueue(kioskKey,next);setQueueError('')}catch(error){
       setErr((error as Error).message||'Could not save the offline kiosk punch on this device.');
       return;
     }
@@ -359,10 +369,12 @@ export function SiteKioskPage(){
               <button type="button" className="button sm primary" disabled={syncing} onClick={()=>void syncQueue(true)}>
                 <RefreshCw size={13}/>{syncing?'Syncing…':'Sync now'}
               </button>
-              <button type="button" className="button sm" disabled={syncing} onClick={()=>{saveKioskQueue([]);setQueue([]);}}>Clear</button>
+              <button type="button" className="button sm" disabled={syncing} onClick={()=>{if(!window.confirm(`Discard ${queue.length} unsynced kiosk punch${queue.length===1?'':'es'}?`))return;try{saveKioskQueue(kioskKey,[]);setQueue([])}catch(error){setErr((error as Error).message)}}}>Clear</button>
             </div>}
           </div>}
 
+          {legacyCount>0&&<div className="alert warn" role="alert">{legacyCount} older kiosk punch{legacyCount===1?' has':'es have'} no operator or company recorded. Select the correct company before assigning them. <button type="button" className="button sm" onClick={()=>{if(!window.confirm(`Assign these older kiosk punches to ${app.companyName} and your operator account? Only continue if they belong here.`))return;try{setQueue(assignLegacyKioskQueue<QueuedKioskPunch>(sessionStorage,kioskKey));setLegacyCount(0);setQueueError('')}catch(error){setQueueError((error as Error).message)}}}>Assign to {app.companyName}</button></div>}
+          {queueError&&<div className="alert error" role="alert">{queueError}</div>}
           {err&&<div className="alert error" role="alert">{err}</div>}
           {ok&&<div className="alert kiosk-success-banner" role="status">
             <svg className="punch-check-svg is-inline" viewBox="0 0 36 36" width="22" height="22" aria-hidden="true">

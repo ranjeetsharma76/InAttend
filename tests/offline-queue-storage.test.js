@@ -5,7 +5,7 @@ import ts from 'typescript';
 
 const source=await readFile(new URL('../src/lib/offlineQueueStorage.ts',import.meta.url),'utf8');
 const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
-const {writeOfflinePunchQueue,pendingPunchDirection}=await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
+const {readOfflinePunchQueue,writeOfflinePunchQueue,pendingPunchDirection}=await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
 
 test('offline queue preserves punches and selfie evidence when full or storage fails',()=>{
  const values=new Map();
@@ -20,6 +20,15 @@ test('offline queue preserves punches and selfie evidence when full or storage f
  assert.throws(()=>writeOfflinePunchQueue(fullStorage,'user-a',punches),/could not save/i);
  assert.equal(values.get('user-a'),original);
  assert.throws(()=>writeOfflinePunchQueue(storage,'',[]),/sign in/i);
+});
+
+test('unreadable or malformed queue storage is not treated as empty',()=>{
+ const values=new Map([['queue','{broken json']]);
+ const storage={getItem:key=>values.get(key)??null};
+ assert.throws(()=>readOfflinePunchQueue(storage,'queue'),/could not read offline punches/i);
+ assert.equal(values.get('queue'),'{broken json');
+ assert.deepEqual(readOfflinePunchQueue(storage,'missing'),[]);
+ assert.throws(()=>readOfflinePunchQueue({getItem:()=>{throw new Error('blocked')}},'queue'),/could not read offline punches/i);
 });
 
 test('the newest unsynced punch determines the pending state',()=>{

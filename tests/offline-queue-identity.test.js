@@ -67,3 +67,32 @@ test('queued punches remain isolated by company, including in-flight sync and ol
  queue.clearOfflineQueueForUser('employee');
  assert.equal(queue.getAllOfflinePunchCount('employee'),0);
 });
+
+test('unreadable existing punches are never overwritten or treated as synced',async()=>{
+ const values=new Map();let writes=0,requests=0;
+ globalThis.localStorage={get length(){return values.size},key:index=>[...values.keys()][index]??null,getItem:key=>values.get(key)??null,setItem:(key,value)=>{writes++;values.set(key,value)},removeItem:key=>values.delete(key)};
+ globalThis.window=new EventTarget();
+ queue.setOfflineQueueUser('unreadable','company-a');
+ const key='inattend.offline.punches.v3.unreadable:company-a';
+ values.set(key,'{incomplete');
+ globalThis.offlineTestApi=async()=>{requests++;throw new Error('unexpected request')};
+ assert.throws(()=>queue.enqueueOfflinePunch({direction:'IN',workMode:'Duty'}),/could not read offline punches/i);
+ assert.throws(()=>queue.clearOfflinePunch('anything'),/could not read offline punches/i);
+ await assert.rejects(queue.syncOfflinePunches(),/could not read offline punches/i);
+ assert.equal(requests,0);assert.equal(writes,0);assert.equal(values.get(key),'{incomplete');
+});
+
+test('a read failure after server acceptance preserves the queue for an idempotent retry',async()=>{
+ const values=new Map();let failRead=false;
+ globalThis.localStorage={get length(){return values.size},key:index=>[...values.keys()][index]??null,getItem:key=>{if(failRead)throw new Error('temporarily unavailable');return values.get(key)??null},setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)};
+ globalThis.window=new EventTarget();
+ queue.setOfflineQueueUser('retry','company-a');
+ const punch=queue.enqueueOfflinePunch({direction:'IN',workMode:'Duty'});
+ globalThis.offlineTestApi=async()=>{failRead=true;return {syncedCount:1,duplicateCount:0,rejectedCount:0,synced:[{clientEventId:punch.clientEventId,id:'saved'}],duplicates:[],rejected:[]}};
+ await assert.rejects(queue.syncOfflinePunches(),/could not read offline punches/i);
+ failRead=false;
+ assert.deepEqual(queue.getOfflinePunches().map(item=>item.clientEventId),[punch.clientEventId]);
+ globalThis.offlineTestApi=async()=>({syncedCount:0,duplicateCount:1,rejectedCount:0,synced:[],duplicates:[{clientEventId:punch.clientEventId,id:'saved'}],rejected:[]});
+ const retry=await queue.syncOfflinePunches();
+ assert.equal(retry.duplicateCount,1);assert.deepEqual(queue.getOfflinePunches(),[]);
+});

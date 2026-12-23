@@ -10,6 +10,7 @@ import {notifyToast,ToastViewport} from './components/Toast';
 import {PageLoader} from './components/ui';
 import {Auth} from './features/Auth';
 import {clearOfflineQueueForUser,getAllOfflinePunchCount,setOfflineQueueUser} from './lib/offlineQueue';
+import {clearKioskQueues,kioskQueueCount} from './lib/kioskQueue';
 import {builtInDefaults,usePreferences,type GlobalPrefs} from './lib/prefs';
 import {go,useRoute} from './lib/router';
 import {defaultWorkspace,isModuleEnabled,workspacesFor,type Identity} from './lib/workspaces';
@@ -226,12 +227,13 @@ function App(){
  async function logout(){
   const uid=identity?.user?.id;
   let queued=0;
-  try{queued=getAllOfflinePunchCount(uid||'')}catch{
+  try{queued=getAllOfflinePunchCount(uid||'')+kioskQueueCount(sessionStorage,uid||'')}catch{
    if(!window.confirm('The offline punch queue could not be checked. Signing out may discard unsynced punches. Sign out anyway?'))return;
   }
   if(queued&&!window.confirm(`This device has ${queued} unsynced punch${queued===1?'':'es'} across your companies. Signing out will delete them. Cancel and sync them first, or select OK to discard them and sign out.`))return;
   try{await api('/logout',{method:'POST'})}catch{}finally{
    clearOfflineQueueForUser(uid);
+   try{clearKioskQueues(sessionStorage,uid||'')}catch{}
    try{
     for(let i=sessionStorage.length-1;i>=0;i--){
      const k=sessionStorage.key(i);
@@ -285,6 +287,7 @@ function App(){
   can:(perm:string)=>identity.user.permissions.includes(perm),
   moduleOn:(m:keyof ModuleFlags)=>isModuleEnabled(identity.features,m),
   roles:identity.user.roles,
+  userId:identity.user.id,
   companyId:identity.company.id,
   companyName:identity.company.name,
   companyBranding:identity.company.branding,

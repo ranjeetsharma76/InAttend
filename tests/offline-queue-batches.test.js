@@ -32,3 +32,12 @@ test('later batch failure preserves unconfirmed punches and earlier progress',as
  },ids=>{queue=queue.filter(item=>!ids.has(item.clientEventId))}),/network unavailable/);
  assert.deepEqual(queue.map(x=>x.clientEventId),['30','31','32','33','34']);
 });
+
+test('a punch queued while a batch is in flight survives batch cleanup',async()=>{
+ let queue=[{clientEventId:'old'}];
+ await syncQueueBatches([...queue],async batch=>{
+  queue.push({clientEventId:'new'});
+  return {syncedCount:1,duplicateCount:0,rejectedCount:0,synced:batch.map(item=>({...item,id:'1'})),duplicates:[],rejected:[]};
+ },ids=>{queue=queue.filter(item=>!ids.has(item.clientEventId))});
+ assert.deepEqual(queue.map(item=>item.clientEventId),['new']);
+});

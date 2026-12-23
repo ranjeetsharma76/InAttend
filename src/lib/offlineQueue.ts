@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react';
 import {api} from '../api';
-import {writeOfflinePunchQueue} from './offlineQueueStorage';
+import {readOfflinePunchQueue,writeOfflinePunchQueue} from './offlineQueueStorage';
 import {syncQueueBatches} from './offlineQueueSync';
 
 export type OfflinePunchItem={
@@ -75,11 +75,7 @@ export function clearOfflineQueueForUser(userId?:string){
 }
 
 function readStoredQueue(key:string):OfflinePunchItem[]{
-  const raw=localStorage.getItem(key);
-  if(!raw)return [];
-  const parsed=JSON.parse(raw);
-  if(!Array.isArray(parsed))throw new Error('Offline punch storage could not be read.');
-  return parsed;
+  return readOfflinePunchQueue<OfflinePunchItem>(localStorage,key);
 }
 
 export function getLegacyOfflinePunches():OfflinePunchItem[]{
@@ -110,13 +106,13 @@ export function assignLegacyOfflinePunchesToCurrentCompany(){
 }
 
 export function getOfflinePunches():OfflinePunchItem[]{
+  try{return readCurrentOfflinePunches()}catch{return []}
+}
+
+function readCurrentOfflinePunches():OfflinePunchItem[]{
   const key=currentStorageKey();
   if(!key)return [];
-  try{
-    return readStoredQueue(key);
-  }catch{
-    return [];
-  }
+  return readStoredQueue(key);
 }
 
 function saveOfflinePunches(items:OfflinePunchItem[]){
@@ -137,19 +133,19 @@ export function enqueueOfflinePunch(input:Omit<OfflinePunchItem,'clientEventId'|
     selfieData:input.selfieData??null,
     locationNote:input.locationNote??null,
   };
-  const next=[...getOfflinePunches(),item];
+  const next=[...readCurrentOfflinePunches(),item];
   saveOfflinePunches(next);
   return item;
 }
 
 export function clearOfflinePunch(clientEventId:string){
-  saveOfflinePunches(getOfflinePunches().filter(p=>p.clientEventId!==clientEventId));
+  saveOfflinePunches(readCurrentOfflinePunches().filter(p=>p.clientEventId!==clientEventId));
 }
 
 export async function syncOfflinePunches():Promise<SyncResult>{
   const generation=userGeneration;
   if(inFlight?.generation===generation)return inFlight.promise;
-  const items=getOfflinePunches();
+  const items=readCurrentOfflinePunches();
   if(!items.length){
     return {syncedCount:0,duplicateCount:0,rejectedCount:0,synced:[],duplicates:[],rejected:[]};
   }
@@ -161,27 +157,33 @@ export async function syncOfflinePunches():Promise<SyncResult>{
     return res;
   },doneIds=>{
     ensureSameUser();
-    saveOfflinePunches(getOfflinePunches().filter(p=>!doneIds.has(p.clientEventId)));
+    saveOfflinePunches(readCurrentOfflinePunches().filter(p=>!doneIds.has(p.clientEventId)));
     window.dispatchEvent(new CustomEvent(SYNC_EVENT_NAME));
   });
   inFlight={generation,promise};
   try{return await promise}finally{if(inFlight?.promise===promise)inFlight=null}
 }
 
+function queueView(){
+  try{return {items:readCurrentOfflinePunches(),legacyItems:activeUserId?readStoredQueue(`${OLD_USER_PREFIX}${activeUserId}`):[],storageError:''}}
+  catch(error){return {items:[] as OfflinePunchItem[],legacyItems:[] as OfflinePunchItem[],storageError:(error as Error).message}}
+}
+
 export function useOfflinePunchQueue(){
-  const [items,setItems]=useState<OfflinePunchItem[]>(()=>getOfflinePunches());
-  const [legacyItems,setLegacyItems]=useState<OfflinePunchItem[]>(()=>getLegacyOfflinePunches());
+  const [view,setView]=useState(queueView);
+  const {items,legacyItems,storageError}=view;
   const [online,setOnline]=useState(()=>typeof navigator==='undefined'?true:navigator.onLine);
   const [syncing,setSyncing]=useState(false);
   const [lastSyncMsg,setLastSyncMsg]=useState('');
   const [syncRevision,setSyncRevision]=useState(0);
 
   useEffect(()=>{
-    const reload=()=>{setItems(getOfflinePunches());setLegacyItems(getLegacyOfflinePunches())};
+    const reload=()=>setView(queueView());
     const onSynced=()=>setSyncRevision(value=>value+1);
     const onOnline=async()=>{
       setOnline(true);
-      if(getOfflinePunches().length){
+      try{
+       if(readCurrentOfflinePunches().length){
         setSyncing(true);
         try{
           const res=await syncOfflinePunches();
@@ -191,7 +193,8 @@ export function useOfflinePunchQueue(){
           if(res.rejectedCount)parts.push(`${res.rejectedCount} rejected; review the queue`);
           if(parts.length)setLastSyncMsg(`Automatic offline sync: ${parts.join(', ')}.`);
         }catch{setLastSyncMsg('Automatic offline sync failed. Unsynced punches remain on this device; try Sync now.')}finally{setSyncing(false)}
-      }
+       }
+      }catch{reload()}
     };
     const onUser=()=>{if(activeUserId&&activeCompanyId&&(typeof navigator==='undefined'||navigator.onLine))void onOnline()};
     const onOffline=()=>setOnline(false);
@@ -228,5 +231,5 @@ export function useOfflinePunchQueue(){
     }
   }
 
-  return {items,legacyItems,online,syncing,lastSyncMsg,syncNow,syncRevision};
+  return {items,legacyItems,storageError,online,syncing,lastSyncMsg,syncNow,syncRevision};
 }

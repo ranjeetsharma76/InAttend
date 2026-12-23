@@ -82,7 +82,7 @@ export function PWAInstallButton(){
 }
 
 export function OfflineIndicator(){
-  const {items,legacyItems,online,syncing,lastSyncMsg,syncNow}=useOfflinePunchQueue();
+  const {items,legacyItems,storageError,online,syncing,lastSyncMsg,syncNow}=useOfflinePunchQueue();
   const {companyName}=useApp();
   const [syncErr,setSyncErr]=useState('');
 
@@ -101,9 +101,10 @@ export function OfflineIndicator(){
     catch(e){setSyncErr((e as Error).message)}
   }
 
-  if(online&&!items.length&&!legacyItems.length&&!lastSyncMsg&&!syncErr)return null;
+  if(online&&!items.length&&!legacyItems.length&&!storageError&&!lastSyncMsg&&!syncErr)return null;
 
   return <div style={{margin:'0 0 12px',display:'grid',gap:6}}>
+    {storageError&&<div className="alert error" role="alert" style={{margin:0}}>{storageError}</div>}
     {legacyItems.length>0&&<div className="alert warn" role="alert" style={{margin:0}}>
       <span>{legacyItems.length} older offline punch{legacyItems.length===1?' has':'es have'} no company recorded and cannot sync until assigned to the correct company. Select that company before continuing. </span>
       <button type="button" className="button sm" onClick={assignLegacy}>Assign to {companyName}</button>

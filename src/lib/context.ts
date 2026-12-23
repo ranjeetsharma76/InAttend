@@ -46,11 +46,12 @@ export const DEFAULT_MODULE_FLAGS:ModuleFlags={
   assets:false,
 };
 export type Features={leave:boolean;payrollMode:string;setupMode:'simple'|'advanced';modules?:Partial<ModuleFlags>;canonical?:Record<string,{active:boolean;mode?:string}>};
-export type AppCtx={can:(p:string)=>boolean;moduleOn:(m:keyof ModuleFlags)=>boolean;roles:string[];companyId:string;companyName:string;companyBranding?:CompanyBranding;pageSize:number;workspace:string;features:Features;reloadIdentity:()=>void};
+export type AppCtx={can:(p:string)=>boolean;moduleOn:(m:keyof ModuleFlags)=>boolean;roles:string[];userId:string;companyId:string;companyName:string;companyBranding?:CompanyBranding;pageSize:number;workspace:string;features:Features;reloadIdentity:()=>void};
 export const Ctx=createContext<AppCtx>({
   can:()=>false,
   moduleOn:()=>true,
   roles:[],
+  userId:'',
   companyId:'',
   companyName:'',
   companyBranding:undefined,
