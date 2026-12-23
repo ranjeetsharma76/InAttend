@@ -741,6 +741,8 @@ export function registerRegularization(app,{db,auth,wrap,audit}){
     const id=randomUUID();
     await db.scopedTransaction(req.user,async q=>{
       const employee=await linked(q,req.user);
+      // Serialize overlap checks with other submissions and decisions for this company.
+      await q('UPDATE companies SET name=name WHERE id=?',[req.user.company_id]);
       const mgr=await q('SELECT manager_employee_id FROM reporting_lines WHERE company_id=? AND employee_id=?',[req.user.company_id,employee]);
       if(!mgr.length)throw fail('No reporting manager is assigned.',400);
       const overlap=await q("SELECT id FROM work_mode_requests WHERE company_id=? AND employee_id=? AND status IN ('Pending','Approved') AND start_date<=? AND end_date>=?",[req.user.company_id,employee,d.endDate,d.startDate]);
@@ -754,6 +756,7 @@ export function registerRegularization(app,{db,auth,wrap,audit}){
     const id=z.string().uuid().parse(req.params.id);
     await db.scopedTransaction(req.user,async q=>{
       const employee=await linked(q,req.user);
+      await q('UPDATE companies SET name=name WHERE id=?',[req.user.company_id]);
       const rows=await q('SELECT id,status,start_date FROM work_mode_requests WHERE id=? AND company_id=? AND employee_id=?',[id,req.user.company_id,employee]);
       if(!rows.length)throw fail('Request not found.',404);
       const r=rows[0];
