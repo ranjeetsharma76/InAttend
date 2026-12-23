@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
-import {readFileSync} from 'node:fs'
+import {readFileSync,mkdtempSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
 
 const windows={skip:process.platform!=='win32'}
 function ps(...args){
@@ -29,8 +31,18 @@ test('production and demo backup names cannot be crossed',windows,()=>{
 })
 
 test('Windows deployment and recovery scripts parse without executing them',windows,()=>{
-  const paths=['mssql/production-backups','mssql/test-recovery','mssql/configure-retention','mssql/test-agent-backup','windows/monitor','windows/update-service','windows/start-setup']
+  const paths=['mssql/production-backups','mssql/test-recovery','mssql/configure-retention','mssql/test-agent-backup','windows/monitor','windows/update-service','windows/start-setup','windows/test-service-identity']
   for(const path of paths)assert.ok(readFileSync('scripts/'+path+'.ps1','utf8').length)
   const check=ps('-Command',"$ErrorActionPreference='Stop';foreach($f in @("+paths.map(p=>"'scripts/"+p+".ps1'").join(',')+")){[void][scriptblock]::Create((Get-Content $f -Raw))}")
   assert.equal(check.code,0,check.text)
+})
+
+test('disposable recovery service host compiles and rejects missing arguments',windows,()=>{
+ const dir=mkdtempSync(join(tmpdir(),'inattend-service-host-'));
+ try{
+  const compiler=join(process.env.WINDIR,'Microsoft.NET','Framework64','v4.0.30319','csc.exe'),out=join(dir,'fixture.exe');
+  const result=spawnSync(compiler,['/nologo','/target:exe','/reference:System.ServiceProcess.dll',`/out:${out}`,join(process.cwd(),'tests','fixtures','RecoveryServiceHost.cs')],{encoding:'utf8',windowsHide:true,timeout:20000});
+  assert.equal(result.status,0,result.stdout+result.stderr);
+  const run=spawnSync(out,[],{encoding:'utf8',windowsHide:true,timeout:5000});assert.equal(run.status,2);
+ }finally{rmSync(dir,{recursive:true,force:true})}
 })

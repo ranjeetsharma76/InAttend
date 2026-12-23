@@ -8,4 +8,14 @@ The one-login installer uses DPAPI CurrentUser. A credential stored by an intera
 4. The JSON file must contain `reference`, `secretDirectory`, `backupPath`, `recipientFingerprint` and `signerFingerprint`. The reference and directory must exactly match the service environment. The backup path must point to the signed, encrypted capsule; both fingerprints are SHA-256 certificate fingerprints.
 5. On service startup, the application first attempts its normal DPAPI lookup. If unavailable, it verifies the recovery configuration's write permissions and restores the capsule under the service identity, then verifies that the credential can be read. A pre-existing protected secret is never overwritten.
 
-The current-user DPAPI and signed/encrypted restore path is covered by local automated tests, including startup in a separate process with an initially empty protected store. The actual `NT SERVICE\InAttend` account, certificate permissions and a restore on another host still need a deployment-specific drill; this development machine does not have that service installed or elevated service-registration access.
+The current-user DPAPI and signed/encrypted restore path is covered by local automated tests, including startup in a separate process with an initially empty protected store. The actual `NT SERVICE\InAttend` account, certificate permissions and a restore on another host still need a deployment-specific drill; the development session used to prepare this test did not have elevated service-registration access.
+
+## Disposable service-identity test
+
+On a Windows computer **without an existing InAttend service**, install the release's production dependencies and open an elevated Windows PowerShell window in the extracted release. Then run:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\windows\test-service-identity.ps1
+```
+
+The test creates a temporary service named `InAttend` under `NT SERVICE\InAttend`, runs the existing DPAPI and signed recovery tests with synthetic credentials and certificates, and removes the service after verifying its executable and identity. It does not read or change the home database or the real SQL credential. Test output is retained in the printed, access-controlled folder under `C:\ProgramData` for review. The script refuses to replace an existing `InAttend` service; if a cleanup ownership check fails, it leaves the service for administrator inspection. A failure can indicate missing certificate access, a profile or filesystem permission problem; inspect the output before making changes. This test does not replace recovery on a second host or provisioning the actual deployment's certificates.
