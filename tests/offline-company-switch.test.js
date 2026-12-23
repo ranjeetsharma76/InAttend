@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {openDatabase} from '../server/database.js';
+import {createApp} from '../server/app.js';
+
+test('offline punches stay in the linked company when a user switches companies',async t=>{
+ const db=await openDatabase({sqlitePath:':memory:'});
+ const server=createApp(db,{setupKey:'test-company-switch-key-1234567890'}).listen(0,'127.0.0.1');
+ await new Promise(resolve=>server.once('listening',resolve));
+ t.after(async()=>{await new Promise(resolve=>server.close(resolve));await db.close()});
+ const base=`http://127.0.0.1:${server.address().port}`,password='Fixture-Password-2026!';
+ const req=(path,method='GET',body,cookie='',company='')=>fetch(base+path,{method,headers:{origin:base,...(body?{'content-type':'application/json'}:{}),...(cookie?{cookie}:{}),...(company?{'x-company-id':company}:{})},...(body?{body:JSON.stringify(body)}:{})});
+ assert.equal((await req('/api/setup','POST',{setupKey:'test-company-switch-key-1234567890',companyName:'Company A',username:'admin',displayName:'Admin',password})).status,201);
+ const login=async username=>(await req('/api/login','POST',{username,password})).headers.get('set-cookie').split(';')[0];
+ const admin=await login('admin');
+ const made=await req('/api/employees','POST',{employeeNumber:'DEMO-1',displayName:'Demo Person',email:'demo@example.test'},admin);
+ assert.equal(made.status,201);const employee=await made.json();
+ assert.equal((await req('/api/employee-accounts','POST',{employeeId:employee.id,username:'demo',password,role:'employee'},admin)).status,201);
+ const created=await req('/api/org/companies','POST',{name:'Company B'},admin);assert.equal(created.status,201);const companyB=(await created.json()).id;
+ const user=(await db.query('SELECT id,company_id FROM users WHERE username=?',['demo']))[0],companyA=user.company_id;
+ await db.query('INSERT INTO role_assignments(id,user_id,company_id,role,created_at,created_by) VALUES(?,?,?,?,?,?)',[randomUUID(),user.id,companyB,'attendance_admin',new Date().toISOString(),user.id]);
+ const demo=await login('demo');
+ const body={punches:[{clientEventId:randomUUID(),direction:'IN',occurredAt:new Date().toISOString(),workMode:'WFH',locationNote:'Demo company isolation'}]};
+ const first=await req('/api/self/punches/sync','POST',body,demo,companyA);assert.equal(first.status,200);assert.equal((await first.json()).syncedCount,1);
+ const wrong=await req('/api/self/punches/sync','POST',body,demo,companyB);assert.equal(wrong.status,403);
+ const retry=await req('/api/self/punches/sync','POST',body,demo,companyA);assert.equal(retry.status,200);assert.equal((await retry.json()).duplicateCount,1);
+ const records=await db.query('SELECT company_id,employee_id FROM punches WHERE client_event_id=?',[body.punches[0].clientEventId]);
+ assert.equal(records.length,1);assert.equal(records[0].company_id,companyA);assert.equal(records[0].employee_id,employee.id);
+});
