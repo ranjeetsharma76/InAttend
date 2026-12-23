@@ -18,6 +18,9 @@ test('offline punches stay in the linked company when a user switches companies'
  assert.equal(made.status,201);const employee=await made.json();
  assert.equal((await req('/api/employee-accounts','POST',{employeeId:employee.id,username:'demo',password,role:'employee'},admin)).status,201);
  const created=await req('/api/org/companies','POST',{name:'Company B'},admin);assert.equal(created.status,201);const companyB=(await created.json()).id;
+ const madeB=await req('/api/employees','POST',{employeeNumber:'DEMO-2',displayName:'Demo Person B',email:'demo-b@example.test'},admin,companyB);
+ assert.equal(madeB.status,201);const employeeB=await madeB.json();
+ assert.equal((await req('/api/employee-accounts','POST',{employeeId:employeeB.id,username:'demo-b',password,role:'employee'},admin,companyB)).status,201);
  const user=(await db.query('SELECT id,company_id FROM users WHERE username=?',['demo']))[0],companyA=user.company_id;
  await db.query('INSERT INTO role_assignments(id,user_id,company_id,role,created_at,created_by) VALUES(?,?,?,?,?,?)',[randomUUID(),user.id,companyB,'attendance_admin',new Date().toISOString(),user.id]);
  const demo=await login('demo');
@@ -27,4 +30,10 @@ test('offline punches stay in the linked company when a user switches companies'
  const retry=await req('/api/self/punches/sync','POST',body,demo,companyA);assert.equal(retry.status,200);assert.equal((await retry.json()).duplicateCount,1);
  const records=await db.query('SELECT company_id,employee_id FROM punches WHERE client_event_id=?',[body.punches[0].clientEventId]);
  assert.equal(records.length,1);assert.equal(records[0].company_id,companyA);assert.equal(records[0].employee_id,employee.id);
+ const demoB=await login('demo-b');
+ const bodyB={punches:[{clientEventId:randomUUID(),direction:'IN',occurredAt:new Date().toISOString(),workMode:'WFH',locationNote:'Demo company B isolation'}]};
+ const second=await req('/api/self/punches/sync','POST',bodyB,demoB,companyB);assert.equal(second.status,200);assert.equal((await second.json()).syncedCount,1);
+ assert.equal((await req('/api/self/punches/sync','POST',bodyB,demoB,companyA)).status,403);
+ const recordsB=await db.query('SELECT company_id,employee_id FROM punches WHERE client_event_id=?',[bodyB.punches[0].clientEventId]);
+ assert.equal(recordsB.length,1);assert.equal(recordsB[0].company_id,companyB);assert.equal(recordsB[0].employee_id,employeeB.id);
 });
