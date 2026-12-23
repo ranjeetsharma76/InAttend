@@ -107,7 +107,7 @@ export function ConnectionEditorModal({ open, connection, onClose, onSaved }: Pr
           knownHostFingerprint: knownHostFingerprint || null,
         }),
       });
-      setTestMsg({ ok: res.ok, text: `Verified ${res.transport} handshake with ${res.host}:${res.port}` });
+      setTestMsg({ ok: res.ok, text: knownHostFingerprint.trim()?`Connected to ${res.host}:${res.port}; server host key verified.`:`Connected to ${res.host}:${res.port}; server identity was not verified. Add its host key fingerprint.` });
     } catch (e) {
       setTestMsg({ ok: false, text: (e as Error).message });
     } finally {
