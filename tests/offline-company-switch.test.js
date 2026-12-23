@@ -28,6 +28,17 @@ test('offline punches stay in the linked company when a user switches companies'
  const first=await req('/api/self/punches/sync','POST',body,demo,companyA);assert.equal(first.status,200);assert.equal((await first.json()).syncedCount,1);
  const wrong=await req('/api/self/punches/sync','POST',body,demo,companyB);assert.equal(wrong.status,403);
  const retry=await req('/api/self/punches/sync','POST',body,demo,companyA);assert.equal(retry.status,200);assert.equal((await retry.json()).duplicateCount,1);
+ const otherMade=await req('/api/employees','POST',{employeeNumber:'DEMO-3',displayName:'Demo Other',email:'demo-other@example.test'},admin,companyA);
+ assert.equal(otherMade.status,201);const otherEmployee=await otherMade.json();
+ assert.equal((await req('/api/employee-accounts','POST',{employeeId:otherEmployee.id,username:'demo-other',password,role:'employee'},admin,companyA)).status,201);
+ const other=await login('demo-other');
+ const collision=await req('/api/self/punches/sync','POST',body,other,companyA);assert.equal(collision.status,200);
+ const collisionResult=await collision.json();assert.equal(collisionResult.rejectedCount,1);assert.equal(collisionResult.duplicateCount,0);assert.deepEqual(collisionResult.duplicates,[]);
+ const racing={punches:[{...body.punches[0],clientEventId:randomUUID()}]};
+ const attempts=await Promise.all(Array.from({length:6},()=>req('/api/self/punches/sync','POST',racing,demo,companyA)));
+ assert.ok(attempts.every(response=>response.status===200));const results=await Promise.all(attempts.map(response=>response.json()));
+ assert.equal(results.reduce((sum,result)=>sum+result.syncedCount,0),1);assert.equal(results.reduce((sum,result)=>sum+result.duplicateCount,0),5);
+ assert.equal((await db.query('SELECT id FROM punches WHERE company_id=? AND client_event_id=?',[companyA,racing.punches[0].clientEventId])).length,1);
  const records=await db.query('SELECT company_id,employee_id FROM punches WHERE client_event_id=?',[body.punches[0].clientEventId]);
  assert.equal(records.length,1);assert.equal(records[0].company_id,companyA);assert.equal(records[0].employee_id,employee.id);
  const demoB=await login('demo-b');

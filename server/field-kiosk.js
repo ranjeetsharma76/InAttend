@@ -381,13 +381,19 @@ export function registerFieldAndKiosk(app, { db, auth, can, canAtSite, wrap, aud
 
     await db.scopedTransaction(req.user, async q => {
       const emp = await linked(q, req.user);
+      // Serialize the duplicate check and insert across simultaneous sync requests.
+      await q('UPDATE companies SET name=name WHERE id=?', [req.user.company_id]);
       for (const item of d.punches) {
         const existing = await q(
-          'SELECT id FROM punches WHERE company_id=? AND client_event_id=?',
+          'SELECT id, employee_id FROM punches WHERE company_id=? AND client_event_id=?',
           [req.user.company_id, item.clientEventId]
         );
         if (existing.length) {
-          duplicates.push({ clientEventId: item.clientEventId, id: existing[0].id });
+          if (String(existing[0].employee_id).toLowerCase() !== String(emp.id).toLowerCase()) {
+            rejected.push({ clientEventId: item.clientEventId, error: 'Offline punch ID is already in use. Contact an administrator.' });
+          } else {
+            duplicates.push({ clientEventId: item.clientEventId, id: existing[0].id });
+          }
           continue;
         }
         const ts = Date.parse(item.occurredAt);
