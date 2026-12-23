@@ -2,6 +2,12 @@
 
 This guide is for a **new** installation on Windows with one application SQL account. Each person still signs in with their own InAttend account. The application enforces company permissions; the shared SQL account does not provide a database-enforced boundary between companies. No RLS is configured by this setup.
 
+## Windows EXE installer
+
+The self-contained x64 `InAttend-Setup` executable includes Node.js and the application dependencies; SQL Server is a separate prerequisite. Verify its SHA-256 checksum, run it under the Windows account that will use InAttend, and choose a new installation folder. It will not overwrite an existing folder. Copy the one-time token shown by the installer, then open the browser wizard and follow the SQL Server steps below. Keep the installer window open until setup completes. The application can later be opened from the InAttend Start menu shortcut, or by running `InAttend.exe` in the installation folder.
+
+The installer does not configure automatic startup, database backups, off-host copies, or LAN HTTPS. Arrange those for the target installation before relying on it. The locally built EXE is not digitally signed; production distribution should use your organization's approved code-signing process. The installed SQL credential is bound to the setup Windows account unless the separate service recovery process is configured and tested.
+
 The one-account browser setup is currently marked experimental in the application. A guarded local SQL Server test created and migrated a fresh database, provisioned one restricted login, stored its credential using DPAPI, and exercised production startup and sign-in. A synthetic credential recovery drill also passed under a temporary `NT SERVICE\InAttend` identity. The kiosk PIN, physical biometric device, actual deployment certificates and recovery on a second computer remain to be tested when those resources are available. Validate the actual target and backup arrangements before relying on it. This is not an upgrade or database-restore procedure; preserve existing installations and backups.
 
 ## 1. Prepare the computer
@@ -12,7 +18,9 @@ The one-account browser setup is currently marked experimental in the applicatio
 - Choose the Windows identity that will run InAttend. Create an existing, access-controlled local directory for its protected SQL credential. The wizard checks whether that directory is writable by other identities. Windows DPAPI ties the credential to the identity used for setup; running as a different identity requires the separately configured and tested recovery process in [SINGLE_SQL_SERVICE_RECOVERY.md](SINGLE_SQL_SERVICE_RECOVERY.md).
 - Reserve local port 3000 and choose a restricted installation folder. The setup wizard listens only on `127.0.0.1`.
 
-## 2. Extract and start setup
+## 2. ZIP installation: extract and start setup
+
+If you used the EXE installer, skip this section and continue with section 3.
 
 1. Verify the ZIP's SHA-256 digest against its accompanying `.sha256` file. Extract it into a new, access-controlled directory on the target computer.
 2. Open Windows PowerShell in the extracted directory under the **same Windows identity** that will run InAttend. Install the locked production dependencies:

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
-import {readFileSync,mkdtempSync,rmSync} from 'node:fs'
+import {readFileSync,mkdtempSync,rmSync,mkdirSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 
@@ -31,10 +31,25 @@ test('production and demo backup names cannot be crossed',windows,()=>{
 })
 
 test('Windows deployment and recovery scripts parse without executing them',windows,()=>{
-  const paths=['mssql/production-backups','mssql/test-recovery','mssql/configure-retention','mssql/test-agent-backup','windows/monitor','windows/update-service','windows/start-setup','windows/test-service-identity']
+  const paths=['mssql/production-backups','mssql/test-recovery','mssql/configure-retention','mssql/test-agent-backup','windows/monitor','windows/update-service','windows/start-setup','windows/test-service-identity','windows/build-installer']
   for(const path of paths)assert.ok(readFileSync('scripts/'+path+'.ps1','utf8').length)
   const check=ps('-Command',"$ErrorActionPreference='Stop';foreach($f in @("+paths.map(p=>"'scripts/"+p+".ps1'").join(',')+")){[void][scriptblock]::Create((Get-Content $f -Raw))}")
   assert.equal(check.code,0,check.text)
+})
+
+test('Windows installer compiles, checks its payload and refuses an existing folder',windows,()=>{
+ const dir=mkdtempSync(join(tmpdir(),'inattend-installer-'));
+ try{
+  const payload=join(dir,'payload'),zip=join(dir,'payload.zip'),out=join(dir,'installer.exe');
+  mkdirSync(join(payload,'runtime'),{recursive:true});mkdirSync(join(payload,'dist'));
+  for(const name of ['runtime/node.exe','dist/index.html','InAttend.exe'])writeFileSync(join(payload,name),'fixture');
+  const pack=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',"Add-Type -AssemblyName System.IO.Compression.FileSystem;[IO.Compression.ZipFile]::CreateFromDirectory($env:INATTEND_TEST_PAYLOAD,$env:INATTEND_TEST_ZIP)"],{env:{...process.env,INATTEND_TEST_PAYLOAD:payload,INATTEND_TEST_ZIP:zip},encoding:'utf8',windowsHide:true,timeout:20000});assert.equal(pack.status,0,pack.stdout+pack.stderr);
+  const compiler=join(process.env.WINDIR,'Microsoft.NET','Framework64','v4.0.30319','csc.exe');
+  const launcher=spawnSync(compiler,['/nologo','/target:winexe','/platform:x64','/reference:System.Windows.Forms.dll',`/out:${join(dir,'launcher.exe')}`,join(process.cwd(),'scripts','windows','InAttendLauncher.cs')],{encoding:'utf8',windowsHide:true,timeout:20000});assert.equal(launcher.status,0,launcher.stdout+launcher.stderr);
+  const result=spawnSync(compiler,['/nologo','/target:winexe','/platform:x64','/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll','/reference:System.IO.Compression.dll','/reference:System.IO.Compression.FileSystem.dll','/reference:Microsoft.CSharp.dll',`/resource:${zip},payload.zip`,`/out:${out}`,join(process.cwd(),'scripts','windows','InAttendInstaller.cs')],{encoding:'utf8',windowsHide:true,timeout:20000});assert.equal(result.status,0,result.stdout+result.stderr);
+  assert.equal(spawnSync(out,['--verify-payload'],{windowsHide:true,timeout:5000}).status,0);
+  assert.equal(spawnSync(out,['--extract-only',payload],{windowsHide:true,timeout:5000}).status,2);
+ }finally{rmSync(dir,{recursive:true,force:true})}
 })
 
 test('disposable recovery service host compiles and rejects missing arguments',windows,()=>{
