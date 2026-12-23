@@ -4,6 +4,7 @@ import {neutralizeCsvCell} from '../../../shared/imports/csvUtils.js';
 import {loadEffectiveSiteDayMap,siteLocalDayExpr} from '../../site-scope.js';
 
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
+const csvHeaders=['Employee Code','Full Name','Site','Department','Designation','Status'];
 const schema=z.object({
  page:z.coerce.number().int().min(1).default(1),pageSize:z.coerce.number().int().min(1).max(200).default(50),
  q:z.string().trim().max(120).optional(),search:z.string().trim().max(120).optional(),
@@ -16,7 +17,7 @@ export function registerDirectoryRoutes(app,{db,auth,wrap}){
  const list=options=>wrap(async(req,res)=>{
   const d=schema.parse(req.query),user=req.user,c=user.company_id;
   const result=await db.scopedTransaction(user,async q=>{
-  const empty=()=>({payload:options==='summary'?{total:0,missingDepartment:0,missingDesignation:0,active:0,preboarding:0,separated:0}:{items:[],total:0,page:d.page,pageSize:d.pageSize,totalPages:0,hasMore:false}});
+  const empty=()=>options==='export'?{csv:csvHeaders.map(neutralizeCsvCell).join(',')+'\r\n'}:{payload:options==='summary'?{total:0,missingDepartment:0,missingDesignation:0,active:0,preboarding:0,separated:0}:options==='facets'?{sites:[],departments:[]}:{items:[],total:0,page:d.page,pageSize:d.pageSize,totalPages:0,hasMore:false}};
   const manager=user.roles.includes('manager')&&(d.workspace==='manager'||!user.permissions.includes('people.read'));
   const grants=user.sitePermissions?.['people.read']||[];
   if(!manager&&!user.permissions.includes('people.read')&&!grants.length)throw fail('Not permitted.',403);
@@ -28,7 +29,7 @@ export function registerDirectoryRoutes(app,{db,auth,wrap}){
   const esDay=scopedSite?siteLocalDayExpr('es.id',tzMap):null;
   const where=['e.company_id=?'],args=[...(scopedSite?[...sxDay.params,...sxDay.params,...sxDay.params,...sxDay.params]:[today,today,today,today]),c];
   if(manager){
-   const links=await q('SELECT employee_id FROM employee_accounts WHERE company_id=? AND user_id=?',[c,user.id]);
+   const links=await q("SELECT a.employee_id FROM employee_accounts a JOIN employees e ON e.id=a.employee_id AND e.company_id=a.company_id WHERE a.company_id=? AND a.user_id=? AND e.status='Active'",[c,user.id]);
    if(!links.length)return empty();
    const roots=await getEffectiveManagerEmployeeIds(q,c,links[0].employee_id);
    if(roots.length>5000)throw fail('Too many reporting roots; narrow the directory scope.',422);
@@ -65,7 +66,7 @@ export function registerDirectoryRoutes(app,{db,auth,wrap}){
   const fields=options===true?'e.id,e.employee_number,e.display_name':'e.id,e.employee_number,e.display_name,e.email,e.status,s.name AS site_name,dp.name AS department_name,dg.name AS designation_name';
   if(options==='export'){
    if(total>10000)throw fail('Directory export is too large; narrow the filters.',422);
-   const lines=[['Employee Code','Full Name','Site','Department','Designation','Status']];
+   const lines=[csvHeaders];
    for(let offset=0;offset<total;offset+=200){
     const rows=await q(`SELECT ${fields} ${from} WHERE ${condition} ORDER BY ${order} ${direction},e.id ASC LIMIT ? OFFSET ?`,[...args,200,offset]);
     lines.push(...rows.map(r=>[r.employee_number,r.display_name,r.site_name,r.department_name,r.designation_name,r.status]));

@@ -53,6 +53,10 @@ test('heatmap and paged directory expose totals beyond prior caps',async t=>{
  for(const scope of ['direct','extended','department','site_shift']){
   const response=await req(`/api/heatmap/attendance?scope=${scope}&month=2026-12`,null,managerCookie);assert.equal(response.status,200);const empty=await response.json();assert.equal(empty.total,0);assert.equal(empty.summaryScope,'page');assert.deepEqual(empty.rows,[]);
  }
+ for(const path of ['/api/directory?workspace=manager','/api/directory/options?workspace=manager']){const result=await (await req(path,null,managerCookie)).json();assert.equal(result.total,0);assert.deepEqual(result.items,[])}
+ const emptySummary=await (await req('/api/directory/summary?workspace=manager',null,managerCookie)).json();assert.equal(emptySummary.total,0);
+ const emptyFacets=await (await req('/api/directory/facets?workspace=manager',null,managerCookie)).json();assert.deepEqual(emptyFacets,{sites:[],departments:[]});
+ const emptyExport=await req('/api/directory/export.csv?workspace=manager',null,managerCookie);assert.match(emptyExport.headers.get('content-type'),/text\/csv/);assert.equal((await emptyExport.text()).trim().split('\r\n').length,1);
  await db.query("WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<1005) INSERT INTO users(id,company_id,username,display_name,password_hash,role) SELECT 'extra-user-'||x,?,'unlinked-test-'||x,'Unlinked Test '||x,'test-only','employee' FROM n",[company]);
  const pagedOptions=await (await req('/api/access/directory/options?kind=unlinked&search=Unlinked%20Test&page=11&pageSize=100',null,cookie)).json();assert.equal(pagedOptions.total,1005);assert.equal(pagedOptions.items.length,5);assert.equal(pagedOptions.hasMore,false);
  const largeMeta=await req('/api/access/directory/meta',null,cookie);assert.equal(largeMeta.status,200);assert.ok((await largeMeta.json()).summary.unlinked>=1005);
