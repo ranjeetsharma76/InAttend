@@ -1,6 +1,7 @@
 import {CloudUpload,Download,RefreshCw,Share,WifiOff} from 'lucide-react';
 import {useEffect,useState} from 'react';
-import {useOfflinePunchQueue} from '../lib/offlineQueue';
+import {assignLegacyOfflinePunchesToCurrentCompany,useOfflinePunchQueue} from '../lib/offlineQueue';
+import {useApp} from '../lib/context';
 import {Dialog} from './ui';
 
 interface BeforeInstallPromptEvent extends Event{
@@ -81,7 +82,8 @@ export function PWAInstallButton(){
 }
 
 export function OfflineIndicator(){
-  const {items,online,syncing,lastSyncMsg,syncNow}=useOfflinePunchQueue();
+  const {items,legacyItems,online,syncing,lastSyncMsg,syncNow}=useOfflinePunchQueue();
+  const {companyName}=useApp();
   const [syncErr,setSyncErr]=useState('');
 
   async function handleSync(){
@@ -93,9 +95,19 @@ export function OfflineIndicator(){
     }
   }
 
-  if(online&&!items.length&&!lastSyncMsg&&!syncErr)return null;
+  function assignLegacy(){
+    if(!window.confirm(`Assign the ${legacyItems.length} older offline punch${legacyItems.length===1?'':'es'} to ${companyName}? Only continue if these punches were recorded for this company.`))return;
+    try{assignLegacyOfflinePunchesToCurrentCompany();setSyncErr('')}
+    catch(e){setSyncErr((e as Error).message)}
+  }
+
+  if(online&&!items.length&&!legacyItems.length&&!lastSyncMsg&&!syncErr)return null;
 
   return <div style={{margin:'0 0 12px',display:'grid',gap:6}}>
+    {legacyItems.length>0&&<div className="alert warn" role="alert" style={{margin:0}}>
+      <span>{legacyItems.length} older offline punch{legacyItems.length===1?' has':'es have'} no company recorded and cannot sync until assigned to the correct company. Select that company before continuing. </span>
+      <button type="button" className="button sm" onClick={assignLegacy}>Assign to {companyName}</button>
+    </div>}
     {!online&&<div className="alert warn" role="status" style={{margin:0,display:'flex',alignItems:'center',justifyContent:'space-between',gap:10,flexWrap:'wrap'}}>
       <span style={{display:'inline-flex',alignItems:'center',gap:8}}>
         <WifiOff size={15}/>

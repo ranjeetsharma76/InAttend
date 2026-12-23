@@ -9,7 +9,7 @@ import type {CompanyBranding} from './components/brand/CompanyBrandMark';
 import {notifyToast,ToastViewport} from './components/Toast';
 import {PageLoader} from './components/ui';
 import {Auth} from './features/Auth';
-import {clearOfflineQueueForUser,setOfflineQueueUser} from './lib/offlineQueue';
+import {clearOfflineQueueForUser,getAllOfflinePunchCount,setOfflineQueueUser} from './lib/offlineQueue';
 import {builtInDefaults,usePreferences,type GlobalPrefs} from './lib/prefs';
 import {go,useRoute} from './lib/router';
 import {defaultWorkspace,isModuleEnabled,workspacesFor,type Identity} from './lib/workspaces';
@@ -108,6 +108,8 @@ function App(){
     const readMe=async()=>{const me=await api<Identity>('/session/bootstrap');return me&&me.user&&me.company?me:null};
     try{
      const me=await readMe();
+     if(me)setActiveCompany(me.company.id);
+     setOfflineQueueUser(me?.user.id||'',me?.company.id||'');
      setIdentity(me);
      if(me)setAuthNotice('');
     }catch(e){
@@ -115,6 +117,8 @@ function App(){
       setActiveCompany('');
       try{
        const me=await readMe();
+       if(me)setActiveCompany(me.company.id);
+       setOfflineQueueUser(me?.user.id||'',me?.company.id||'');
        setIdentity(me);
        if(me)setAuthNotice('');
      }catch(e2){
@@ -146,10 +150,10 @@ function App(){
 
  useEffect(()=>{void loadIdentity()},[loadIdentity]);
 
- // Keep offline punch queue strictly isolated per signed-in user
+ // Bind offline punches to both the signed-in user and the selected company.
  useEffect(()=>{
-  setOfflineQueueUser(identity?.user?.id||'');
- },[identity?.user?.id]);
+  setOfflineQueueUser(identity?.user?.id||'',identity?.company?.id||'');
+ },[identity?.user?.id,identity?.company?.id]);
 
  // Gracefully handle 401 session expiry from any background or interactive API call
  useEffect(()=>{
@@ -158,6 +162,7 @@ function App(){
     if(!cur)return null;
     setNotices([]);
     setBadges({});
+    setOfflineQueueUser('','');
     setActiveCompany('');
     setAuthNotice('Your session expired. Please sign in again.');
     notifyToast('Your session expired. Please sign in again.','warn');
@@ -220,6 +225,11 @@ function App(){
 
  async function logout(){
   const uid=identity?.user?.id;
+  let queued=0;
+  try{queued=getAllOfflinePunchCount(uid||'')}catch{
+   if(!window.confirm('The offline punch queue could not be checked. Signing out may discard unsynced punches. Sign out anyway?'))return;
+  }
+  if(queued&&!window.confirm(`This device has ${queued} unsynced punch${queued===1?'':'es'} across your companies. Signing out will delete them. Cancel and sync them first, or select OK to discard them and sign out.`))return;
   try{await api('/logout',{method:'POST'})}catch{}finally{
    clearOfflineQueueForUser(uid);
    try{
@@ -239,6 +249,8 @@ function App(){
 
  // Switching company reloads identity, permissions and preferences; cached page data is discarded by remounting.
  async function switchCompany(id:string){
+  if(identity?.company?.id===id)return;
+  setOfflineQueueUser(identity?.user?.id||'','');
   setActiveCompany(id);
   update('global',{companyId:id});
   await loadIdentity();

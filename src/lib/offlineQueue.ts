@@ -25,16 +25,18 @@ export type SyncResult={
 };
 
 const LEGACY_STORAGE_KEY='inattend.offline.punches.v1';
-const STORAGE_PREFIX='inattend.offline.punches.v2.';
+const OLD_USER_PREFIX='inattend.offline.punches.v2.';
+const STORAGE_PREFIX='inattend.offline.punches.v3.';
 const EVENT_NAME='inattend:offline-queue-changed';
 const SYNC_EVENT_NAME='inattend:offline-queue-synced';
 const USER_EVENT_NAME='inattend:offline-queue-user';
 let activeUserId='';
+let activeCompanyId='';
 let userGeneration=0;
 let inFlight:{generation:number;promise:Promise<SyncResult>}|null=null;
 
 function currentStorageKey(){
-  return activeUserId?`${STORAGE_PREFIX}${activeUserId}`:'';
+  return activeUserId&&activeCompanyId?`${STORAGE_PREFIX}${encodeURIComponent(activeUserId)}:${encodeURIComponent(activeCompanyId)}`:'';
 }
 
 function notifyChange(){
@@ -43,11 +45,13 @@ function notifyChange(){
   }
 }
 
-export function setOfflineQueueUser(userId:string){
+export function setOfflineQueueUser(userId:string,companyId:string){
   const next=String(userId||'').trim();
-  const changed=next!==activeUserId;
+  const company=String(companyId||'').trim();
+  const changed=next!==activeUserId||company!==activeCompanyId;
   if(changed)userGeneration++;
   activeUserId=next;
+  activeCompanyId=company;
   try{localStorage.removeItem(LEGACY_STORAGE_KEY)}catch{}
   notifyChange();
   if(changed&&typeof window!=='undefined')window.dispatchEvent(new CustomEvent(USER_EVENT_NAME));
@@ -56,11 +60,52 @@ export function setOfflineQueueUser(userId:string){
 export function clearOfflineQueueForUser(userId?:string){
   const target=String(userId||activeUserId||'').trim();
   try{
-    if(target)localStorage.removeItem(`${STORAGE_PREFIX}${target}`);
+    if(target){
+      const prefix=`${STORAGE_PREFIX}${encodeURIComponent(target)}:`;
+      const keys=Array.from({length:localStorage.length},(_,i)=>localStorage.key(i)).filter((key):key is string=>!!key&&key.startsWith(prefix));
+      for(const key of keys)localStorage.removeItem(key);
+      localStorage.removeItem(`${OLD_USER_PREFIX}${target}`);
+    }
     localStorage.removeItem(LEGACY_STORAGE_KEY);
   }catch{}
   activeUserId='';
+  activeCompanyId='';
   userGeneration++;
+  notifyChange();
+}
+
+function readStoredQueue(key:string):OfflinePunchItem[]{
+  const raw=localStorage.getItem(key);
+  if(!raw)return [];
+  const parsed=JSON.parse(raw);
+  if(!Array.isArray(parsed))throw new Error('Offline punch storage could not be read.');
+  return parsed;
+}
+
+export function getLegacyOfflinePunches():OfflinePunchItem[]{
+  if(!activeUserId)return [];
+  try{return readStoredQueue(`${OLD_USER_PREFIX}${activeUserId}`)}catch{return []}
+}
+
+export function getAllOfflinePunchCount(userId:string):number{
+  if(!userId)return 0;
+  const prefix=`${STORAGE_PREFIX}${encodeURIComponent(userId)}:`;
+  let count=readStoredQueue(`${OLD_USER_PREFIX}${userId}`).length;
+  for(let i=0;i<localStorage.length;i++){
+    const key=localStorage.key(i);
+    if(key?.startsWith(prefix))count+=readStoredQueue(key).length;
+  }
+  return count;
+}
+
+export function assignLegacyOfflinePunchesToCurrentCompany(){
+  const key=currentStorageKey();
+  if(!key)throw new Error('Sign in and select a company first.');
+  const oldKey=`${OLD_USER_PREFIX}${activeUserId}`;
+  const old=readStoredQueue(oldKey),current=readStoredQueue(key);
+  const ids=new Set(current.map(item=>item.clientEventId));
+  writeOfflinePunchQueue(localStorage,key,[...current,...old.filter(item=>!ids.has(item.clientEventId))]);
+  localStorage.removeItem(oldKey);
   notifyChange();
 }
 
@@ -68,10 +113,7 @@ export function getOfflinePunches():OfflinePunchItem[]{
   const key=currentStorageKey();
   if(!key)return [];
   try{
-    const raw=localStorage.getItem(key);
-    if(!raw)return [];
-    const parsed=JSON.parse(raw);
-    return Array.isArray(parsed)?parsed:[];
+    return readStoredQueue(key);
   }catch{
     return [];
   }
@@ -111,7 +153,7 @@ export async function syncOfflinePunches():Promise<SyncResult>{
   if(!items.length){
     return {syncedCount:0,duplicateCount:0,rejectedCount:0,synced:[],duplicates:[],rejected:[]};
   }
-  const ensureSameUser=()=>{if(generation!==userGeneration)throw new Error('Account changed during offline sync.');};
+  const ensureSameUser=()=>{if(generation!==userGeneration)throw new Error('Account or company changed during offline sync.');};
   const promise=syncQueueBatches(items,async batch=>{
     ensureSameUser();
     const res=await api<SyncResult>('/self/punches/sync',{method:'POST',body:JSON.stringify({punches:batch})});
@@ -128,13 +170,14 @@ export async function syncOfflinePunches():Promise<SyncResult>{
 
 export function useOfflinePunchQueue(){
   const [items,setItems]=useState<OfflinePunchItem[]>(()=>getOfflinePunches());
+  const [legacyItems,setLegacyItems]=useState<OfflinePunchItem[]>(()=>getLegacyOfflinePunches());
   const [online,setOnline]=useState(()=>typeof navigator==='undefined'?true:navigator.onLine);
   const [syncing,setSyncing]=useState(false);
   const [lastSyncMsg,setLastSyncMsg]=useState('');
   const [syncRevision,setSyncRevision]=useState(0);
 
   useEffect(()=>{
-    const reload=()=>setItems(getOfflinePunches());
+    const reload=()=>{setItems(getOfflinePunches());setLegacyItems(getLegacyOfflinePunches())};
     const onSynced=()=>setSyncRevision(value=>value+1);
     const onOnline=async()=>{
       setOnline(true);
@@ -150,7 +193,7 @@ export function useOfflinePunchQueue(){
         }catch{setLastSyncMsg('Automatic offline sync failed. Unsynced punches remain on this device; try Sync now.')}finally{setSyncing(false)}
       }
     };
-    const onUser=()=>{if(activeUserId&&(typeof navigator==='undefined'||navigator.onLine))void onOnline()};
+    const onUser=()=>{if(activeUserId&&activeCompanyId&&(typeof navigator==='undefined'||navigator.onLine))void onOnline()};
     const onOffline=()=>setOnline(false);
     window.addEventListener(EVENT_NAME,reload);
     window.addEventListener(SYNC_EVENT_NAME,onSynced);
@@ -158,7 +201,7 @@ export function useOfflinePunchQueue(){
     window.addEventListener('online',onOnline);
     window.addEventListener(USER_EVENT_NAME,onUser);
     window.addEventListener('offline',onOffline);
-    if(activeUserId&&(typeof navigator==='undefined'||navigator.onLine))void onOnline();
+    if(activeUserId&&activeCompanyId&&(typeof navigator==='undefined'||navigator.onLine))void onOnline();
     return()=>{
       window.removeEventListener(EVENT_NAME,reload);
       window.removeEventListener(SYNC_EVENT_NAME,onSynced);
@@ -185,5 +228,5 @@ export function useOfflinePunchQueue(){
     }
   }
 
-  return {items,online,syncing,lastSyncMsg,syncNow,syncRevision};
+  return {items,legacyItems,online,syncing,lastSyncMsg,syncNow,syncRevision};
 }
