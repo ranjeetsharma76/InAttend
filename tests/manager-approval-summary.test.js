@@ -68,5 +68,8 @@ test('manager approval summary and decisions cover authorized indirect WFH witho
  const inactiveResponse=await request('/api/notifications/summary?includeApprovalItems=true',null,bossCookie);assert.equal(inactiveResponse.status,200);const inactive=await inactiveResponse.json();assert.equal(inactive.badges.approvals,0);assert.ok(!inactive.managerApprovals||inactive.managerApprovals.totalPending===0);assert.ok(!(inactive.managerApprovals?.items||[]).some(item=>item.id===pendingAfterDeactivation));
  assert.equal((await request('/api/team/regularizations/paged',null,bossCookie)).status,403);
  assert.equal((await request(`/api/team/regularizations/${pendingAfterDeactivation}/decision`,{decision:'Rejected',reason:'Inactive manager'},bossCookie)).status,403);
+ assert.equal((await request('/api/regularizations/bulk-context',null,bossCookie)).status,403);
+ const inactiveBulk={targetScope:'selected',employeeIds:[worker.id],durationType:'full_day',fromDate:today,reason:'Inactive manager test'};
+ for(const path of ['/api/regularizations/bulk-preview','/api/regularizations/bulk-apply'])assert.equal((await request(path,inactiveBulk,bossCookie)).status,403);
  assert.equal((await db.query('SELECT status FROM regularization_requests WHERE id=?',[pendingAfterDeactivation]))[0].status,'Pending');
 });

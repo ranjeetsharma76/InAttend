@@ -108,9 +108,7 @@ export function registerRegularization(app,{db,auth,wrap,audit}){
       scopedEmployees=activeEmps.filter(e=>e.site_id&&allowedSites.has(e.site_id));
     }else{
       roleLabel='manager';
-      const meRows=await q('SELECT employee_id FROM employee_accounts WHERE user_id=? AND company_id=?',[req.user.id,c]);
-      const myEmpId=meRows[0]?.employee_id;
-      if(!myEmpId)throw fail('No active employee profile is linked to this manager account.',403);
+      const myEmpId=await linked(q,req.user);
       const mgrIds=await getEffectiveManagerEmployeeIds(q,c,myEmpId);
       const lines=await q('SELECT employee_id,manager_employee_id FROM reporting_lines WHERE company_id=?',[c]);
       const tree=buildReportingTree(lines,mgrIds,4);
