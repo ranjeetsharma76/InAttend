@@ -115,23 +115,32 @@ export function registerLeaveBalances(app,{db,auth,can,canAtSite,canAtSiteRead=c
   // Apply site-local assignment scope before counting, paging, and exporting.
   app.get('/api/leave/balances/paged',auth,canAtSiteRead('leave.read'),wrap(async(req,res)=>{
     const d=z.object({page:z.coerce.number().int().min(1).default(1),pageSize:z.coerce.number().int().min(1).max(100).default(25),search:z.string().trim().max(120).default(''),siteId:z.string().uuid().optional(),departmentId:z.string().uuid().optional(),pending:z.enum(['true','false']).default('false'),export:z.enum(['true','false']).default('false')}).parse(req.query);
-    const c=req.user.company_id,day=today(),siteScoped=req.siteScope!==null,where=["e.company_id=?","e.status='Active'"],args=siteScoped?[c]:[day,day,day,day,c];
-    if(req.siteScope!==null){
-      if(!['sqlite','mssql'].includes(db.provider))throw fail('Site-scoped leave balances require a verified provider.',409);
+    const c=req.user.company_id,day=today(),siteScoped=req.siteScope!==null,where=["e.company_id=?","e.status='Active'"],args=[];
+    let assignment;
+    if(['sqlite','mssql'].includes(db.provider)){
       const instant=new Date().toISOString();
       const tzMap=await loadLocalDayMap(requestScopedDb(db,req.user).query,c,instant);
       const ld=localDayExpr('COALESCE(z.time_zone,st.time_zone)',tzMap);
       const candidate=`a2.company_id=e.company_id AND a2.employee_id=e.id AND ${ld.sql} IS NOT NULL AND a2.effective_from<=${ld.sql} AND (a2.effective_to IS NULL OR a2.effective_to>=${ld.sql}) AND (z.id IS NULL OR (z.effective_from<=${ld.sql} AND NOT EXISTS (SELECT 1 FROM site_time_zones later WHERE later.site_id=st.id AND later.company_id=st.company_id AND later.effective_from>z.effective_from AND later.effective_from<=${ld.sql})))`;
       const source='employee_assignments a2 JOIN sites st ON st.id=a2.site_id AND st.company_id=a2.company_id LEFT JOIN site_time_zones z ON z.site_id=st.id AND z.company_id=st.company_id';
       const candParams=[...ld.params,...ld.params,...ld.params,...ld.params,...ld.params];
-      where.push(`(SELECT COUNT(*) FROM ${source} WHERE ${candidate})=1 AND EXISTS (SELECT 1 FROM ${source} WHERE ${candidate} AND a2.id=a.id AND a2.site_id IN (${req.siteScope.map(()=>'?').join(',')}))`);
-      args.push(...candParams,...candParams,...req.siteScope);
+      if(siteScoped){
+        assignment='';args.push(c);
+        where.push(`(SELECT COUNT(*) FROM ${source} WHERE ${candidate})=1 AND EXISTS (SELECT 1 FROM ${source} WHERE ${candidate} AND a2.id=a.id AND a2.site_id IN (${req.siteScope.map(()=>'?').join(',')}))`);
+        args.push(...candParams,...candParams,...req.siteScope);
+      }else{
+        assignment=` AND (SELECT COUNT(*) FROM ${source} WHERE ${candidate})=1 AND EXISTS (SELECT 1 FROM ${source} WHERE ${candidate} AND a2.id=a.id)`;
+        args.push(...candParams,...candParams,c);
+      }
+    }else{
+      if(siteScoped)throw fail('Site-scoped leave balances require a verified provider.',409);
+      assignment=` AND a.effective_from<=? AND (a.effective_to IS NULL OR a.effective_to>=?) AND NOT EXISTS (SELECT 1 FROM employee_assignments x WHERE x.company_id=a.company_id AND x.employee_id=a.employee_id AND x.effective_from<=? AND (x.effective_to IS NULL OR x.effective_to>=?) AND (x.effective_from>a.effective_from OR (x.effective_from=a.effective_from AND x.id>a.id)))`;
+      args.push(day,day,day,day,c);
     }
     if(d.siteId){where.push('a.site_id=?');args.push(d.siteId)}
     if(d.departmentId){where.push('a.department_id=?');args.push(d.departmentId)}
     if(d.search){where.push('(LOWER(e.display_name) LIKE ? OR LOWER(e.employee_number) LIKE ? OR LOWER(s.name) LIKE ? OR LOWER(dp.name) LIKE ?)');args.push(...Array(4).fill(`%${d.search.toLowerCase()}%`))}
     if(d.pending==='true')where.push("EXISTS (SELECT 1 FROM leave_requests r JOIN leave_types t ON t.company_id=r.company_id AND t.id=r.leave_type_id AND t.tracks_balance=1 WHERE r.company_id=e.company_id AND r.employee_id=e.id AND r.status='Pending' AND EXISTS (SELECT 1 FROM leave_ledger l WHERE l.company_id=r.company_id AND l.employee_id=r.employee_id AND l.leave_type_id=r.leave_type_id))");
-    const assignment=siteScoped?'':` AND a.effective_from<=? AND (a.effective_to IS NULL OR a.effective_to>=?) AND NOT EXISTS (SELECT 1 FROM employee_assignments x WHERE x.company_id=a.company_id AND x.employee_id=a.employee_id AND x.effective_from<=? AND (x.effective_to IS NULL OR x.effective_to>=?) AND (x.effective_from>a.effective_from OR (x.effective_from=a.effective_from AND x.id>a.id)))`;
     const from=`FROM employees e LEFT JOIN employee_assignments a ON a.company_id=e.company_id AND a.employee_id=e.id${assignment} LEFT JOIN sites s ON s.company_id=e.company_id AND s.id=a.site_id LEFT JOIN org_masters dp ON dp.company_id=e.company_id AND dp.id=a.department_id WHERE ${where.join(' AND ')}`;
     const total=Number((await requestScopedDb(db,req.user).query(`SELECT COUNT(*) AS n ${from}`,args))[0].n);
     const fetchPage=async(size,offset)=>{

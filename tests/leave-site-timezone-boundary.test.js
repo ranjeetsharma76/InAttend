@@ -25,6 +25,14 @@ test('site-scoped balances show the same assignment used for authorization at a 
  await db.query('UPDATE employee_assignments SET effective_to=? WHERE id=?',['2026-11-30',current.id]);
  await db.query('INSERT INTO employee_assignments(id,company_id,employee_id,employment_id,effective_from,site_id,created_at,created_by) VALUES(?,?,?,?,?,?,?,?)',[randomUUID(),current.company_id,employee,current.employment_id,'2026-12-01',newSite,new Date().toISOString(),current.created_by]);
  const restricted=await login('restricted');
+ t.mock.timers.setTime(Date.parse('2026-11-30T18:29:59Z'));
+ const before=await read(await request('/api/leave/balances/paged','GET',undefined,admin),200);assert.equal(before.items[0].site_name,'Main site');
+ const beforeRestricted=await read(await request('/api/leave/balances/paged','GET',undefined,restricted),200);assert.equal(beforeRestricted.total,0);
+ t.mock.timers.setTime(Date.parse('2026-11-30T18:30:00Z'));
+ const after=await read(await request('/api/leave/balances/paged','GET',undefined,admin),200);assert.equal(after.items[0].site_name,'New Site');
+ const companySelected=await read(await request(`/api/leave/balances/paged?siteId=${newSite}`,'GET',undefined,admin),200);assert.equal(companySelected.total,1);
+ const companyOld=await read(await request(`/api/leave/balances/paged?siteId=${oldSite}`,'GET',undefined,admin),200);assert.equal(companyOld.total,0);
+ const companyCsv=await (await request('/api/leave/balances/paged?export=true','GET',undefined,admin)).text();assert.match(companyCsv,/New Site/);assert.doesNotMatch(companyCsv,/Main site/);
  const page=await read(await request('/api/leave/balances/paged','GET',undefined,restricted),200);
  assert.equal(page.total,1);assert.equal(page.items[0].id,employee);assert.equal(page.items[0].site_name,'New Site');
  const selected=await read(await request(`/api/leave/balances/paged?siteId=${newSite}`,'GET',undefined,restricted),200);assert.equal(selected.total,1);
