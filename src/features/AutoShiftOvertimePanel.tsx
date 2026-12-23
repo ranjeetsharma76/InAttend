@@ -1,8 +1,8 @@
-import {Clock3,Play,RefreshCw,Save,SlidersHorizontal,Wand2} from 'lucide-react';
+import {Play,RefreshCw,Save,SlidersHorizontal,Wand2} from 'lucide-react';
 import {useEffect,useState} from 'react';
 import {api} from '../api';
 import {notifyToast} from '../components/Toast';
-import {DataGrid,Panel,Pill,useData} from '../components/ui';
+import {DataGrid,ErrorState,Panel,Pill,useData} from '../components/ui';
 import {dateTime} from '../lib/time';
 
 type AutoMatch={
@@ -73,7 +73,7 @@ export function AutoShiftDetectionPanel({canManage}:{canManage:boolean}){
 
 export function OvertimePolicyPanel({canManage}:{canManage:boolean}){
   const data=useData(()=>api<OtPolicy>('/overtime/policy'),[]);
-  const [reqPre,setReqPre]=useState(true);
+  const [loadedPolicy,setLoadedPolicy]=useState<OtPolicy|null>(null);
   const [dailyCap,setDailyCap]=useState(240);
   const [monthlyCap,setMonthlyCap]=useState(3000);
   const [mult,setMult]=useState(1.5);
@@ -81,47 +81,48 @@ export function OvertimePolicyPanel({canManage}:{canManage:boolean}){
 
   useEffect(()=>{
     if(!data.data)return;
-    setReqPre(data.data.requirePreApproval);
     setDailyCap(data.data.dailyCapMinutes);
     setMonthlyCap(data.data.monthlyCapMinutes);
     setMult(data.data.defaultMultiplier);
+    setLoadedPolicy(data.data);
   },[data.data]);
 
+  const ready=!!loadedPolicy&&loadedPolicy===data.data&&!data.loading&&!data.error;
   async function save(){
+    if(!canManage||!ready||!loadedPolicy)return;
     setSaving(true);
     try{
       await api('/overtime/policy',{method:'PUT',body:JSON.stringify({
-        requirePreApproval:reqPre,dailyCapMinutes:dailyCap,monthlyCapMinutes:monthlyCap,defaultMultiplier:mult
+        requirePreApproval:loadedPolicy.requirePreApproval,dailyCapMinutes:dailyCap,monthlyCapMinutes:monthlyCap,defaultMultiplier:mult
       })});
-      notifyToast('Overtime cap & pre-approval policy saved.','ok');
+      notifyToast('Overtime policy saved.','ok');
       await data.reload();
     }catch(e){notifyToast((e as Error).message,'bad')}finally{setSaving(false)}
   }
 
   return <Panel
-    title="Overtime pre-approval & cap policy"
+    title="Overtime limits & pay rate"
     sub="Hard daily and monthly overtime ceilings enforced automatically whenever employees or managers submit overtime claims."
-    actions={canManage?<button type="button" className="button primary sm" disabled={saving} onClick={()=>void save()}><Save size={13}/>{saving?'Saving…':'Save Policy'}</button>:<Pill tone="info"><SlidersHorizontal size={12}/> Read-only</Pill>}
+    actions={canManage?<button type="button" className="button primary sm" disabled={saving||!ready} onClick={()=>void save()}><Save size={13}/>{saving?'Saving…':'Save Policy'}</button>:<Pill tone="info"><SlidersHorizontal size={12}/> Read-only</Pill>}
   >
+    {data.error&&<ErrorState error={data.error} retry={()=>void data.reload()}/>}
     <div className="panel-body">
-      <div className="sub-grid-2" style={{gap:14}}>
+      <p className="muted">Overtime requests require a separate reviewer before payroll. Advance authorization before the work begins is not tracked.</p>
+      {!loadedPolicy&&data.loading&&<p role="status">Loading overtime policy…</p>}
+      {loadedPolicy&&<div className="sub-grid-2" style={{gap:14}}>
         <label>Daily overtime cap (minutes)
-          <input type="number" min="30" max="720" step="15" disabled={!canManage} value={dailyCap} onChange={e=>setDailyCap(Number(e.target.value))}/>
+          <input type="number" min="30" max="720" step="15" disabled={!canManage||!ready||saving} value={dailyCap} onChange={e=>setDailyCap(Number(e.target.value))}/>
           <small className="muted">{(dailyCap/60).toFixed(1)} hrs max per day</small>
         </label>
         <label>Monthly overtime cap (minutes)
-          <input type="number" min="60" max="12000" step="30" disabled={!canManage} value={monthlyCap} onChange={e=>setMonthlyCap(Number(e.target.value))}/>
+          <input type="number" min="60" max="12000" step="30" disabled={!canManage||!ready||saving} value={monthlyCap} onChange={e=>setMonthlyCap(Number(e.target.value))}/>
           <small className="muted">{(monthlyCap/60).toFixed(1)} hrs max per calendar month</small>
         </label>
         <label>Default OT pay multiplier
-          <input type="number" min="1" max="3" step="0.25" disabled={!canManage} value={mult} onChange={e=>setMult(Number(e.target.value))}/>
-          <small className="muted">Standard Factories Act rate: 1.5x or 2.0x</small>
+          <input type="number" min="1" max="3" step="0.25" disabled={!canManage||!ready||saving} value={mult} onChange={e=>setMult(Number(e.target.value))}/>
+          <small className="muted">Confirm the multiplier with your payroll policy.</small>
         </label>
-        <label style={{display:'flex',alignItems:'center',gap:10,alignSelf:'center',marginTop:14}}>
-          <input type="checkbox" disabled={!canManage} checked={reqPre} onChange={e=>setReqPre(e.target.checked)} style={{width:'auto'}}/>
-          <span><Clock3 size={13} style={{verticalAlign:'-2px',marginRight:4}}/>Require manager pre-approval before OT flows into payroll</span>
-        </label>
-      </div>
+      </div>}
     </div>
   </Panel>;
 }
