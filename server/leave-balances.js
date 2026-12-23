@@ -121,8 +121,9 @@ export function registerLeaveBalances(app,{db,auth,can,canAtSite,canAtSiteRead=c
       const instant=new Date().toISOString();
       const tzMap=await loadLocalDayMap(requestScopedDb(db,req.user).query,c,instant);
       const ld=localDayExpr('COALESCE(z.time_zone,st.time_zone)',tzMap);
-      const candidate=`a2.company_id=e.company_id AND a2.employee_id=e.id AND ${ld.sql} IS NOT NULL AND a2.effective_from<=${ld.sql} AND (a2.effective_to IS NULL OR a2.effective_to>=${ld.sql}) AND (z.id IS NULL OR (z.effective_from<=${ld.sql} AND NOT EXISTS (SELECT 1 FROM site_time_zones later WHERE later.site_id=st.id AND later.company_id=st.company_id AND later.effective_from>z.effective_from AND later.effective_from<=${ld.sql})))`;
-      const source='employee_assignments a2 JOIN sites st ON st.id=a2.site_id AND st.company_id=a2.company_id LEFT JOIN site_time_zones z ON z.site_id=st.id AND z.company_id=st.company_id';
+      const candidate=`a2.company_id=e.company_id AND a2.employee_id=e.id AND ${ld.sql} IS NOT NULL AND a2.effective_from<=${ld.sql} AND (a2.effective_to IS NULL OR a2.effective_to>=${ld.sql}) AND (z.effective_from IS NULL OR z.effective_from<=${ld.sql}) AND NOT EXISTS (SELECT 1 FROM site_time_zones later WHERE later.site_id=st.id AND later.company_id=st.company_id AND later.effective_from<=${ld.sql} AND (z.effective_from IS NULL OR later.effective_from>z.effective_from))`;
+      // Include the site's base zone as a candidate even when history contains only future changes.
+      const source='employee_assignments a2 JOIN sites st ON st.id=a2.site_id AND st.company_id=a2.company_id JOIN (SELECT company_id,site_id,effective_from,time_zone FROM site_time_zones UNION ALL SELECT company_id,id AS site_id,NULL AS effective_from,time_zone FROM sites) z ON z.site_id=st.id AND z.company_id=st.company_id';
       const candParams=[...ld.params,...ld.params,...ld.params,...ld.params,...ld.params];
       if(siteScoped){
         assignment='';args.push(c);

@@ -22,6 +22,9 @@ test('site-scoped balances show the same assignment used for authorization at a 
  const account=(await read(await request('/api/employee-accounts','POST',{employeeId:employee,username:'restricted',password,role:'employee'},admin),201)).id;
  assert.equal((await request('/api/access/assignments','POST',{userId:account,role:'hr_admin',siteId:newSite},admin)).status,204);
  const current=(await db.query('SELECT * FROM employee_assignments WHERE employee_id=?',[employee]))[0];
+ // Legacy sites can have a future zone change without an earlier history record.
+ await db.query('DELETE FROM site_time_zones WHERE company_id=? AND site_id=?',[current.company_id,oldSite]);
+ await db.query('INSERT INTO site_time_zones(id,company_id,site_id,effective_from,time_zone,recorded_at,recorded_by) VALUES(?,?,?,?,?,?,?)',[randomUUID(),current.company_id,oldSite,'2026-12-02','UTC',new Date().toISOString(),current.created_by]);
  await db.query('UPDATE employee_assignments SET effective_to=? WHERE id=?',['2026-11-30',current.id]);
  await db.query('INSERT INTO employee_assignments(id,company_id,employee_id,employment_id,effective_from,site_id,created_at,created_by) VALUES(?,?,?,?,?,?,?,?)',[randomUUID(),current.company_id,employee,current.employment_id,'2026-12-01',newSite,new Date().toISOString(),current.created_by]);
  const restricted=await login('restricted');
@@ -38,4 +41,8 @@ test('site-scoped balances show the same assignment used for authorization at a 
  const selected=await read(await request(`/api/leave/balances/paged?siteId=${newSite}`,'GET',undefined,restricted),200);assert.equal(selected.total,1);
  const old=await read(await request(`/api/leave/balances/paged?siteId=${oldSite}`,'GET',undefined,restricted),200);assert.equal(old.total,0);
  const csv=await (await request('/api/leave/balances/paged?export=true','GET',undefined,restricted)).text();assert.match(csv,/New Site/);assert.doesNotMatch(csv,/Main site/);
+ // If the old and new sites resolve to different dates, overlapping assignments fail closed for site users.
+ await db.query('UPDATE site_time_zones SET effective_from=? WHERE company_id=? AND site_id=?',['2026-01-01',current.company_id,oldSite]);
+ const ambiguous=await read(await request('/api/leave/balances/paged','GET',undefined,restricted),200);assert.equal(ambiguous.total,0);
+ const companyAmbiguous=await read(await request('/api/leave/balances/paged','GET',undefined,admin),200);assert.equal(companyAmbiguous.total,1);assert.equal(companyAmbiguous.items[0].site_name,null);
 });
