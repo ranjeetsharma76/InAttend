@@ -46,7 +46,7 @@ IF IS_SRVROLEMEMBER('sysadmin')<>1 THROW 51000,'Run as the local SQL installatio
 SELECT CONVERT(int,SERVERPROPERTY('ProductMajorVersion')),ISNULL(DB_ID('InAttend'),0);`;
 console.log('Engine major version and existing InAttend ID (0 if absent):',sql(preflight,'master'));
 if(mode==='--check')process.exit(0);
-if(migrations.some(m=>m.version===68)||Math.max(...migrations.map(m=>m.version))!==141)throw Error('Review the grants for this migration set.');
+if(migrations.some(m=>m.version===68)||Math.max(...migrations.map(m=>m.version))!==142)throw Error('Review the grants for this migration set.');
 const grants=single?buildSingleIdentityGrantPlan().map(entry=>{
   const [permission,object]=entry.split(':');
   return `IF OBJECT_ID(N'${object}') IS NOT NULL GRANT ${permission} ON OBJECT::dbo.[${object.slice(4)}] TO [${names[0]}];`;

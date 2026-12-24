@@ -22,7 +22,7 @@ $files=@('dist','package.json','package-lock.json','docs/DEPLOY.md','docs/PRODUC
   'scripts/windows/renewal.ps1','scripts/windows/update-service.ps1','docs/UPGRADE.md',
   'scripts/windows/install-home.ps1','scripts/mssql/install-demo.mjs','scripts/mssql/demo-grants.sql',
   'scripts/mssql/exercise-companies.mjs','scripts/mssql/check-demo-grants.mjs',
-  'scripts/mssql/backup-database.ps1','docs/HOME.md',
+  'scripts/mssql/upgrade-142.ps1','scripts/mssql/backup-database.ps1','docs/HOME.md',
   'scripts/mssql/retain-local.sql','scripts/mssql/configure-retention.ps1')
 $files+=git ls-files -- server shared migrations
 if($LASTEXITCODE){throw 'Unable to enumerate source'}

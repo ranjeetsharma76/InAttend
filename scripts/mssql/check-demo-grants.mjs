@@ -25,7 +25,7 @@ if(single){
   }
 }
 const query = `SET NOCOUNT ON;
-IF DB_NAME()<>N'InAttend' OR (SELECT MAX(version) FROM dbo.schema_migrations)<>141 THROW 51000,'Expected InAttend 141',1;
+IF DB_NAME()<>N'InAttend' OR (SELECT MAX(version) FROM dbo.schema_migrations)<>142 THROW 51000,'Expected InAttend 142',1;
 DECLARE @users TABLE(id int NOT NULL PRIMARY KEY);
 INSERT @users SELECT principal_id FROM sys.database_principals WHERE name IN (${single?"'InAttend_app'":"'InAttend_runtime','InAttend_company01','InAttend_bootstrap'"});
 IF (SELECT COUNT(*) FROM @users)<>${single?1:3} OR EXISTS(SELECT 1 FROM sys.database_role_members WHERE member_principal_id IN (SELECT id FROM @users)) THROW 51000,'Review demo identities or role memberships',1;

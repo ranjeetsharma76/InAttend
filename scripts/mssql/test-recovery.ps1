@@ -1,5 +1,5 @@
 # Restore only a verified InAttend backup recorded on this instance.
-param([string]$BackupName,[switch]$CheckDemoPayroll,[switch]$WithFirstLog,[switch]$Rehearse115,[switch]$WithAllLogs,[switch]$CloseDemo,[switch]$CorrectionsDemo,[switch]$ExportsDemo,[switch]$BeneficiariesDemo,[switch]$RevisionsDemo,[switch]$TaxDemo,[switch]$QuarterDemo,[ValidateSet('InAttend','InAttendProduction')][string]$Database='InAttend')
+param([string]$BackupName,[switch]$CheckDemoPayroll,[switch]$WithFirstLog,[switch]$Rehearse115,[switch]$Rehearse142,[switch]$WithAllLogs,[switch]$CloseDemo,[switch]$CorrectionsDemo,[switch]$ExportsDemo,[switch]$BeneficiariesDemo,[switch]$RevisionsDemo,[switch]$TaxDemo,[switch]$QuarterDemo,[ValidateSet('InAttend','InAttendProduction')][string]$Database='InAttend')
 $ErrorActionPreference='Stop'
 $rehearsals=@($CloseDemo,$CorrectionsDemo,$ExportsDemo,$BeneficiariesDemo,$RevisionsDemo,$TaxDemo,$QuarterDemo | Where-Object {$_})
 if($rehearsals.Count -gt 1){throw 'Select one payroll rehearsal.'}
@@ -17,6 +17,9 @@ if($CloseDemo){
 }
 if($WithAllLogs -and $WithFirstLog){throw 'Choose one log replay mode.'}
 if($Rehearse115 -and (!$BackupName -or $WithFirstLog -or $WithAllLogs)){throw 'Choose a specific pre-upgrade full backup without forward replay.'}
+if($Rehearse142 -and ($Database -ne 'InAttendProduction' -or !$BackupName -or $WithFirstLog -or $WithAllLogs)){
+  throw 'Rehearse 142 only on a specific production full backup.'
+}
 $limit=if($Rehearse115){115}else{2147483647}
 if($BackupName -and $BackupName -notmatch ('^'+$Database+'_inattend_managed_\d{8}_\d{6}_[0-9a-f]{32}\.bak$')){throw 'Expected a managed InAttend backup filename.'}
 $scratch=$Database+'_Restore_'+[Guid]::NewGuid().ToString('N')
@@ -106,9 +109,9 @@ END;
 IF ISNULL(DB_ID(N'$scratch'),0)<>@id OR (SELECT COUNT(*) FROM sys.master_files WHERE database_id=@id)<>2
  OR (SELECT COUNT(*) FROM sys.master_files WHERE database_id=@id AND physical_name IN (@data,@log))<>2
  THROW 51000,'Scratch identity mismatch. Cleanup stopped.',1;
-IF $([int]$CloseDemo.IsPresent)=1 AND @failure IS NULL
+IF $([int]($CloseDemo -or $Rehearse142))=1 AND @failure IS NULL
 BEGIN
- ALTER DATABASE [$scratch] SET MULTI_USER;
+ IF $([int]$CloseDemo.IsPresent)=1 ALTER DATABASE [$scratch] SET MULTI_USER;
  RETURN;
 END;
 DROP DATABASE [$scratch];
@@ -118,24 +121,33 @@ IF @failure IS NOT NULL THROW 51000,@failure,1;
 Write-Host "Recovery target $scratch"
 & sqlcmd -S localhost -d master -E -C -b -W -Q $sql
 if($LASTEXITCODE){throw "Recovery drill failed. Inspect $scratch before cleanup."}
-if($CloseDemo){
-  Push-Location $root
+if($CloseDemo -or $Rehearse142){
+  Push-Location "$PSScriptRoot\..\.."
   try{
-    $options=@()
-    if($QuarterDemo){$options+='--quarter'}
-    if($TaxDemo){$options+='--tax'}
-    if($RevisionsDemo){$options+='--revisions'}
-    if($BeneficiariesDemo){
-      foreach($pass in 1,2){
-        & sqlcmd -S localhost -d $scratch -E -C -b -W -v "Target=$scratch" -i scripts/mssql/demo-beneficiaries.sql
-        if($LASTEXITCODE){throw 'Demo beneficiary update failed.'}
+    if($Rehearse142){
+      . "$PSScriptRoot\upgrade-142.ps1"
+      Invoke-InAttend142 -Target $scratch
+      Invoke-InAttend142 -Target $scratch -Undo
+      Invoke-InAttend142 -Target $scratch
+      & sqlcmd.exe -S localhost -E -C -b -d $scratch -Q 'DBCC CHECKDB WITH NO_INFOMSGS,ALL_ERRORMSGS;'
+      if($LASTEXITCODE){throw 'Post-upgrade integrity check failed'}
+    }else{
+      $options=@()
+      if($QuarterDemo){$options+='--quarter'}
+      if($TaxDemo){$options+='--tax'}
+      if($RevisionsDemo){$options+='--revisions'}
+      if($BeneficiariesDemo){
+        foreach($pass in 1,2){
+          & sqlcmd -S localhost -d $scratch -E -C -b -W -v "Target=$scratch" -i scripts/mssql/demo-beneficiaries.sql
+          if($LASTEXITCODE){throw 'Demo beneficiary update failed.'}
+        }
+        $options+='--beneficiaries'
       }
-      $options+='--beneficiaries'
+      if($CorrectionsDemo){$options+='--corrections'}
+      if($ExportsDemo){$options+='--exports'}
+      & node.exe scripts/mssql/close-demo.mjs $scratch @options
+      if($LASTEXITCODE){throw 'Demo closing checks failed.'}
     }
-    if($CorrectionsDemo){$options+='--corrections'}
-    if($ExportsDemo){$options+='--exports'}
-    & node.exe scripts/mssql/close-demo.mjs $scratch @options
-    if($LASTEXITCODE){throw 'Demo closing checks failed.'}
   }finally{
     Pop-Location
     $cleanup=@"

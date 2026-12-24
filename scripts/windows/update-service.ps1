@@ -1,6 +1,7 @@
 # Run from an extracted, trusted release, never the live scripts directory.
 [CmdletBinding()]
 param([ValidateSet('Check','Upgrade','Rollback')][string]$Mode='Check',
+      [switch]$Upgrade142,
       [ValidatePattern('^[0-9a-f]{32}$')][string]$Snapshot,
       [ValidateSet('InAttend','InAttendProduction')][string]$Database='InAttend')
 $ErrorActionPreference='Stop'
@@ -46,14 +47,14 @@ function Confirm-InAttendTree([string]$Folder){
     if(!(Test-Path -LiteralPath "$Folder\$file" -PathType Leaf)){throw "Missing $file"}
   }
 }
-function Confirm-InAttendRunning {
+function Confirm-InAttendRunning([string]$Checker=$release) {
   for($i=0;$i -lt 30;$i++){
     Start-Sleep -Seconds 1
     if((Get-Service InAttend).Status -ne 'Running'){throw 'InAttend stopped'}
     try{if((Invoke-RestMethod 'http://127.0.0.1:3000/api/health' -TimeoutSec 2 -MaximumRedirection 0).ok){break}}catch{}
   }
   if($i -eq 30){throw 'Startup timeout'}
-  & node.exe "$release\scripts\mssql\check-local.mjs" $Database
+  & node.exe "$Checker\scripts\mssql\check-local.mjs" $Database
   if($LASTEXITCODE){throw 'Schema or API validation failed'}
   if(Test-Path "$root\lan-private"){
     & node.exe "$release\scripts\windows\check-lan.mjs" "$root\InAttend-LAN.cer" --allow-renewal-window
@@ -80,10 +81,23 @@ try{
     $source=Join-Path $history $Snapshot
     $candidate=Get-Content -LiteralPath "$source\boundary.txt"
   }else{$candidate=Get-InAttendBoundary $release}
-  if(Compare-Object $boundary $candidate){throw 'Dependencies, service host or migrations differ. Separate upgrade plan required.'}
+  $delta=@(Compare-Object $boundary $candidate)
+  if($Upgrade142){
+    if($Mode -eq 'Rollback' -or $Database -cne 'InAttendProduction'){throw '142 requires production Check or Upgrade'}
+    # Permit only the two reviewed additions. All old files and dependencies must match.
+    $extra=@(foreach($engine in 'mssql','postgres'){
+      $relative="\migrations\$engine\0142_self_overtime_multiplier.sql"
+      "$relative $((Get-FileHash -LiteralPath ($release+$relative)).Hash)"
+    })
+    if($delta.Count -ne 2 -or ($delta | Where-Object SideIndicator -ne '=>') -or
+       (Compare-Object $extra $delta.InputObject)){throw 'Only the 141 to 142 migration is supported'}
+    . "$release\scripts\mssql\upgrade-142.ps1"
+    $parts+='migrations'
+  }elseif($delta.Count){throw 'Dependencies, service host or migrations differ. Separate upgrade plan required.'}
   Confirm-InAttendTree $root
   Confirm-InAttendTree $source
-  if($Mode -ne 'Rollback'){Confirm-InAttendRunning}
+  if($Upgrade142){Confirm-InAttendRunning $root}
+  elseif($Mode -ne 'Rollback'){Confirm-InAttendRunning}
   if($Mode -eq 'Check'){Write-Output 'Compatible application release';return}
   $id=[guid]::NewGuid().ToString('N')
   $stage="$history\stage-$id"
@@ -104,7 +118,12 @@ try{
   }
   Write-Output "Previous application snapshot $id"
   if((Get-Service InAttend).Status -ne 'Stopped'){Stop-Service InAttend -ErrorAction Stop}
+  $migrated=$false
   try{
+    if($Upgrade142){
+      Invoke-InAttend142 -Target $Database
+      $migrated=$true
+    }
     foreach($part in $parts){
       [IO.Directory]::Move("$root\$part","$old\$part")
       [IO.Directory]::Move("$stage\$part","$root\$part")
@@ -116,6 +135,7 @@ try{
   }catch{
     $reason=$_.Exception.Message
     if((Get-Service InAttend).Status -ne 'Stopped'){Stop-Service InAttend -ErrorAction Stop}
+    if($migrated){Invoke-InAttend142 -Target $Database -Undo}
     New-Item -ItemType Directory -Path $failed | Out-Null
     foreach($part in $parts){
       if(Test-Path -LiteralPath "$old\$part"){
@@ -124,7 +144,7 @@ try{
       }
     }
     Start-Service InAttend
-    Confirm-InAttendRunning
+    Confirm-InAttendRunning $root
     throw "Previous application restored after failure: $reason"
   }
 }finally{if($lock){$lock.Dispose()}}
