@@ -1,3 +1,4 @@
+import {assertWorkModeAllowed,assertNoWorkModeOverlap} from './onBehalfPeriodGuard.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { approvalTeamPredicate } from './approvalTeamScope.js';
@@ -42,8 +43,8 @@ export function registerManagerOnBehalf(app,{db,auth,wrap,audit}) {
       if(locks.length)throw fail(`Period ${locks[0].period} is locked.`,409);
       if(d.kind==='work_mode'){
         if(!d.mode)throw fail('Work mode is required.',400);
-        const overlap=await q("SELECT id FROM work_mode_requests WHERE company_id=? AND employee_id=? AND status IN ('Pending','Approved') AND start_date<=? AND end_date>=?",[c,d.employeeId,d.to,d.from]);
-        if(overlap.length)throw fail('A pending or approved WFH/On-Duty request overlaps these dates.',409);
+        await assertWorkModeAllowed(q,c,{employee_id:d.employeeId,start_date:d.from,end_date:d.to});
+        await assertNoWorkModeOverlap(q,c,d.employeeId,d.from,d.to);
         await q('INSERT INTO work_mode_requests(id,company_id,employee_id,mode,start_date,end_date,location_note,reason,status,submitted_by,submitted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',[id,c,d.employeeId,d.mode,d.from,d.to,'Submitted by manager',d.reason,'Pending',req.user.id,now]);
       }else{
         const calendars=await q('SELECT weekly_off_days FROM leave_calendars WHERE company_id=?',[c]);

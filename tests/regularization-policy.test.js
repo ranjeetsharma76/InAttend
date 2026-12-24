@@ -221,7 +221,11 @@ test('Bulk Shift-Group & Anomaly-Filtered Regularization + Enterprise Regulariza
   const workMode=await req('/api/team/requests/on-behalf','POST',{kind:'work_mode',employeeId:nyEmployee,from:localDate,to:localDate,mode:'WFH',reason:'Terminal outage'},mgrCookie);
   assert.equal(workMode.status,201,await workMode.clone().text());
   const workModeId=(await workMode.json()).id;
-  const leave=await req('/api/team/requests/on-behalf','POST',{kind:'leave',employeeId:nyEmployee,from:localDate,to:localDate,reason:'Medical appointment'},mgrCookie);
+  const requestLeave = day => req('/api/team/requests/on-behalf','POST',{kind:'leave',employeeId:nyEmployee,from:day,to:day,reason:'Medical appointment'},mgrCookie);
+  assert.equal((await requestLeave(localDate)).status,409);
+  // Keep the leave in the same period as WFH for the closing checks, on a distinct date.
+  const leaveDate = localDate.endsWith('-01') ? utcYmdOffset(-1) : utcYmdOffset(-3);
+  const leave=await requestLeave(leaveDate);
   assert.equal(leave.status,201,await leave.clone().text());
   const leaveId=(await leave.json()).id;
   const draftRes=await json(req('/api/payroll/drafts','POST',{period:localDate.slice(0,7)},admin));

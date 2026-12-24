@@ -757,6 +757,7 @@ export function registerShiftMastersAndOutcomes(app, { db, auth, can, canAtSiteR
     const id = randomUUID();
     await requestScopedDb(db,req.user).transaction(async q => {
       const me = await linked(q, req.user), c = req.user.company_id;
+      await q('UPDATE companies SET name=name WHERE id=?',[c]);
       const myR = await q("SELECT * FROM active_shift_rosters WHERE id=? AND company_id=? AND employee_id=? AND status='Published'", [d.requesterRosterId, c, me]);
       if (!myR.length) throw fail('Your published shift was not found.', 404);
       const colR = await q("SELECT * FROM active_shift_rosters WHERE id=? AND company_id=? AND status='Published'", [d.colleagueRosterId, c]);
@@ -765,6 +766,11 @@ export function registerShiftMastersAndOutcomes(app, { db, auth, can, canAtSiteR
       if (Date.parse(myR[0].capture_start) <= Date.now() || Date.parse(colR[0].capture_start) <= Date.now()) {
         throw fail('Only future shifts can be swapped.', 409);
       }
+      const pending = await q(
+        "SELECT id FROM shift_swap_requests WHERE company_id=? AND status IN ('PendingColleague','PendingManager') AND (requester_roster_id IN (?,?) OR colleague_roster_id IN (?,?))",
+        [c, d.requesterRosterId, d.colleagueRosterId, d.requesterRosterId, d.colleagueRosterId]
+      );
+      if (pending.length) throw fail('A shift already has a pending swap. Resolve it before requesting another.', 409);
       await checkPeriodClosingLock(q, c, myR[0].shift_date);
       await checkPeriodClosingLock(q, c, colR[0].shift_date);
       await q(
@@ -780,6 +786,7 @@ export function registerShiftMastersAndOutcomes(app, { db, auth, can, canAtSiteR
     const d = z.object({ decision: z.enum(['Accept', 'Decline']) }).parse(req.body);
     await requestScopedDb(db,req.user).transaction(async q => {
       const me = await linked(q, req.user), c = req.user.company_id;
+      await q('UPDATE companies SET name=name WHERE id=?',[c]);
       const rows = await q('SELECT * FROM shift_swap_requests WHERE id=? AND company_id=? AND colleague_employee_id=?', [req.params.id, c, me]);
       if (!rows.length) throw fail('Swap request not found.', 404);
       if (rows[0].status !== 'PendingColleague') throw fail('Colleague response already recorded.', 409);
@@ -839,6 +846,7 @@ export function registerShiftMastersAndOutcomes(app, { db, auth, can, canAtSiteR
     const d = z.object({ decision: z.enum(['Approved', 'Rejected']), reason: text(1, 500) }).parse(req.body);
     await requestScopedDb(db,req.user).transaction(async q => {
       const c = req.user.company_id;
+      await q('UPDATE companies SET name=name WHERE id=?',[c]);
       const rows = await q('SELECT * FROM shift_swap_requests WHERE id=? AND company_id=?', [req.params.id, c]);
       if (!rows.length) throw fail('Swap request not found.', 404);
       const swap = rows[0];
@@ -883,6 +891,13 @@ export function registerShiftMastersAndOutcomes(app, { db, auth, can, canAtSiteR
         );
         await q('INSERT INTO shift_roster_revisions(id,company_id,roster_id,before_data,after_data,reason,actor_id,created_at) VALUES(?,?,?,?,?,?,?,?)', [randomUUID(), c, rr.id, JSON.stringify(rr), JSON.stringify({ swappedWith: cr.id, shift_date: cr.shift_date, shift_start: cr.shift_start, shift_end: cr.shift_end }), `Approved shift swap: ${d.reason}`, req.user.id, now]);
         await q('INSERT INTO shift_roster_revisions(id,company_id,roster_id,before_data,after_data,reason,actor_id,created_at) VALUES(?,?,?,?,?,?,?,?)', [randomUUID(), c, cr.id, JSON.stringify(cr), JSON.stringify({ swappedWith: rr.id, shift_date: rr.shift_date, shift_start: rr.shift_start, shift_end: rr.shift_end }), `Approved shift swap: ${d.reason}`, req.user.id, now]);
+      }
+      if (d.decision === 'Approved') {
+        // Supersede older competing requests created before pending swaps were exclusive.
+        await q(
+          "UPDATE shift_swap_requests SET status='Rejected',manager_decided_by=?,manager_decided_at=?,decision_reason=? WHERE company_id=? AND id<>? AND status IN ('PendingColleague','PendingManager') AND (requester_roster_id IN (?,?) OR colleague_roster_id IN (?,?))",
+          [req.user.id, now, 'Roster changed after a different swap was approved.', c, swap.id, swap.requester_roster_id, swap.colleague_roster_id, swap.requester_roster_id, swap.colleague_roster_id]
+        );
       }
       await q('UPDATE shift_swap_requests SET status=?,manager_decided_by=?,manager_decided_at=?,decision_reason=? WHERE id=? AND company_id=?', [d.decision, req.user.id, now, d.reason, swap.id, c]);
       await audit(q, req.user, 'shift_swap.' + d.decision.toLowerCase(), swap.id);

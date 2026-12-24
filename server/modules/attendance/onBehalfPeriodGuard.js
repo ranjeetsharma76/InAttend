@@ -3,16 +3,25 @@ import {sealedPeriodForPunch} from '../../sealed-time.js';
 const fail=message=>Object.assign(new Error(message),{status:409});
 const localDay=(instant,zone)=>new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(instant));
 
-export async function assertLeavePeriodOpen(q,company,request){
+export async function assertAttendancePeriodOpen(q,company,request){
  const rows=await q("SELECT d.period FROM payroll_period_drafts d JOIN payroll_reconciliation r ON r.company_id=d.company_id AND r.draft_id=d.id WHERE d.company_id=? AND d.period>=? AND d.period<=? AND r.state IN ('Closing','Sealed')",[company,request.start_date.slice(0,7),request.end_date.slice(0,7)]);
  if(rows.length)throw fail(`Period ${rows[0].period} is locked.`);
 }
 
-// An on-behalf request can remain pending while payroll enters reconciliation.
-export async function assertOnBehalfWorkModePeriodOpen(q,company,request){
- if(request.location_note!=='Submitted by manager')return;
- const rows=await q("SELECT d.period FROM payroll_period_drafts d JOIN payroll_reconciliation r ON r.company_id=d.company_id AND r.draft_id=d.id WHERE d.company_id=? AND d.period>=? AND d.period<=? AND r.state IN ('Closing','Sealed')",[company,request.start_date.slice(0,7),request.end_date.slice(0,7)]);
- if(rows.length)throw fail(`Period ${rows[0].period} is locked.`);
+export async function assertNoWorkModeOverlap(q,company,employee,from,to){
+ const rows=await q("SELECT id FROM work_mode_requests WHERE company_id=? AND employee_id=? AND status IN ('Pending','Approved') AND start_date<=? AND end_date>=?",[company,employee,to,from]);
+ if(rows.length)throw fail('A pending or approved WFH/On-Duty request overlaps these dates.');
+}
+
+export async function assertLeavePeriodOpen(q,company,request){
+ await assertAttendancePeriodOpen(q,company,request);
+ await assertNoWorkModeOverlap(q,company,request.employee_id,request.start_date,request.end_date);
+}
+
+export async function assertWorkModeAllowed(q,company,request){
+ await assertAttendancePeriodOpen(q,company,request);
+ const leave=await q("SELECT id FROM leave_requests WHERE company_id=? AND employee_id=? AND status IN ('Pending','L1 Approved','Approved') AND start_date<=? AND end_date>=?",[company,request.employee_id,request.end_date,request.start_date]);
+ if(leave.length)throw fail('A pending or approved leave request overlaps these dates.');
 }
 
 // Recheck at approval time: a period may have entered reconciliation after

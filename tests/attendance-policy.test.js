@@ -22,6 +22,25 @@ test('overtime approval is scoped, evidence-bound and exception reviews preserve
  const created=await req('/api/self/overtime','POST',{rosterId:roster,minutes:20,reason:'Work'},w);assert.equal(created.status,201);const id=(await created.json()).id;
  assert.equal((await req('/api/self/overtime','POST',{rosterId:roster,minutes:30,reason:'Duplicate'},w)).status,409);
  assert.equal((await req(`/api/team/overtime/${id}/decision`,'POST',{decision:'Approved',reason:'Checked'},outsider)).status,404);
+ const work={mode:'WFH',startDate:'2020-01-03',endDate:'2020-01-03',reason:'Remote work'};
+ const submitted=await req('/api/self/work-modes','POST',work,w);
+ assert.equal(submitted.status,201);
+ const workId=(await submitted.json()).id;
+ const draft=await req('/api/payroll/drafts','POST',{period:'2020-01'},admin);
+ const path='/api/payroll/drafts/'+(await draft.json()).id+'/reconciliation';
+ assert.equal((await req(path,'POST',{state:'Closing',reasonCode:'review',reason:'Test attendance lock'},admin)).status,204);
+ const approval={decision:'Approved',reason:'Checked'};
+ for(const url of ['/api/team/overtime/'+id+'/decision','/api/team/work-modes/'+workId+'/decision']){
+   const result=await req(url,'POST',approval,m);
+   assert.equal(result.status,409);
+   assert.match((await result.json()).error,/locked/);
+ }
+ const batch=await req('/api/team/work-modes/bulk-decision','POST',{...approval,ids:[workId]},m);
+ assert.equal((await batch.json()).processed,0);
+ const late=await req('/api/self/work-modes','POST',{...work,mode:'OnDuty',startDate:'2020-01-04',endDate:'2020-01-04'},w);
+ assert.equal(late.status,409);
+ assert.equal((await req(path,'POST',{state:'Reopened',reasonCode:'correction',reason:'Continue review'},admin)).status,204);
+ assert.equal((await req('/api/team/work-modes/'+workId+'/decision','POST',approval,m)).status,204);
  await punch('2020-01-02T13:00:00.000Z','IN');assert.equal((await req(`/api/team/overtime/${id}/decision`,'POST',{decision:'Approved',reason:'Checked'},m)).status,409);
  assert.equal((await req(`/api/team/overtime/${id}/decision`,'POST',{decision:'Rejected',reason:'Evidence changed'},m)).status,204);
  assert.equal((await req(`/api/attendance/rosters/${roster}/reviews`,'POST',{disposition:'Correction required',reason:'Missing punch'},admin)).status,201);

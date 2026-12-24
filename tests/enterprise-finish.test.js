@@ -99,6 +99,8 @@ test('shift masters versioning, roster planning, rest checks, swaps, and attenda
   const swapCreate = await req('/api/self/swaps', 'POST', { requesterRosterId: r1Id, colleagueRosterId: r2Id, reason: 'Family commitment' }, asha);
   assert.equal(swapCreate.status, 201);
   const swapId = (await swapCreate.json()).id;
+  const reverse = { requesterRosterId:r2Id, colleagueRosterId:r1Id, reason:'Competing swap' };
+  assert.equal((await req('/api/self/swaps','POST',reverse,vikram)).status,409);
   const pagedSwaps=await req('/api/team/swaps/paged?page=1&pageSize=1','GET',null,mgr);
   assert.equal(pagedSwaps.status,200);
   const swapPage=await pagedSwaps.json();
@@ -113,6 +115,7 @@ test('shift masters versioning, roster planning, rest checks, swaps, and attenda
   assert.equal((await req('/api/employee-accounts','POST',{employeeId:outsideId,username:'outside-manager',password,role:'manager'},admin)).status,201);
   const outside=await login('outside-manager');
   assert.equal((await req(`/api/team/swaps/${swapId}/decision`,'POST',{decision:'Rejected',reason:'Out of scope'},outside)).status,404);
+  assert.equal((await req('/api/self/swaps','POST',reverse,vikram)).status,409);
   // A neighboring overnight shift can become incompatible after the request
   // was created. Approval must recheck the recipient's rest gap atomically.
   const adjacentRes=await req('/api/rosters/from-master','POST',{employeeId:e2Id,dates:[d2],shiftMasterId:nightId,status:'Published'},mgr);

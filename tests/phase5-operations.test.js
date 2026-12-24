@@ -167,6 +167,13 @@ test('Phase 5: Bulk Manager Approvals, Who-Is-Away Calendar & Attendance Outcome
     mode: 'OnDuty', startDate: '2026-08-14', endDate: '2026-08-14', locationNote: 'Client site', reason: 'Deployment',
   }, kiran))).id;
 
+  assert.equal((await req('/api/self/work-modes','POST',{
+    mode:'WFH',startDate:'2026-08-11',endDate:'2026-08-12',reason:'Already on leave',
+  },rohan)).status,409);
+  assert.equal((await req('/api/self/leave','POST',{
+    leaveTypeId,from:'2026-08-14',to:'2026-08-14',reason:'Already working remotely',
+  },rohan)).status,409);
+
   const bulkWmRes = await json(req('/api/team/work-modes/bulk-decision', 'POST', {
     ids: [wm1, wmOther], decision: 'Approved', reason: 'Approved for sprint',
   }, mgr));

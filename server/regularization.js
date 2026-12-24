@@ -11,7 +11,7 @@ import {buildReportingTree} from './heatmap.js';
 import {evaluateRegularizationPolicy} from './regularization-policy.js';
 import {getEffectiveManagerEmployeeIds} from './security-governance.js';
 import {neutralizeCsvCell} from '../shared/imports/csvUtils.js';
-import {assertOnBehalfPeriodOpen,assertOnBehalfWorkModePeriodOpen} from './modules/attendance/onBehalfPeriodGuard.js';
+import {assertAttendancePeriodOpen,assertNoWorkModeOverlap,assertOnBehalfPeriodOpen,assertWorkModeAllowed} from './modules/attendance/onBehalfPeriodGuard.js';
 
 const fail=(message,status)=>Object.assign(new Error(message),{status});
 const isoDate=z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v=>{const t=new Date(`${v}T00:00:00.000Z`);return Number.isFinite(t.getTime())&&t.toISOString().slice(0,10)===v},'Invalid date.');
@@ -753,8 +753,8 @@ export function registerRegularization(app,{db,auth,wrap,audit}){
       await q('UPDATE companies SET name=name WHERE id=?',[req.user.company_id]);
       const mgr=await q('SELECT manager_employee_id FROM reporting_lines WHERE company_id=? AND employee_id=?',[req.user.company_id,employee]);
       if(!mgr.length)throw fail('No reporting manager is assigned.',400);
-      const overlap=await q("SELECT id FROM work_mode_requests WHERE company_id=? AND employee_id=? AND status IN ('Pending','Approved') AND start_date<=? AND end_date>=?",[req.user.company_id,employee,d.endDate,d.startDate]);
-      if(overlap.length)throw fail('A pending or approved WFH/On-Duty request already overlaps these dates.',409);
+      await assertWorkModeAllowed(q,req.user.company_id,{employee_id:employee,start_date:d.startDate,end_date:d.endDate});
+      await assertNoWorkModeOverlap(q,req.user.company_id,employee,d.startDate,d.endDate);
       await q('INSERT INTO work_mode_requests(id,company_id,employee_id,mode,start_date,end_date,location_note,reason,status,submitted_by,submitted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',[id,req.user.company_id,employee,d.mode,d.startDate,d.endDate,d.locationNote||null,d.reason,'Pending',req.user.id,new Date().toISOString()]);
       await audit(q,req.user,'work_mode.requested',id);
     });
@@ -765,11 +765,12 @@ export function registerRegularization(app,{db,auth,wrap,audit}){
     await db.scopedTransaction(req.user,async q=>{
       const employee=await linked(q,req.user);
       await q('UPDATE companies SET name=name WHERE id=?',[req.user.company_id]);
-      const rows=await q('SELECT id,status,start_date FROM work_mode_requests WHERE id=? AND company_id=? AND employee_id=?',[id,req.user.company_id,employee]);
+      const rows=await q('SELECT id,status,start_date,end_date FROM work_mode_requests WHERE id=? AND company_id=? AND employee_id=?',[id,req.user.company_id,employee]);
       if(!rows.length)throw fail('Request not found.',404);
       const r=rows[0];
       if(!['Pending','Approved'].includes(r.status))throw fail('Only pending or approved requests can be cancelled.',409);
       const today=new Date().toISOString().slice(0,10);
+      if(r.status==='Approved')await assertAttendancePeriodOpen(q,req.user.company_id,r);
       if(r.status==='Approved'&&r.start_date<today)throw fail('Past approved WFH/On-Duty requests cannot be cancelled.',409);
       await q('UPDATE work_mode_requests SET status=? WHERE id=? AND company_id=?',['Cancelled',id,req.user.company_id]);
       await audit(q,req.user,'work_mode.cancelled',id);
@@ -798,7 +799,7 @@ export function registerRegularization(app,{db,auth,wrap,audit}){
       const w=rows[0];
       if(w.employee_id===me||w.submitted_by===req.user.id)throw fail('You cannot decide your own request.',403);
       if(w.status!=='Pending')throw fail('Request has already been decided.',409);
-      if(d.decision==='Approved')await assertOnBehalfWorkModePeriodOpen(q,req.user.company_id,w);
+      if(d.decision==='Approved')await assertWorkModeAllowed(q,req.user.company_id,w);
       await q('UPDATE work_mode_requests SET status=?,decided_by=?,decided_at=?,decision_reason=? WHERE id=? AND company_id=?',[d.decision,req.user.id,new Date().toISOString(),d.reason,id,req.user.company_id]);
       await audit(q,req.user,'work_mode.'+d.decision.toLowerCase(),id);
     });
@@ -850,7 +851,7 @@ export function registerRegularization(app,{db,auth,wrap,audit}){
         if(w.employee_id===me||w.submitted_by===req.user.id){skipped.push({id,name:w.display_name,error:'You cannot decide your own request.'});continue}
         if(w.status!=='Pending'){skipped.push({id,name:w.display_name,error:'Request has already been decided.'});continue}
         if(d.decision==='Approved'){
-          try{await assertOnBehalfWorkModePeriodOpen(q,req.user.company_id,w)}catch(err){if(err.status!==409)throw err;skipped.push({id,name:w.display_name,error:err.message});continue}
+          try{await assertWorkModeAllowed(q,req.user.company_id,w)}catch(err){if(err.status!==409)throw err;skipped.push({id,name:w.display_name,error:err.message});continue}
         }
         await q('UPDATE work_mode_requests SET status=?,decided_by=?,decided_at=?,decision_reason=? WHERE id=? AND company_id=?',[d.decision,req.user.id,new Date().toISOString(),d.reason,id,req.user.company_id]);
         await audit(q,req.user,'work_mode.'+d.decision.toLowerCase(),id);

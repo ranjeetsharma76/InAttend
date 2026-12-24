@@ -1,3 +1,4 @@
+import {assertNoWorkModeOverlap} from './modules/attendance/onBehalfPeriodGuard.js';
 import {requestScopedDb} from './db-scoped-view.js';
 import {loadLocalDayMap,localDayExpr} from './site-scope.js';
 import { randomUUID } from 'node:crypto';
@@ -34,6 +35,7 @@ async function generalType(q,companyId){const r=await q('SELECT id FROM leave_ty
 
 // Called when a request is submitted. Returns the leave type to store, or null for legacy untyped requests.
 export async function checkRequestType(q,user,employeeId,leaveTypeId,leaveDays,{from,to}){
+  await assertNoWorkModeOverlap(q,user.company_id,employeeId,from,to);
   // All three submission paths hold the company write lock until insertion.
   const overlaps=await q(
     "SELECT id FROM leave_requests WHERE company_id=? AND employee_id=? AND status IN ('Pending','L1 Approved','Approved') AND start_date<=? AND end_date>=?",
