@@ -60,7 +60,7 @@ export async function insertIdempotentLedgerEntry(q, {
  */
 export async function computeRuleAccrualPlan(q, companyId, { leaveTypeId, runKind, periodKey }) {
   const ruleRows = await q(
-    `SELECT r.*, t.code, t.name, t.prorate_mid_period, t.min_service_days, t.annual_entitlement
+    `SELECT r.*, t.code, t.name, t.status AS type_status, t.tracks_balance, t.prorate_mid_period, t.min_service_days, t.annual_entitlement
      FROM leave_accrual_rules r
      JOIN leave_types t ON t.id=r.leave_type_id AND t.company_id=r.company_id
      WHERE r.company_id=? AND r.leave_type_id=?`,
@@ -68,6 +68,17 @@ export async function computeRuleAccrualPlan(q, companyId, { leaveTypeId, runKin
   );
   if (!ruleRows.length) throw fail('Configure an accrual rule for this leave type first.', 400);
   const rule = ruleRows[0];
+  if (Number(rule.enabled) === 0 || Number(rule.tracks_balance) === 0 || (rule.type_status && rule.type_status !== 'Active')) {
+    throw fail('Enable the rule and its tracked leave type before running accruals.', 409);
+  }
+  const cadence = runKind === 'year_end_rollover' ? 'annual' : rule.cadence;
+  const formats = {
+    monthly: [/^\d{4}-(0[1-9]|1[0-2])$/, 'YYYY-MM'],
+    quarterly: [/^\d{4}-Q[1-4]$/, 'YYYY-Q1 to YYYY-Q4'],
+    annual: [/^\d{4}$/, 'YYYY'],
+  };
+  const [pattern, format] = formats[cadence];
+  if (!pattern.test(periodKey)) throw fail(`Use ${format} for this run.`);
 
   const prior = await q(
     'SELECT id, executed_at FROM leave_accrual_runs WHERE company_id=? AND run_kind=? AND period_key=? AND leave_type_id=?',
@@ -83,6 +94,13 @@ export async function computeRuleAccrualPlan(q, companyId, { leaveTypeId, runKin
     periodStart = `${periodKey}-01`;
     periodEnd = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
     daysInPeriod = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  }
+
+  if (cadence === 'quarterly') {
+    const year = Number(periodKey.slice(0, 4));
+    const endMonth = Number(periodKey.at(-1)) * 3;
+    periodStart = new Date(Date.UTC(year, endMonth - 3, 1)).toISOString().slice(0, 10);
+    periodEnd = new Date(Date.UTC(year, endMonth, 0)).toISOString().slice(0, 10);
   }
 
   const emps = await q(
@@ -120,7 +138,9 @@ export async function computeRuleAccrualPlan(q, companyId, { leaveTypeId, runKin
     if (runKind === 'accrual') {
       const hireDate = e.hire_date || periodStart;
       const serviceDays = Math.floor((Date.parse(periodEnd + 'T00:00:00Z') - Date.parse(hireDate + 'T00:00:00Z')) / 86400000);
-      if (minServiceDays > 0 && serviceDays < minServiceDays) {
+      if (!e.hire_date || hireDate > periodEnd || (e.end_date && e.end_date < periodStart)) {
+        note = 'Skipped (not employed during this period)';
+      } else if (minServiceDays > 0 && serviceDays < minServiceDays) {
         note = `Skipped (service ${Math.max(0, serviceDays)}d < ${minServiceDays}d minimum)`;
       } else {
         let baseCredit = creditDays;
@@ -171,6 +191,7 @@ export async function computeRuleAccrualPlan(q, companyId, { leaveTypeId, runKin
     leaveName: rule.name,
     runKind,
     periodKey,
+    effectiveDate: runKind === 'accrual' ? periodStart : periodEnd,
     alreadyExecuted: prior.length > 0,
     executedAt: prior[0]?.executed_at || null,
     employeesCount: items.length,
@@ -194,11 +215,7 @@ export async function executeRuleAccrualRun(q, { companyId, actorId, leaveTypeId
   }
 
   const now = new Date().toISOString();
-  const effDate = /^\d{4}-\d{2}$/.test(periodKey)
-    ? `${periodKey}-01`
-    : /^\d{4}$/.test(periodKey)
-      ? `${periodKey}-12-31`
-      : now.slice(0, 10);
+  const effDate = plan.effectiveDate;
 
   let processed = 0;
   let creditedDays = 0;
@@ -287,18 +304,27 @@ export async function executeMonthlyCompanyAccrual(q, { companyId, actorId, mont
   const byType = [];
 
   for (const t of types) {
-    if (t.accrual === 'yearly' && m !== 1) {
+    const rule = ruleMap.get(t.id);
+    if (rule && Number(rule.enabled) === 0) {
+      byType.push({ type: t.name, credited: 0, skipped: 0, note: 'Accrual rule disabled' });
+      continue;
+    }
+    const cadence = rule?.cadence || (t.accrual === 'yearly' ? 'annual' : 'monthly');
+    if (cadence === 'quarterly' && (m - 1) % 3 !== 0) {
+      byType.push({ type: t.name, credited: 0, skipped: 0, note: 'Quarterly accrual runs at quarter start' });
+      continue;
+    }
+    if (cadence === 'annual' && m !== 1) {
       byType.push({ type: t.name, credited: 0, skipped: 0, note: 'Yearly accrual runs in January' });
       continue;
     }
-    const rule = ruleMap.get(t.id);
     const creditDays = rule?.credit_days == null ? 0 : decimalToNumberExact(rule.credit_days);
     const configuredMax = rule?.max_balance == null ? 0 : decimalToNumberExact(rule.max_balance);
-    const baseAmount = t.accrual === 'monthly'
-      ? (rule && creditDays > 0 && rule.cadence === 'monthly' ? creditDays : divExact(t.annual_entitlement, 12, 2))
-      : decimalToNumberExact(t.annual_entitlement);
-    const maxBal = configuredMax > 0 ? configuredMax : null;
-    const periodKey = t.accrual === 'yearly' ? String(y) : month;
+    const baseAmount = rule?.credit_days != null ? creditDays
+      : cadence === 'monthly' ? divExact(t.annual_entitlement, 12, 2) : decimalToNumberExact(t.annual_entitlement);
+    const maxBal = rule?.max_balance != null ? configuredMax : null;
+    const periodKey = cadence === 'annual' ? String(y)
+      : cadence === 'quarterly' ? `${y}-Q${Math.ceil(m / 3)}` : month;
 
     let c = 0;
     let s = 0;
@@ -313,7 +339,7 @@ export async function executeMonthlyCompanyAccrual(q, { companyId, actorId, mont
 
       let amount = baseAmount;
       let proratedNote = '';
-      if (t.accrual === 'monthly' && Number(t.prorate_mid_period) !== 0 && (p.start_date > start || (p.end_date && p.end_date < end))) {
+      if (cadence === 'monthly' && Number(t.prorate_mid_period) !== 0 && (p.start_date > start || (p.end_date && p.end_date < end))) {
         const activeFrom = p.start_date > start ? p.start_date : start;
         const activeTo = p.end_date && p.end_date < end ? p.end_date : end;
         const employedDays = Math.max(1, Math.floor((Date.parse(activeTo + 'T00:00:00Z') - Date.parse(activeFrom + 'T00:00:00Z')) / 86400000) + 1);
@@ -347,7 +373,7 @@ export async function executeMonthlyCompanyAccrual(q, { companyId, actorId, mont
         effectiveDate: start,
         period: month,
         idempotencyKey: `accrual:${t.id}:${p.employee_id}:${periodKey}`,
-        reason: `${t.accrual === 'monthly' ? 'Monthly' : 'Yearly'} accrual ${periodKey}${proratedNote}`,
+        reason: `${cadence} accrual ${periodKey}${proratedNote}`,
         actorId,
       });
       if (inserted) {
@@ -400,7 +426,7 @@ export async function lapseExpiredLeaveAndCompOff(q, { companyId, actorId = null
   const expiredCo = await q(
     `SELECT id, employee_id, credit_days, work_date, expires_at
      FROM comp_off_requests
-     WHERE company_id=? AND status='Approved' AND expires_at IS NOT NULL AND expires_at<?`,
+     WHERE company_id=? AND status='Approved' AND expires_at IS NOT NULL AND expires_at<? ORDER BY expires_at, id`,
     [companyId, today]
   );
 
@@ -412,7 +438,13 @@ export async function lapseExpiredLeaveAndCompOff(q, { companyId, actorId = null
         [companyId, co.employee_id, coTypeId]
       );
       const curBal = round2(Number(balRows[0]?.bal || 0));
-      const toLapse = round2(Math.min(Math.max(0, curBal), Number(co.credit_days || 0)));
+      // Consume oldest credits first. A spent credit must never expire against a newer one.
+      const newer = await q(
+        "SELECT COALESCE(SUM(credit_days),0) AS days FROM comp_off_requests WHERE company_id=? AND employee_id=? AND status='Approved' AND expires_at>=?",
+        [companyId, co.employee_id, today]
+      );
+      const expirable = Math.max(0, subExact(curBal, Number(newer[0]?.days || 0)));
+      const toLapse = round2(Math.min(expirable, Number(co.credit_days || 0)));
       if (toLapse > 0) {
         const inserted = await insertIdempotentLedgerEntry(q, {
           companyId,

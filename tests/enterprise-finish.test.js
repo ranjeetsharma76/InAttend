@@ -214,6 +214,12 @@ test('leave proration, comp-off vs overtime exclusion, encashment, payroll overv
 
   assert.equal((await req('/api/self/comp-off', 'POST', { workDate: '2026-01-19', rosterId: rId, hoursWorked: 8, creditDays: 1, reason: 'Wrong date' }, emp)).status, 400);
   assert.equal((await req('/api/self/comp-off', 'POST', { workDate: '2026-02-30', hoursWorked: 8, creditDays: 1, reason: 'Invalid date' }, emp)).status, 400);
+  const dateOnly = { workDate: '2026-01-18', hoursWorked: 8, creditDays: 1, reason: 'Sunday release' };
+  const firstClaim = await req('/api/self/comp-off', 'POST', dateOnly, emp);
+  assert.equal(firstClaim.status, 201);
+  assert.equal((await req('/api/self/comp-off', 'POST', { ...dateOnly, rosterId: rId }, emp)).status, 409);
+  const firstClaimId = (await firstClaim.json()).id;
+  assert.equal((await req('/api/team/comp-off/' + firstClaimId + '/decision', 'POST', { decision: 'Rejected', reason: 'Attach roster' }, mgr)).status, 204);
   const coRes = await req('/api/self/comp-off', 'POST', { workDate: '2026-01-18', rosterId: rId, hoursWorked: 8, creditDays: 1, reason: 'Sunday release' }, emp);
   assert.equal(coRes.status, 201);
   const coId = (await coRes.json()).id;

@@ -34,8 +34,16 @@ export function LeaveAccrualPanel({canAdmin}:{canAdmin:boolean}){
     const map:Record<string,AccrualRule>={};
     for(const r of data.data.rules)map[r.leaveTypeId]=r;
     setDrafts(map);
-    if(!selectedType&&data.data.rules.length)setSelectedType(data.data.rules[0].leaveTypeId);
-  },[data.data,selectedType]);
+    setSelectedType(current=>map[current]?.enabled?current:data.data?.rules.find(r=>r.enabled)?.leaveTypeId||'');
+  },[data.data]);
+
+  const cadence=runKind==='year_end_rollover'?'annual':data.data?.rules.find(r=>r.leaveTypeId===selectedType)?.cadence||'monthly';
+  useEffect(()=>{
+    const now=new Date();
+    setPeriodKey(cadence==='monthly'?now.toISOString().slice(0,7):cadence==='quarterly'
+      ?`${now.getUTCFullYear()}-Q${Math.floor(now.getUTCMonth()/3)+1}`:String(now.getUTCFullYear()));
+    setPlan(null);
+  },[cadence,selectedType,runKind]);
 
   function patchDraft(id:string,patch:Partial<AccrualRule>){
     setDrafts(cur=>({...cur,[id]:{...cur[id],...patch}}));
@@ -51,6 +59,7 @@ export function LeaveAccrualPanel({canAdmin}:{canAdmin:boolean}){
         carryForwardCap:Number(r.carryForwardCap),lapseExcess:r.lapseExcess,enabled:r.enabled
       })});
       notifyToast(`Saved accrual rule for ${r.code}.`,'ok');
+      setPlan(null);
       await data.reload();
     }catch(e){setErr((e as Error).message)}finally{setBusy(false)}
   }
@@ -78,6 +87,7 @@ export function LeaveAccrualPanel({canAdmin}:{canAdmin:boolean}){
   if(data.error)return <Panel><ErrorState error={data.error} retry={data.reload}/></Panel>;
 
   const rules=Object.values(drafts);
+  const enabledRules=data.data?.rules.filter(r=>r.enabled)||[];
 
   return <div className="stack">
     <Panel title="Leave accrual & carry-forward policies" sub="Define periodic credit rules, maximum accumulation ceilings, and year-end carry-forward / lapse caps per tracked leave type.">
@@ -107,13 +117,14 @@ export function LeaveAccrualPanel({canAdmin}:{canAdmin:boolean}){
       <div className="panel-body" style={{display:'grid',gap:12}}>
         <div className="toolbar" style={{padding:0,minHeight:48,display:'flex',flexWrap:'wrap',gap:10,alignItems:'center'}}>
           <select value={selectedType} onChange={e=>{setSelectedType(e.target.value);setPlan(null)}} aria-label="Leave type" style={{width:190}}>
-            {rules.map(r=><option key={r.leaveTypeId} value={r.leaveTypeId}>{r.code} · {r.name}</option>)}
+            {!enabledRules.length&&<option value="">Enable a rule first</option>}
+            {enabledRules.map(r=><option key={r.leaveTypeId} value={r.leaveTypeId}>{r.code} · {r.name}</option>)}
           </select>
-          <select value={runKind} onChange={e=>{const next=e.target.value as 'accrual'|'year_end_rollover';setRunKind(next);setPeriodKey(next==='accrual'?new Date().toISOString().slice(0,7):String(new Date().getUTCFullYear()));setPlan(null)}} aria-label="Run type" style={{width:190}}>
+          <select value={runKind} onChange={e=>{const next=e.target.value as 'accrual'|'year_end_rollover';setRunKind(next);setPlan(null)}} aria-label="Run type" style={{width:190}}>
             <option value="accrual">Periodic Accrual Credit</option>
             <option value="year_end_rollover">Year-End Rollover &amp; Lapse</option>
           </select>
-          <input value={periodKey} onChange={e=>{setPeriodKey(e.target.value);setPlan(null)}} placeholder="YYYY-MM or YYYY" aria-label="Period key" style={{width:130}}/>
+          <input value={periodKey} onChange={e=>{setPeriodKey(e.target.value);setPlan(null)}} placeholder={cadence==='monthly'?'YYYY-MM':cadence==='quarterly'?'YYYY-Q1':'YYYY'} aria-label="Period key" style={{width:130}}/>
           <button type="button" className="button" disabled={busy||!selectedType} onClick={()=>void previewRun()}><RefreshCw size={13}/>Preview Batch</button>
           {canAdmin&&<button type="button" className="button primary" disabled={busy||!plan||plan.alreadyExecuted} onClick={()=>void executeRun()}><Play size={13}/>Execute &amp; Post to Ledger</button>}
         </div>

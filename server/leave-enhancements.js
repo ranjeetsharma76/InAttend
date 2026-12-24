@@ -73,9 +73,9 @@ export function registerLeaveAndPayrollEnhancements(app, { db, auth, can, wrap, 
         if (otByDate.length) throw fail('Overtime was already requested or approved for this date.', 409);
         const otAppr = await q("SELECT id FROM overtime_approvals WHERE company_id=? AND employee_id=? AND work_date=? AND status IN ('Pending','Approved')", [c, emp, d.workDate]);
         if (otAppr.length) throw fail('An overtime approval already exists for this date. The same date cannot be both paid as overtime and credited as comp-off.', 409);
-        const dupDate = await q("SELECT id FROM comp_off_requests WHERE company_id=? AND employee_id=? AND work_date=? AND status IN ('Pending','Approved')", [c, emp, d.workDate]);
-        if (dupDate.length) throw fail('Comp-off was already requested for this date.', 409);
       }
+      const dupDate = await q("SELECT id FROM comp_off_requests WHERE company_id=? AND employee_id=? AND work_date=? AND status IN ('Pending','Approved')", [c, emp, d.workDate]);
+      if (dupDate.length) throw fail('Comp-off was already requested for this date.', 409);
       const exp = new Date(Date.parse(d.workDate + 'T00:00:00Z') + 90 * 86400000).toISOString().slice(0, 10);
       await q(
         'INSERT INTO comp_off_requests(id,company_id,employee_id,roster_id,work_date,hours_worked,credit_days,reason,status,expires_at,submitted_by,submitted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
@@ -129,6 +129,8 @@ export function registerLeaveAndPayrollEnhancements(app, { db, auth, can, wrap, 
       }
       let ledgerEntryId = null;
       if (d.decision === 'Approved') {
+        const credited = await q("SELECT id FROM comp_off_requests WHERE company_id=? AND employee_id=? AND work_date=? AND status='Approved'", [c, r.employee_id, r.work_date]);
+        if (credited.length) throw fail('Comp-off was already approved for this date.', 409);
         if (r.roster_id) {
           const ot = await q("SELECT id FROM overtime_requests WHERE company_id=? AND roster_id=? AND status IN ('Pending','Approved')", [c, r.roster_id]);
           if (ot.length) throw fail('Cannot approve comp-off: an overtime request exists for this shift.', 409);

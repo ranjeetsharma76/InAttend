@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computeRuleAccrualPlan, executeMonthlyCompanyAccrual } from '../server/leave-accrual-service.js';
+import { computeRuleAccrualPlan, executeMonthlyCompanyAccrual, lapseExpiredLeaveAndCompOff } from '../server/leave-accrual-service.js';
 
 function queryFixture() {
   return async sql => {
@@ -35,4 +35,52 @@ test('monthly accrual rejects decimal inputs that cannot be represented without 
   await assert.rejects(executeMonthlyCompanyAccrual(makeQuery({}, { credit_days: unsafe }), options), RangeError);
   await assert.rejects(executeMonthlyCompanyAccrual(makeQuery({}, { max_balance: unsafe }), options), RangeError);
   await assert.rejects(executeMonthlyCompanyAccrual(makeQuery({}, { max_balance: '30' }, unsafe), options), RangeError);
+});
+
+test('accrual rules enforce cadence, eligibility, disabled and zero values', async () => {
+  const input = { leaveTypeId:'l', runKind:'accrual', periodKey:'2026-13' };
+  const rule = { cadence:'monthly', credit_days:1, enabled:1, max_balance:12 };
+  const q = async sql => {
+    if (sql.includes('FROM leave_accrual_rules')) return [{ ...rule, leave_type_id:'l' }];
+    if (sql.includes('FROM leave_types')) return [{ id:'l', accrual:'monthly', annual_entitlement:12 }];
+    if (sql.includes('FROM employments') && !sql.includes('FROM employees e')) return [{ employee_id:'e', start_date:'2026-01-01' }];
+    if (sql.includes('FROM employees e')) return [{ id:'e', hire_date:'2026-04-01' }];
+    if (sql.includes('SUM(days)')) return [{ bal:0 }];
+    if (sql.includes('FROM leave_accrual_runs')) return [];
+    throw Error(sql);
+  };
+  const batch = () => executeMonthlyCompanyAccrual(q, { companyId:'c', month:'2026-01' });
+  await assert.rejects(computeRuleAccrualPlan(q,'c',input), /YYYY-MM/);
+  input.periodKey='2026-01';
+  rule.enabled=0;
+  await assert.rejects(computeRuleAccrualPlan(q,'c',input), /Enable/);
+  assert.equal((await batch()).credited,0);
+  rule.enabled=1;
+  rule.max_balance=0;
+  assert.equal((await batch()).credited,0);
+  rule.max_balance=12;
+  rule.credit_days=0;
+  assert.equal((await batch()).credited,0);
+  rule.credit_days=1;
+  rule.cadence='quarterly';
+  input.periodKey='2026-Q1';
+  assert.equal((await computeRuleAccrualPlan(q,'c',input)).totalCredit,0);
+  input.periodKey='2026-Q2';
+  const plan=await computeRuleAccrualPlan(q,'c',input);
+  assert.equal(plan.effectiveDate,'2026-04-01');
+  assert.equal(plan.totalCredit,1);
+});
+
+test('expiring a spent comp-off preserves the newer half-day credit', async () => {
+  const q = async sql => {
+    if (sql.includes("code='CO'")) return [{ id:'co' }];
+    if (sql.includes('SUM(credit_days)')) return [{ days:0.5 }];
+    if (sql.includes('FROM comp_off_requests')) return [{ id:'old', employee_id:'e', credit_days:1 }];
+    if (sql.includes('SUM(days)')) return [{ bal:0.5 }];
+    if (sql.includes('UPDATE comp_off_requests') || sql.includes('FROM leave_types')) return [];
+    throw Error(sql);
+  };
+  const result=await lapseExpiredLeaveAndCompOff(q,{ companyId:'c', asOfDate:'2026-05-01' });
+  assert.equal(result.compOffExpiredCount,1);
+  assert.equal(result.compOffDaysLapsed,0);
 });
