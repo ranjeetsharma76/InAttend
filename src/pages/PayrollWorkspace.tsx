@@ -639,7 +639,7 @@ function PeriodDetailView({period,step,onStep,onBack,onRefreshOverview}:{
           ]}/>}
       </Panel>
 
-      <TemplateExportBar draftId={period.id} period={period.period}/>
+      {moduleOn('payroll_connector')&&<TemplateExportBar draftId={period.id} period={period.period}/>}
       {moduleOn('payroll_connector')&&<SealedExportsPanel periods={[{id:period.id,period:period.period,state:currentState}]}/>}
 
       <Panel

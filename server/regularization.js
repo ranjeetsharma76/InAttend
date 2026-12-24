@@ -205,6 +205,11 @@ export function registerRegularization(app,{db,auth,wrap,audit}){
       const mgr=await q('SELECT manager_employee_id FROM reporting_lines WHERE company_id=? AND employee_id=?',[c,employee]);
       if(!mgr.length)throw fail('No reporting manager is assigned.',400);
 
+      // Serialize with reconciliation so auto-approval cannot race a period close.
+      await q('UPDATE companies SET name=name WHERE id=?',[c]);
+      await assertOnBehalfPeriodOpen(q,c,{
+        employee_id:employee,occurred_at:inTime.toISOString(),pair_out_at:outTime?.toISOString()
+      });
       const evalRes=await evaluateRegularizationPolicy(q,c,employee,{
         occurredAt:inTime.toISOString(),
         outOccurredAt:outTime?outTime.toISOString():null,

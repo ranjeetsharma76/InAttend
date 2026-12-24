@@ -451,14 +451,27 @@ test('Bulk Shift-Group & Anomaly-Filtered Regularization + Enterprise Regulariza
   }, admin));
   const preparerCookie = cookie(await req('/api/login', 'POST', { username: 'preparer', password: 'StrongPassword#6' }));
   await req('/api/payroll/policies', 'POST', { effectiveFrom: '2026-07-01', reason: 'Policy' }, admin);
+  const correction = { occurredAt: '2026-07-15T04:00:00.000Z', direction: 'IN', reason: 'Late correction' };
+  const pending = await json(req('/api/self/regularizations', 'POST', correction, empCookie));
   const draft = await json(req('/api/payroll/drafts', 'POST', { period: '2026-07' }, admin));
   assert.equal((await req(`/api/payroll/drafts/${draft.id}/reconciliation`, 'POST', { state: 'Closing', reasonCode: 'review', reason: 'Close' }, admin)).status, 204);
+  const decisionPath = '/api/team/regularizations/' + pending.id + '/decision';
+  const approve = { decision: 'Approved', reason: 'Review after closing started' };
+  assert.equal((await req(decisionPath, 'POST', approve, mgrCookie)).status, 409);
+  const bulk = await json(req('/api/team/regularizations/bulk-decision', 'POST', { ...approve, ids: [pending.id] }, mgrCookie));
+  assert.equal(bulk.processed, 0);
+  assert.match(bulk.skipped[0].error, /2026-07.*locked/);
+  assert.equal((await req(decisionPath, 'POST', { ...approve, decision: 'Rejected' }, mgrCookie)).status, 204);
   const snap = await json(req(`/api/payroll/drafts/${draft.id}/snapshots`, 'POST', {}, preparerCookie));
   const ver = await json(req(`/api/payroll/drafts/${draft.id}/calculation-versions`, 'POST', { snapshotId: snap.id }, preparerCookie));
   const sealRes = await req(`/api/payroll/drafts/${draft.id}/seal`, 'POST', {
     calculationVersionId: ver.id, rosterComplete: true, certify: true, reason: 'Month-end seal',
   }, admin);
   assert.equal(sealRes.status, 201);
+
+  const lockedRequest = await req('/api/self/regularizations', 'POST', correction, empCookie);
+  assert.equal(lockedRequest.status, 409);
+  assert.match((await lockedRequest.json()).error, /2026-07.*sealed/i);
 
   const sealedPolicyRes = await req('/api/regularization/policies', 'POST', {
     name: 'Backdated Policy In Sealed Period',

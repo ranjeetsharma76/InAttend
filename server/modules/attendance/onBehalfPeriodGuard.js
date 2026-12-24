@@ -18,7 +18,7 @@ export async function assertOnBehalfWorkModePeriodOpen(q,company,request){
 // Recheck at approval time: a period may have entered reconciliation after
 // the request was submitted. Shift capture windows take precedence.
 export async function assertOnBehalfPeriodOpen(q,company,request){
- if(!String(request.location_note||'').startsWith('Submitted by manager · '))return;
+ // Employee and manager submissions share the same attendance lock.
  const periods=await q("SELECT d.period FROM payroll_period_drafts d JOIN payroll_reconciliation r ON r.company_id=d.company_id AND r.draft_id=d.id WHERE d.company_id=? AND r.state IN ('Closing','Sealed')",[company]);
  if(!periods.length)return;
  const locked=new Set(periods.map(x=>x.period));
@@ -26,7 +26,14 @@ export async function assertOnBehalfPeriodOpen(q,company,request){
   const sealed=await sealedPeriodForPunch(q,company,request.employee_id,instant);
   if(sealed)throw fail(`Period ${sealed} is sealed.`);
   const shifts=await q('SELECT shift_date FROM active_shift_rosters WHERE company_id=? AND employee_id=? AND capture_start<=? AND capture_end>?',[company,request.employee_id,instant,instant]);
-  const candidates=new Set(shifts.map(x=>x.shift_date));
+  if(shifts.length){
+   for(const shift of shifts){
+    const period=shift.shift_date.slice(0,7);
+    if(locked.has(period))throw fail(`Period ${period} is locked.`);
+   }
+   continue;
+  }
+  const candidates=new Set();
   const rows=await q('SELECT a.site_id,a.effective_from,a.effective_to,s.time_zone FROM employee_assignments a JOIN sites s ON s.id=a.site_id AND s.company_id=a.company_id WHERE a.company_id=? AND a.employee_id=?',[company,request.employee_id]);
   const versions=await q('SELECT site_id,time_zone,effective_from FROM site_time_zones WHERE company_id=?',[company]);
   let siteMatches=0;

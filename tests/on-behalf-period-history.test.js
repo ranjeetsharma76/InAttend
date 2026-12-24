@@ -21,3 +21,11 @@ test('manager approvals use the base site zone before the first timezone version
  assert.equal(await sealedPeriodForPunch(queries('2026-02','Sealed'),'company','employee',instant),'2026-02');
  assert.equal(await sealedPeriodForPunch(queries('2026-01','Sealed'),'company','employee',instant),null);
 });
+
+test('employee requests check both punches and use the roster date across month-end',async()=>{
+ const q=queries('2026-02','Closing');
+ const pair={employee_id:'employee',occurred_at:'2026-01-31T13:00:00.000Z',pair_out_at:instant};
+ await assert.rejects(assertOnBehalfPeriodOpen(q,'company',pair),/2026-02/);
+ const overnight=async sql=>sql.includes('FROM active_shift_rosters')?[{shift_date:'2026-01-31'}]:q(sql);
+ await assert.doesNotReject(assertOnBehalfPeriodOpen(overnight,'company',pair));
+});
