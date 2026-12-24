@@ -22,10 +22,10 @@ const fail = (message, status) => Object.assign(new Error(message), { status });
 const text = (min, max) => z.string().trim().min(min).max(max);
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD.');
 const periodRe = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Period must be YYYY-MM.');
-const claimDay = isoDate.refine(value => {
+const calendarDay = isoDate.refine(value => {
   const day = new Date(value + 'T00:00:00Z');
   return Number.isFinite(+day) && day.toISOString().slice(0, 10) === value;
-}, 'Choose a valid expense date.');
+}, 'Choose a valid calendar date.');
 
 async function requireManagerReview(q, company, record) {
   if (record.status !== 'Pending') return;
@@ -164,7 +164,7 @@ export function registerWorkplaceSuite(app, { db, auth, can, wrap, audit }) {
       priority: z.enum(['Normal', 'Important', 'Urgent']).default('Normal'),
       siteId: z.string().uuid().optional().nullable().or(z.literal('').transform(() => null)),
       pinned: z.boolean().default(false),
-      expiresAt: isoDate.optional().nullable().or(z.literal('').transform(() => null)),
+      expiresAt: calendarDay.optional().nullable().or(z.literal('').transform(() => null)),
     }).parse(req.body);
 
     const id = randomUUID();
@@ -492,7 +492,7 @@ export function registerWorkplaceSuite(app, { db, auth, can, wrap, audit }) {
   const EXPENSE_CATEGORIES = ['Travel', 'Meals & Client', 'Lodging', 'Internet & Telecom', 'Office Supplies', 'Training', 'Medical', 'Other'];
   const expenseSchema = z.object({
     title: z.string().trim().max(160).optional().nullable(),
-    claimDate: claimDay,
+    claimDate: calendarDay,
     category: z.enum(EXPENSE_CATEGORIES),
     merchant: text(2, 140),
     amount: z.coerce.number().positive().max(10000000),
@@ -504,7 +504,7 @@ export function registerWorkplaceSuite(app, { db, auth, can, wrap, audit }) {
   });
 
   const expenseItemSchema = z.object({
-    itemDate: claimDay,
+    itemDate: calendarDay,
     category: z.enum(EXPENSE_CATEGORIES),
     merchant: text(2, 140),
     amount: z.coerce.number().positive().max(10000000),
@@ -516,7 +516,7 @@ export function registerWorkplaceSuite(app, { db, auth, can, wrap, audit }) {
 
   const multiExpenseSchema = z.object({
     title: z.string().trim().max(160).optional().nullable(),
-    claimDate: claimDay.optional(),
+    claimDate: calendarDay.optional(),
     description: z.string().trim().max(500).optional().nullable(),
     payoutMode: z.enum(['payroll', 'off_cycle']).default('payroll'),
     receiptName: z.string().trim().max(200).optional().nullable(),
@@ -1086,6 +1086,7 @@ export function registerWorkplaceSuite(app, { db, auth, can, wrap, audit }) {
     let ticketNumber = '';
     await requestScopedDb(db,req.user).transaction(async q => {
       const emp = await linked(q, req.user);
+      await q('UPDATE companies SET name=name WHERE id=?', [req.user.company_id]);
       const cnt = await q('SELECT COUNT(*) AS n FROM helpdesk_tickets WHERE company_id=?', [req.user.company_id]);
       ticketNumber = `HD-${String(Number(cnt[0].n || 0) + 101).padStart(4, '0')}`;
       await q(
@@ -1145,6 +1146,7 @@ export function registerWorkplaceSuite(app, { db, auth, can, wrap, audit }) {
     const commentId = randomUUID();
     const now = new Date().toISOString();
     await requestScopedDb(db,req.user).transaction(async q => {
+      await q('UPDATE companies SET name=name WHERE id=?', [req.user.company_id]);
       const rows = await q('SELECT id, employee_id, status FROM helpdesk_tickets WHERE id=? AND company_id=?', [id, req.user.company_id]);
       if (!rows.length) throw fail('Ticket not found.', 404);
       const isAgent = req.user.permissions.some(p => ['people.write', 'attendance.write'].includes(p));
@@ -1152,6 +1154,8 @@ export function registerWorkplaceSuite(app, { db, auth, can, wrap, audit }) {
         const emp = await linked(q, req.user);
         if (emp.id !== rows[0].employee_id) throw fail('Access denied.', 403);
       }
+      if (rows[0].status === 'Closed') throw fail('Reopen the ticket before replying.', 409);
+      if (d.isInternal && !isAgent) throw fail('Only helpdesk staff can add internal notes.', 403);
       const isInternal = isAgent && d.isInternal ? 1 : 0;
       await q(
         'INSERT INTO helpdesk_comments(id,company_id,ticket_id,author_id,author_name,is_internal,body,created_at) VALUES(?,?,?,?,?,?,?,?)',
@@ -1173,6 +1177,7 @@ export function registerWorkplaceSuite(app, { db, auth, can, wrap, audit }) {
     }).parse(req.body);
 
     await requestScopedDb(db,req.user).transaction(async q => {
+      await q('UPDATE companies SET name=name WHERE id=?', [req.user.company_id]);
       const rows = await q('SELECT * FROM helpdesk_tickets WHERE id=? AND company_id=?', [id, req.user.company_id]);
       if (!rows.length) throw fail('Ticket not found.', 404);
       const cur = rows[0];
@@ -1185,7 +1190,7 @@ export function registerWorkplaceSuite(app, { db, auth, can, wrap, audit }) {
           nextStatus,
           d.priority ?? cur.priority,
           d.assignToMe ? req.user.id : cur.assigned_to,
-          d.resolutionNote !== undefined ? d.resolutionNote : cur.resolution_note,
+          resolvedAt ? (d.resolutionNote !== undefined ? d.resolutionNote : cur.resolution_note) : null,
           resolvedAt,
           now,
           id,

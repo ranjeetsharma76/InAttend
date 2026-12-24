@@ -102,6 +102,7 @@ test('Lifecycle, Policies, Pre-Boarding, Offboarding & Ops Alerts E2E', async t 
 
   // Employee digitally signs policy
   const ackRes = await json(req(`/api/self/policies/${polCreated.id}/acknowledge`, 'POST', {
+    version: '1.0',
     signedName: 'Vikram Joshi',
     confirmed: true,
   }, empCookie));
@@ -118,9 +119,18 @@ test('Lifecycle, Policies, Pre-Boarding, Offboarding & Ops Alerts E2E', async t 
   assert.equal(auditDetail.acknowledged[0].signed_name, 'Vikram Joshi');
   assert.equal(auditDetail.pending.length, 0);
 
+  const policyPath='/api/policies/'+polCreated.id;
+  const acknowledge=()=>req('/api/self/policies/'+polCreated.id+'/acknowledge','POST',{
+    version:'1.0',signedName:'Vikram Joshi',confirmed:true,
+  },empCookie);
+  assert.equal((await acknowledge()).status,409);
+  assert.equal((await req(policyPath,'PATCH',{content:'Revised handbook text'},admin)).status,409);
+
   // Bumping policy version requires re-acknowledgement
   const bumpRes = await req(`/api/policies/${polCreated.id}`, 'PATCH', { version: '2.0' }, admin);
   assert.equal(bumpRes.status, 204);
+  assert.equal((await acknowledge()).status,409);
+  assert.equal((await req(policyPath,'PATCH',{version:'1.0'},admin)).status,409);
   const myPolsAfterBump = await json(req('/api/self/policies', 'GET', undefined, empCookie));
   assert.equal(myPolsAfterBump.pendingMandatoryCount, 1, 'Bumping policy version must require employee re-sign');
 

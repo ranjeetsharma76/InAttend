@@ -729,13 +729,14 @@ export function MyPoliciesAndOnboardingPanel() {
     try {
       await api(`/self/policies/${viewing.id}/acknowledge`, {
         method: 'POST',
-        body: JSON.stringify({ signedName: signedName.trim(), confirmed: true }),
+        body: JSON.stringify({ version: viewing.version, signedName: signedName.trim(), confirmed: true }),
       });
       setViewing(null);
       notifyToast(`Digitally signed "${viewing.title}" (v${viewing.version}).`, 'ok');
       await Promise.all([polData.reload(), preData.reload()]);
     } catch (ex) {
       setErr((ex as Error).message);
+      await polData.reload();
     } finally {
       setBusy(false);
     }

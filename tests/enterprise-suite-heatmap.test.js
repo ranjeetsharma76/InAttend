@@ -217,6 +217,17 @@ test('Enterprise suite: Extended Heatmap, Selfie Punch, Docs/Letters, Expenses/L
   const ticketDetail = await json(req(`/api/helpdesk/tickets/${ticket.id}`, 'GET', undefined, l3Cookie));
   assert.equal(ticketDetail.ticket.status, 'Resolved');
   assert.equal(ticketDetail.comments.length, 1);
+  const thread='/api/helpdesk/tickets/'+ticket.id;
+  await json(req(thread+'/comments','POST',{body:'Internal review',isInternal:true},admin));
+  assert.equal((await json(req(thread,'GET',undefined,l3Cookie))).comments.length,1);
+  assert.equal((await json(req(thread,'GET',undefined,admin))).comments.length,2);
+  assert.equal((await req(thread,'PATCH',{status:'Closed'},admin)).status,204);
+  assert.equal((await req(thread+'/comments','POST',{body:'Late reply'},l3Cookie)).status,409);
+  assert.equal((await req(thread,'PATCH',{status:'In Progress'},admin)).status,204);
+  const reopened=await json(req(thread,'GET',undefined,l3Cookie));
+  assert.equal(reopened.ticket.resolution_note,null);
+  assert.equal(reopened.ticket.resolved_at,null);
+  assert.equal((await req(thread+'/comments','POST',{body:'Follow up'},l3Cookie)).status,201);
 
   // 4. Expenses + Loans + Overtime Approvals -> Auto-synced into Monthly Pay Run -> Form 16 & Bulk Payslips
   await json(req(`/api/salary/employees/${l3Emp.id}`, 'POST', {

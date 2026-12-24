@@ -1194,6 +1194,11 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
     res.json({ summary, policies: enriched, categories: POLICY_CATEGORIES });
   }));
 
+  const policyDate = isoDate.refine(value => {
+    const day = new Date(value + 'T00:00:00Z');
+    return Number.isFinite(+day) && day.toISOString().slice(0, 10) === value;
+  }, 'Choose a valid policy effective date.');
+
   app.post('/api/policies', auth, can('people.write', 'org.write'), wrap(async (req, res) => {
     const d = z.object({
       title: text(2, 180),
@@ -1201,7 +1206,7 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
       version: text(1, 24).default('1.0'),
       summary: optText(400),
       content: text(10, 20000),
-      effectiveDate: isoDate,
+      effectiveDate: policyDate,
       mandatory: z.boolean().default(true),
       appliesTo: z.enum(['All', 'New Hires']).default('All'),
     }).parse(req.body);
@@ -1227,16 +1232,27 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
       version: text(1, 24).optional(),
       summary: optText(400),
       content: text(10, 20000).optional(),
-      effectiveDate: isoDate.optional(),
+      effectiveDate: policyDate.optional(),
       mandatory: z.boolean().optional(),
       status: z.enum(['Active', 'Archived']).optional(),
     }).parse(req.body);
 
     const now = new Date().toISOString();
     await requestScopedDb(db,req.user).transaction(async q => {
+      await q('UPDATE companies SET name=name WHERE id=?', [req.user.company_id]);
       const rows = await q('SELECT * FROM company_policies WHERE id=? AND company_id=?', [id, req.user.company_id]);
       if (!rows.length) throw fail('Policy not found.', 404);
       const cur = rows[0];
+      const changed = ['title','content','category','summary'].some(key =>
+        d[key] !== undefined && (d[key] || '') !== (cur[key] || '')
+      ) || (d.effectiveDate !== undefined && d.effectiveDate !== cur.effective_date)
+        || (d.mandatory !== undefined && Number(d.mandatory) !== Number(cur.mandatory));
+      const nextVersion = d.version ?? cur.version;
+      if (changed && nextVersion === cur.version) throw fail('Enter a new version when changing a published policy.', 409);
+      if (nextVersion !== cur.version) {
+        const signed = await q('SELECT id FROM policy_acknowledgements WHERE company_id=? AND policy_id=? AND policy_version=?', [req.user.company_id,id,nextVersion]);
+        if (signed.length) throw fail('That policy version already has signatures. Choose a new version.', 409);
+      }
       await q(
         `UPDATE company_policies
          SET title=?, category=?, version=?, summary=?, content=?, effective_date=?, mandatory=?, status=?, updated_at=?
@@ -1296,6 +1312,7 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
     const polRows = await requestScopedDb(db,req.user).query('SELECT * FROM company_policies WHERE id=? AND company_id=?', [id, c]);
     if (!polRows.length) throw fail('Policy not found.', 404);
     const pol = polRows[0];
+    if (pol.status !== 'Active') throw fail('Archived policies cannot send reminders.', 409);
 
     const [acks, emps] = await Promise.all([
       requestScopedDb(db,req.user).query('SELECT employee_id FROM policy_acknowledgements WHERE company_id=? AND policy_id=? AND policy_version=?', [c, id, pol.version]),
@@ -1347,6 +1364,7 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
   app.post('/api/self/policies/:id/acknowledge', auth, wrap(async (req, res) => {
     const policyId = z.string().uuid().parse(req.params.id);
     const d = z.object({
+      version: text(1, 24),
       signedName: text(2, 150),
       confirmed: z.literal(true, { errorMap: () => ({ message: 'Please confirm that you have read and agree to this policy.' }) }),
     }).parse(req.body);
@@ -1358,21 +1376,22 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
     await requestScopedDb(db,req.user).transaction(async q => {
       const c = req.user.company_id;
       const emp = await linked(q, req.user);
+      await q('UPDATE companies SET name=name WHERE id=?', [c]);
       const polRows = await q("SELECT * FROM company_policies WHERE id=? AND company_id=? AND status='Active'", [policyId, c]);
       if (!polRows.length) throw fail('Active policy not found.', 404);
       const pol = polRows[0];
+      if (pol.version !== d.version) throw fail('This policy has changed. Refresh and read the latest version before signing.', 409);
 
       const existing = await q(
         'SELECT id FROM policy_acknowledgements WHERE company_id=? AND policy_id=? AND policy_version=? AND employee_id=?',
         [c, policyId, pol.version, emp.id]
       );
-      if (!existing.length) {
-        await q(
+      if (existing.length) throw fail('You have already signed this version.', 409);
+      await q(
           `INSERT INTO policy_acknowledgements(id,company_id,policy_id,policy_version,employee_id,user_id,signed_name,ip_address,user_agent,acknowledged_at)
            VALUES(?,?,?,?,?,?,?,?,?,?)`,
           [randomUUID(), c, policyId, pol.version, emp.id, req.user.id, d.signedName, ip, ua, now]
-        );
-      }
+      );
 
       // Check if employee has now signed all mandatory active policies -> auto-verify their Policy Sign-Off pre-boarding task!
       const mandatoryPols = await q("SELECT id, version FROM company_policies WHERE company_id=? AND status='Active' AND mandatory=1", [c]);

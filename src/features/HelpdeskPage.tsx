@@ -38,6 +38,15 @@ export function HelpdeskPage({adminMode=false}:{adminMode?:boolean}){
   const [formErr,setFormErr]=useState('');
   const [msg,setMsg]=useState('');
 
+  function openTicket(id:string,resolution=''){
+    if(id===selectedId)return;
+    setReply('');
+    setIsInternal(false);
+    setResNote(resolution);
+    setErr('');
+    setSelectedId(id);
+  }
+
   async function submitTicket(e:FormEvent){
     e.preventDefault();setFormErr('');setErr('');setMsg('');setBusy(true);
     try{
@@ -45,7 +54,7 @@ export function HelpdeskPage({adminMode=false}:{adminMode?:boolean}){
       setCreateOpen(false);setSubject('');setDescription('');
       setMsg(`Ticket ${r.ticketNumber} submitted to HR Helpdesk.`);
       await list.reload();
-      setSelectedId(r.id);
+      openTicket(r.id);
     }catch(x){setFormErr((x as Error).message)}finally{setBusy(false)}
   }
 
@@ -63,6 +72,7 @@ export function HelpdeskPage({adminMode=false}:{adminMode?:boolean}){
     if(!selectedId)return;setErr('');setBusy(true);
     try{
       await api(`/helpdesk/tickets/${selectedId}`,{method:'PATCH',body:JSON.stringify(patch)});
+      if(patch.status==='In Progress')setResNote('');
       setMsg('Ticket updated.');
       await Promise.all([detail.reload(),list.reload()]);
     }catch(x){setErr((x as Error).message)}finally{setBusy(false)}
@@ -123,7 +133,7 @@ export function HelpdeskPage({adminMode=false}:{adminMode?:boolean}){
             rowKey={t=>t.id}
             empty="No helpdesk tickets found."
             columns={[
-              {id:'no',label:'Ticket',render:t=><button type="button" className="link" onClick={()=>{setSelectedId(t.id);setResNote(t.resolution_note||'')}}><strong className="mono">{t.ticket_number}</strong><small style={{display:'block',color:'var(--text-2)'}}>{t.subject}</small></button>},
+              {id:'no',label:'Ticket',render:t=><button type="button" className="link" disabled={busy} onClick={()=>openTicket(t.id,t.resolution_note||'')}><strong className="mono">{t.ticket_number}</strong><small style={{display:'block',color:'var(--text-2)'}}>{t.subject}</small></button>},
               ...(adminMode?[{id:'emp',label:'Employee',render:(t:Ticket)=><><span>{t.employee_name}</span><small className="mono" style={{display:'block'}}>{t.employee_number}</small></>}]:[]),
               {id:'cat',label:'Category',render:t=><Pill tone="neutral">{t.category}</Pill>},
               {id:'pri',label:'Priority',render:t=><Pill tone={t.priority==='Urgent'||t.priority==='High'?'bad':t.priority==='Low'?'neutral':'info'}>{t.priority}</Pill>},
@@ -146,9 +156,12 @@ export function HelpdeskPage({adminMode=false}:{adminMode?:boolean}){
             <div style={{whiteSpace:'pre-wrap'}}>{detail.data.ticket.description}</div>
           </div>
 
+          {detail.data.ticket.resolution_note&&<div className="info-strip">
+            <strong>Resolution</strong> {detail.data.ticket.resolution_note}
+          </div>}
           {adminMode&&<div style={{display:'flex',flexDirection:'column',gap:8,padding:10,border:'1px solid var(--line)',borderRadius:8}}>
             <div className="inline-actions" style={{flexWrap:'wrap'}}>
-              <button type="button" className="button sm" disabled={busy} onClick={()=>void updateTicket({assignToMe:true,status:'In Progress'})}><UserCheck size={12}/>Assign to Me</button>
+              <button type="button" className="button sm" disabled={busy} onClick={()=>void updateTicket({assignToMe:true,status:'In Progress'})}><UserCheck size={12}/>{detail.data.ticket.status==='Closed'?'Reopen and assign to me':'Assign to Me'}</button>
               <button type="button" className="button sm primary" disabled={busy} onClick={()=>void updateTicket({status:'Resolved',resolutionNote:resNote||'Resolved by HR'})}><CheckCircle2 size={12}/>Mark Resolved</button>
               <button type="button" className="button sm" disabled={busy} onClick={()=>void updateTicket({status:'Closed',resolutionNote:resNote||detail.data?.ticket.resolution_note||'Closed'})}>Close</button>
             </div>
@@ -168,13 +181,13 @@ export function HelpdeskPage({adminMode=false}:{adminMode?:boolean}){
             {!detail.data.comments.length&&<span className="muted" style={{fontSize:12}}>No replies yet.</span>}
           </div>
 
-          <form onSubmit={postReply} style={{display:'flex',flexDirection:'column',gap:8}}>
+          {detail.data.ticket.status==='Closed'?<p className="muted">This ticket is closed.</p>:<form onSubmit={postReply} style={{display:'flex',flexDirection:'column',gap:8}}>
             <textarea rows={2} value={reply} onChange={e=>setReply(e.target.value)} maxLength={2000} placeholder="Write a reply…" required/>
             <div style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}>
               {adminMode?<label style={{display:'flex',flexDirection:'row',alignItems:'center',gap:6,margin:0,fontSize:12}}><input type="checkbox" checked={isInternal} onChange={e=>setIsInternal(e.target.checked)} style={{width:'auto'}}/>Internal HR note</label>:<span/>}
               <button className="button primary sm" disabled={busy||!reply.trim()}><Send size={12}/>Send Reply</button>
             </div>
-          </form>
+          </form>}
          </div>}
       </Panel>
     </div>
