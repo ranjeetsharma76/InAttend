@@ -1,3 +1,4 @@
+import { registerExcelOnboarding } from './excelOnboarding.js';
 import {requestScopedDb} from '../../db-scoped-view.js';
 import {starterShifts} from '../onboarding/starterShifts.js';
 import { randomUUID } from 'node:crypto';
@@ -52,6 +53,7 @@ function assertDatasetAuth(req, datasetType) {
 }
 
 export function registerBatchImportRoutes(app, { db, auth, can, wrap, audit }) {
+  registerExcelOnboarding(app,{db,auth,can,wrap,audit});
   const canImport = can('people.write', 'attendance.write', 'leave.admin', 'payroll.prepare', 'payroll.close');
 
   app.post('/api/imports/mapper/preview', auth, canImport, wrap(async (req, res) => {

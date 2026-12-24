@@ -1,3 +1,4 @@
+import { ExcelOnboarding } from './admin/imports/ExcelOnboarding';
 import { CheckCircle2, Download, FileSpreadsheet, Upload, XCircle } from 'lucide-react';
 import { useMemo, useState, type ChangeEvent } from 'react';
 import { api, apiText } from '../api';
@@ -135,25 +136,28 @@ function LegacyQuickImport() {
 }
 
 export function BulkImportPage() {
-  const [modeTab, setModeTab] = useState<'wizard' | 'legacy'>('wizard');
+  const {can,moduleOn,companyId}=useApp();
+  const excel=can('people.write')&&can('attendance.write')&&can('access.employees')&&moduleOn('shifts');
+  const [modeTab, setModeTab] = useState<'excel' | 'wizard' | 'legacy'>(excel?'excel':'wizard');
   return (
     <ErrorBoundary>
       <div className="w-full px-6" style={{ paddingBottom: 24 }}>
         <PageHeader
-          title="Bulk CSV Import & Historical Backfill"
-          tag="Mapper · v60"
-          sub="Map SAP SuccessFactors, Workday, or custom CSVs with cutover date locks, delta watermarks, DLQ quarantine, and guarded rollback."
+          title="Bulk Import & Historical Backfill"
+          tag="Imports"
+          sub="Review employee onboarding, map CSV files or import historical records."
         />
         <Tabs
           label="Import experience mode"
           value={modeTab}
           onChange={setModeTab}
           items={[
+            ...(excel?[{id:'excel' as const,label:'Excel onboarding'}]:[]),
             { id: 'wizard', label: 'Guided Mapper & Historical Backfill' },
             { id: 'legacy', label: 'Quick Canonical CSV (Legacy)' },
           ]}
         />
-        {modeTab === 'wizard' ? <BulkImportWizard /> : <LegacyQuickImport />}
+        {excel && modeTab === 'excel' ? <ExcelOnboarding key={companyId}/> : modeTab === 'legacy' ? <LegacyQuickImport /> : <BulkImportWizard />}
       </div>
     </ErrorBoundary>
   );
