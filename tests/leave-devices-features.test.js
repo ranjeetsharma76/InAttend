@@ -36,6 +36,16 @@ test('leave types, ledger, accrual, cancellation, year-end; device event log; co
  let bal=await json(req('/api/self/leave-balance','GET',undefined,worker));const elBal=()=>bal.types.find(x=>x.id===el);assert.equal(elBal().balance,6);assert.equal(bal.tracked,true);
  // Pending requests reduce available balance; over-request refused at submission
  const r1=(await json(req('/api/self/leave','POST',{from:'2027-03-01',to:'2027-03-03',reason:'Trip',leaveTypeId:el},worker))).id;
+ const conflict={from:'2027-03-03',to:'2027-03-04',leaveTypeId:lop,reason:'Overlap across leave types'};
+ for(const [url,payload,actor] of [
+  ['/api/self/leave',conflict,worker],
+  ['/api/team/requests/on-behalf',{...conflict,kind:'leave',employeeId:w},boss],
+  ['/api/leave/requests',{...conflict,employeeId:w},admin]
+ ]){
+  const response=await req(url,'POST',payload,actor);
+  assert.equal(response.status,409);
+  assert.match((await response.json()).error,/overlap/i);
+ }
  assert.equal((await req('/api/self/leave','POST',{from:'2027-03-08',to:'2027-03-11',reason:'Too much',leaveTypeId:el},worker)).status,409);
  bal=await json(req('/api/self/leave-balance','GET',undefined,worker));assert.equal(elBal().pending,3);assert.equal(elBal().available,3);
  // Manager sees decision context, approves; ledger debit
@@ -48,6 +58,14 @@ test('leave types, ledger, accrual, cancellation, year-end; device event log; co
  bal=await json(req('/api/self/leave-balance','GET',undefined,worker));assert.equal(elBal().balance,6);
  assert.equal((await req(`/api/self/leave/${r1}/cancel`,'POST',undefined,worker)).status,409,'already cancelled');
  const mine=await json(req('/api/self/leave','GET',undefined,worker));assert.equal(mine.find(x=>x.id===r1).status,'Cancelled');assert.equal(mine.find(x=>x.id===r1).leave_type,'Earned leave');
+ // A cancelled request frees the dates. Concurrent retries reserve them only once.
+ const retry={from:'2027-03-01',to:'2027-03-03',reason:'Retry',leaveTypeId:lop};
+ const pair=await Promise.all([1,2].map(()=>req('/api/self/leave','POST',retry,worker)));
+ assert.deepEqual(pair.map(r=>r.status).sort(),[201,409]);
+ const pendingId=(await pair.find(r=>r.status===201).json()).id;
+ await db.query("UPDATE leave_requests SET status='L1 Approved',approval_stage='L2' WHERE id=?",[pendingId]);
+ assert.equal((await req('/api/self/leave','POST',conflict,worker)).status,409);
+ await db.query("UPDATE leave_requests SET status='Rejected' WHERE id=?",[pendingId]);
  // Pending withdrawal
  const r2=(await json(req('/api/self/leave','POST',{from:'2027-04-05',to:'2027-04-05',reason:'x',leaveTypeId:el},worker))).id;
  assert.equal((await req(`/api/self/leave/${r2}/cancel`,'POST',undefined,worker)).status,204);

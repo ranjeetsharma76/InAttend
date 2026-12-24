@@ -21,6 +21,18 @@ test('dated rosters and historical site days use scoped evidence',async t=>{
  for(const [at,direction] of [['2026-01-05T03:45:00.000Z','IN'],['2026-01-05T12:00:00.000Z','OUT']])await db.query('INSERT INTO punches(id,company_id,employee_id,occurred_at,direction,source,created_at) VALUES(?,?,?,?,?,?,?)',[randomUUID(),company,employee,at,direction,'Test',now]);
  const result=await (await req('/api/self/rosters?from=2026-01-05&to=2026-01-05','GET',undefined,self)).json();assert.equal(result[0].outcome,'Late');assert.equal(result[0].workedMinutes,495);
  const site=await (await req('/api/self/site-days?from=2026-01-05&to=2026-01-05','GET',undefined,self)).json();assert.equal(site.days[0].punchCount,2);assert.equal(site.days[0].timeZone,'Asia/Kolkata');
+ // The shift belongs to January even when the final punch is in February.
+ const night={...roster,date:'2026-01-31',shiftStart:'2026-01-31T16:30:00.000Z',shiftEnd:'2026-02-01T00:30:00.000Z',captureStart:'2026-01-31T15:30:00.000Z',captureEnd:'2026-02-01T01:30:00.000Z'};
+ assert.equal((await req('/api/rosters','POST',night,admin)).status,201);
+ for(const [at,direction] of [[night.shiftStart,'IN'],[night.shiftEnd,'OUT'],[night.captureEnd,'IN']]){
+  await db.query('INSERT INTO punches(id,company_id,employee_id,occurred_at,direction,source,created_at) VALUES(?,?,?,?,?,?,?)',[randomUUID(),company,employee,at,direction,'Test',now]);
+ }
+ const day=async date=>(await (await req('/api/self/site-days?from='+date+'&to='+date,'GET',undefined,self)).json()).days[0];
+ const jan=await day(night.date),feb=await day('2026-02-01');
+ assert.equal(jan.workedMinutes,480);
+ assert.deepEqual(jan.exceptions,[]);
+ assert.equal(jan.punchCount,2);
+ assert.deepEqual(feb.punches.map(p=>p.occurred_at),[night.captureEnd]);
  const year=new Date().getUTCFullYear()+1;
  const makeFuture=d=>({...roster,date:`${year}-01-${d}`,shiftStart:`${year}-01-${d}T03:30:00.000Z`,shiftEnd:`${year}-01-${d}T12:00:00.000Z`,captureStart:`${year}-01-${d}T03:00:00.000Z`,captureEnd:`${year}-01-${d}T12:30:00.000Z`});
  assert.equal((await req('/api/rosters/batch','POST',{rosters:[makeFuture('04'),makeFuture('05')]},admin)).status,201);

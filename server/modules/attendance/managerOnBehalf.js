@@ -53,7 +53,7 @@ export function registerManagerOnBehalf(app,{db,auth,wrap,audit}) {
         const config={from:d.from,to:d.to,weeklyOffDays:JSON.parse(calendars[0].weekly_off_days),holidays:[...holidays.map(x=>({date:x.holiday_date,type:'mandatory'})),...optional.map(x=>({date:x.holiday_date,type:x.category,approvedForEmployee:true}))],weeklyOffByDate:await employeeWeeklyOffByDate(q,c,d.employeeId,d.from,d.to)};
         let calc;try{calc=calculateLeaveDays(config)}catch(e){throw fail(e.message,400)}
         if(!calc.leaveDays)throw fail('The selected period contains no leave days.',400);
-        const typeId=await checkRequestType(q,req.user,d.employeeId,d.leaveTypeId,calc.leaveDays);
+        const typeId=await checkRequestType(q,req.user,d.employeeId,d.leaveTypeId,calc.leaveDays,d);
         const rule=await getWorkflowRule(q,c,'leave'),requiresL2=rule.enabled&&calc.leaveDays>Number(rule.threshold_value||5)?1:0;
         await q('INSERT INTO leave_requests(id,company_id,employee_id,start_date,end_date,leave_days,reason,calendar_snapshot,status,approval_stage,requires_l2,submitted_by,submitted_at,leave_type_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[id,c,d.employeeId,d.from,d.to,calc.leaveDays,d.reason,JSON.stringify({config,days:calc.days}),'Pending','L1',requiresL2,req.user.id,now,typeId]);
       }

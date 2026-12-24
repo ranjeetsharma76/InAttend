@@ -1,3 +1,4 @@
+import {indexAttendanceDays,rosterDateLookup,paddedDate} from './domain/attendance-days.js';
 import {summarizePunches} from './domain/attendance.js';
 import {siteDay} from './domain/site-time.js';
 import {z} from 'zod';
@@ -15,11 +16,13 @@ export function registerSiteAttendance(app,{db,auth,wrap}){
   const assignments=await q(`SELECT a.employee_id,a.effective_from,a.effective_to,s.id AS site_id,s.name,s.time_zone FROM employee_assignments a JOIN sites s ON s.id=a.site_id AND s.company_id=a.company_id WHERE a.company_id=? AND a.employee_id IN (${marks}) AND a.effective_from<=? AND (a.effective_to IS NULL OR a.effective_to>=?) ORDER BY a.effective_from DESC`,[...args,to,from]);
   const zones=await q('SELECT site_id,effective_from,time_zone FROM site_time_zones WHERE company_id=? AND effective_from<=? ORDER BY effective_from DESC',[user.company_id,to]);
   const punches=await q(`SELECT id,employee_id,occurred_at,direction,source,work_mode FROM punches WHERE company_id=? AND employee_id IN (${marks}) AND occurred_at>=? AND occurred_at<? ORDER BY occurred_at,id`,[...args,plus(from,-2)+'T00:00:00.000Z',plus(to,3)+'T00:00:00.000Z']);
+  const rosters=await q(`SELECT employee_id,shift_date,capture_start,capture_end,status FROM active_shift_rosters WHERE company_id=? AND employee_id IN (${marks}) AND shift_date>=? AND shift_date<=? AND status='Published'`,[...args,paddedDate(from,-2),paddedDate(to,2)]);
+  const forDay=indexAttendanceDays(punches,rosterDateLookup(rosters));
   const days=[],unassigned=[],used=new Set();
   for(const employee of ids)for(let date=from;date<=to;date=plus(date,1)){
    const candidates=assignments.filter(a=>a.employee_id===employee&&a.effective_from<=date&&(!a.effective_to||a.effective_to>=date));
    if(candidates.length!==1){unassigned.push({employee_id:employee,date,reason:candidates.length?'Overlapping site assignments':'No site assignment'});continue}
-   const site=candidates[0],zone=zones.find(z=>z.site_id===site.site_id&&z.effective_from<=date)?.time_zone||site.time_zone,w=siteDay(date,zone),p=punches.filter(x=>x.employee_id===employee&&x.occurred_at>=w.from&&x.occurred_at<w.to);
+   const site=candidates[0],zone=zones.find(z=>z.site_id===site.site_id&&z.effective_from<=date)?.time_zone||site.time_zone,w=siteDay(date,zone),p=forDay(employee,date,w);
    if(p.some(x=>used.has(x.id)))throw fail('Site transfer creates overlapping local days; attendance needs manual review.',409);
    for(const x of p)used.add(x.id);
    if(p.length){const sorted=p, last=sorted.at(-1),first=sorted.find(x=>x.direction==='IN');days.push({employee_id:employee,date,timeZone:zone,site:site.name,...summarizePunches(sorted),firstInAt:first?.occurred_at||null,lastPunchAt:last?.occurred_at||null,lastDirection:last?.direction||null,currentlyIn:last?.direction==='IN',punches:p})}

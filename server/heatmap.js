@@ -1,3 +1,4 @@
+import {indexAttendanceDays,rosterDateLookup,paddedDate} from './domain/attendance-days.js';
 import {requestScopedDb} from './db-scoped-view.js';
 import {neutralizeCsvCell as csvCell} from '../shared/imports/csvUtils.js';
 import {prepareFilteredPages} from './modules/heatmap/batchedExceptions.js';
@@ -439,9 +440,9 @@ export function registerExtendedHeatmap(app, { db, auth, wrap, audit }) {
     // Batch fetch punches (buffered ±1 day for timezone safety), approved leaves, shift rosters, and regularizations
     const marks = empIds.map(() => '?').join(',');
     const rangeStartUtc = new Date(`${fromDate}T00:00:00.000Z`);
-    rangeStartUtc.setUTCDate(rangeStartUtc.getUTCDate() - 1);
+    rangeStartUtc.setUTCDate(rangeStartUtc.getUTCDate() - 2);
     const rangeEndUtc = new Date(`${toDate}T23:59:59.999Z`);
-    rangeEndUtc.setUTCDate(rangeEndUtc.getUTCDate() + 1);
+    rangeEndUtc.setUTCDate(rangeEndUtc.getUTCDate() + 2);
 
     const punches = await q(
       `SELECT id, employee_id, occurred_at, direction, source, work_mode, geofence_status
@@ -457,12 +458,12 @@ export function registerExtendedHeatmap(app, { db, auth, wrap, audit }) {
       [c, ...empIds, toDate, fromDate]
     );
     const rosters = await q(
-      `SELECT r.employee_id, r.shift_date, r.shift_start, r.shift_end, r.grace_minutes, r.shift_master_id,
+      `SELECT r.employee_id, r.shift_date, r.capture_start, r.capture_end, r.status, r.shift_start, r.shift_end, r.grace_minutes, r.shift_master_id,
               m.name AS shift_name, m.code AS shift_code, m.start_time, m.end_time
        FROM active_shift_rosters r
-       LEFT JOIN shift_masters m ON m.id=r.shift_master_id
+       LEFT JOIN shift_masters m ON m.id=r.shift_master_id AND m.company_id=r.company_id
        WHERE r.company_id=? AND r.employee_id IN (${marks}) AND r.shift_date>=? AND r.shift_date<=?`,
-      [c, ...empIds, fromDate, toDate]
+      [c, ...empIds, paddedDate(fromDate,-2), paddedDate(toDate,2)]
     );
     const regs = await q(
       `SELECT id, employee_id, occurred_at, direction, request_mode, pair_out_at, category, status, reason
@@ -472,11 +473,8 @@ export function registerExtendedHeatmap(app, { db, auth, wrap, audit }) {
     );
 
     // Index lookups
-    const punchesByEmp = new Map();
-    for (const p of punches) {
-      if (!punchesByEmp.has(p.employee_id)) punchesByEmp.set(p.employee_id, []);
-      punchesByEmp.get(p.employee_id).push(p);
-    }
+    const rosterDate=rosterDateLookup(rosters);
+    const punchesForDay=indexAttendanceDays(punches,rosterDate);
     const leaveMap = new Map();
     for (const l of leaves) {
       for (const d of days) {
@@ -491,7 +489,7 @@ export function registerExtendedHeatmap(app, { db, auth, wrap, audit }) {
     }
     const regMap = new Map();
     for (const rg of regs) {
-      const localDay=days.find(day=>{const win=windowFor(day.date,zoneForDate(rg.employee_id,day.date));return rg.occurred_at>=win.from&&rg.occurred_at<win.to;})?.date;
+      const localDay=rosterDate(rg.employee_id,rg.occurred_at)??days.find(day=>{const win=windowFor(day.date,zoneForDate(rg.employee_id,day.date));return rg.occurred_at>=win.from&&rg.occurred_at<win.to;})?.date;
       if(!localDay)continue;
       const key = `${rg.employee_id}|${localDay}`;
       if (!regMap.has(key) || rg.status === 'Approved') {
@@ -509,26 +507,10 @@ export function registerExtendedHeatmap(app, { db, auth, wrap, audit }) {
 
     for (const node of scopedNodes) {
       const emp = empById.get(node.employeeId);
-      const empPunches = punchesByEmp.get(emp.id) || [];
       const empSiteZone = zoneForDate(emp.id, todayIso);
       let empTodayIso = todayByZone.get(empSiteZone);
       if (!empTodayIso) { empTodayIso = localPartsInZone(nowIso, empSiteZone).date; todayByZone.set(empSiteZone, empTodayIso); }
       todayByEmployee.set(emp.id, empTodayIso);
-
-      // Group punches by site-local YYYY-MM-DD with a sorted two-pointer walk
-      const dayPunchMap = new Map();
-      let pIdx = 0, prevFrom = '';
-      for (const d of days) {
-        const win = windowFor(d.date, zoneForDate(emp.id,d.date));
-        if (win.from < prevFrom) pIdx = 0;
-        prevFrom = win.from;
-        while (pIdx < empPunches.length && empPunches[pIdx].occurred_at < win.from) pIdx++;
-        if (pIdx < empPunches.length && empPunches[pIdx].occurred_at < win.to) {
-          let endIdx = pIdx;
-          while (endIdx < empPunches.length && empPunches[endIdx].occurred_at < win.to) endIdx++;
-          dayPunchMap.set(d.date, empPunches.slice(pIdx, endIdx));
-        }
-      }
 
       const cells = {};
       let present = 0, late = 0, absent = 0, leaveCount = 0, missingPunch = 0, workingDays = 0, workedTotal = 0;
@@ -542,7 +524,7 @@ export function registerExtendedHeatmap(app, { db, auth, wrap, audit }) {
           primaryShiftId = roster.shift_master_id;
           primaryShiftName = roster.shift_name ? `${roster.shift_name} ${roster.start_time}–${roster.end_time}` : 'Assigned Shift';
         }
-        const dayPunches = dayPunchMap.get(d.date) || [];
+        const dayPunches = punchesForDay(emp.id,d.date,windowFor(d.date,tz));
         const leaveReason = leaveMap.get(`${emp.id}|${d.date}`);
         const holidayName = holidayMap.get(d.date);
         const reg = regMap.get(`${emp.id}|${d.date}`);

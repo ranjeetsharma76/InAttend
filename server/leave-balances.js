@@ -33,7 +33,13 @@ async function pendingDays(q,companyId,employeeId,typeId,exceptId=null){
 async function generalType(q,companyId){const r=await q('SELECT id FROM leave_types WHERE company_id=? AND code=?',[companyId,'GEN']);return r[0]?.id||null}
 
 // Called when a request is submitted. Returns the leave type to store, or null for legacy untyped requests.
-export async function checkRequestType(q,user,employeeId,leaveTypeId,leaveDays){
+export async function checkRequestType(q,user,employeeId,leaveTypeId,leaveDays,{from,to}){
+  // All three submission paths hold the company write lock until insertion.
+  const overlaps=await q(
+    "SELECT id FROM leave_requests WHERE company_id=? AND employee_id=? AND status IN ('Pending','L1 Approved','Approved') AND start_date<=? AND end_date>=?",
+    [user.company_id,employeeId,to,from]
+  );
+  if(overlaps.length)throw fail('A pending or approved leave request overlaps these dates. Choose different dates or review the existing request.',409);
   if(!leaveTypeId){
     const active=await q('SELECT COUNT(*) AS n FROM leave_types WHERE company_id=? AND status=? AND code<>?',[user.company_id,'Active','GEN']);
     if(Number(active[0].n))throw fail('Choose a leave type.',400);

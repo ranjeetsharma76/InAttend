@@ -25,7 +25,7 @@ import {AccountSecurityCards,DelegationDialog} from './SecurityGovernance';
 type Request={id:string;start_date:string;end_date:string;leave_days:number;reason:string;status:string;decision_reason:string|null;submitted_at?:string;leave_type?:string|null};
 type Punch={id:string;occurred_at:string;direction:string;source:string;work_mode?:string|null;display_name?:string;employee_number?:string};
 type FieldTrailItem={id:string;occurred_at:string;direction:string;source:string;work_mode:string|null;latitude:number|null;longitude:number|null;accuracy_m:number|null;geofence_status:string|null;distance_m:number|null;offline_queued:number;synced_at:string|null;location_note:string|null;has_selfie:number};
-type SiteDay={date:string;workedMinutes:number;punchCount:number;exceptions:string[]};
+type SiteDay={date:string;timeZone:string;punches:Punch[];workedMinutes:number;punchCount:number;exceptions:string[]};
 type SelfProfile={employee:{id:string;display_name:string;employee_number:string};role:string;sites:{effective_from:string;effective_to:string|null;name:string;time_zone:string}[]};
 
 const initials=(n:string)=>n.split(/\s+/).filter(Boolean).slice(0,2).map(x=>x[0]?.toUpperCase()).join('')||'U';
@@ -86,9 +86,7 @@ export function MyAttendancePage(){
 
   const punchByDate=useMemo(()=>{
     const map=new Map<string,{firstIn:string|null;lastOut:string|null;mode:string|null}>();
-    const list=[...(p.data||[])].sort((a,b)=>a.occurred_at.localeCompare(b.occurred_at));
-    for(const item of list){
-      const d=item.occurred_at.slice(0,10);
+    for(const {date:d,punches} of heat.data?.days||[])for(const item of punches){
       const cur=map.get(d)||{firstIn:null,lastOut:null,mode:null};
       if(item.direction==='IN'&&!cur.firstIn)cur.firstIn=item.occurred_at;
       if(item.direction==='OUT')cur.lastOut=item.occurred_at;
@@ -96,7 +94,7 @@ export function MyAttendancePage(){
       map.set(d,cur);
     }
     return map;
-  },[p.data]);
+  },[heat.data]);
 
   const sortedDays=useMemo(()=>[...days].sort((a,b)=>b.date.localeCompare(a.date)),[days]);
   const chronologicalDays=useMemo(()=>[...days].sort((a,b)=>a.date.localeCompare(b.date)),[days]);
@@ -114,8 +112,8 @@ export function MyAttendancePage(){
         return [
           empName,empNo,site,ym,d.date,weekdayName(d.date),
           d.exceptions.length?'Incomplete':'Present',
-          shortTimeOnly(pd?.firstIn||null),
-          shortTimeOnly(pd?.lastOut||null),
+          shortTimeOnly(pd?.firstIn||null,d.timeZone),
+          shortTimeOnly(pd?.lastOut||null,d.timeZone),
           pd?.mode||'—',
           hm(d.workedMinutes),
           d.workedMinutes,
@@ -322,8 +320,8 @@ export function MyAttendancePage(){
                   <td className="mono"><strong>{d.date}</strong></td>
                   <td>{weekdayName(d.date)}</td>
                   <td>{d.exceptions.length?<Pill tone="bad">Incomplete</Pill>:<Pill tone="ok">Present</Pill>}</td>
-                  <td className="mono">{shortTimeOnly(pd?.firstIn||null)}</td>
-                  <td className="mono">{shortTimeOnly(pd?.lastOut||null)}</td>
+                  <td className="mono">{shortTimeOnly(pd?.firstIn||null,d.timeZone)}</td>
+                  <td className="mono">{shortTimeOnly(pd?.lastOut||null,d.timeZone)}</td>
                   <td>{pd?.mode?<Pill tone={modeTone(pd.mode)}>{pd.mode}</Pill>:'—'}</td>
                   <td className="mono"><strong>{hm(d.workedMinutes)}</strong></td>
                   <td>{d.exceptions.length?<span className="tone-bad">{d.exceptions.join(', ')}</span>:<span className="muted">Paired</span>}</td>
@@ -837,9 +835,9 @@ function shiftDay(iso:string,delta:number){
   d.setDate(d.getDate()+delta);
   return ymd(d);
 }
-function shortTimeOnly(iso:string|null){
+function shortTimeOnly(iso:string|null,timeZone?:string){
   if(!iso)return '—';
-  try{return new Date(iso).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'})}catch{return iso.slice(11,16)}
+  try{return new Date(iso).toLocaleTimeString('en-IN',{timeZone,hour:'2-digit',minute:'2-digit'})}catch{return iso.slice(11,16)}
 }
 
 export function TeamPunchesPage(){

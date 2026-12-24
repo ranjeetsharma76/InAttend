@@ -66,7 +66,13 @@ test('bootstrap, authenticated scope, append-only punch and audit',async t=>{
  assert.equal((await request(`/api/leave/requests/${leaveId}/decision`,{method:'POST',cookie:secondCookie,body:{decision:'Approved',reason:'Approved for test'}})).status,204);
  assert.equal((await request(`/api/leave/requests/${leaveId}/decision`,{method:'POST',cookie:secondCookie,body:{decision:'Rejected',reason:'Duplicate'}})).status,409);
  const leaveHistory=await (await request('/api/leave/requests',{cookie})).json();assert.equal(leaveHistory[0].decision_reason,'Approved for test');
- const overlapping=await request('/api/leave/requests',{method:'POST',cookie,body:leave});const overlappingId=(await overlapping.json()).id;
+ const overlapping=await request('/api/leave/requests',{method:'POST',cookie,body:leave});
+ assert.equal(overlapping.status,409);
+ assert.match((await overlapping.json()).error,/overlap/i);
+ assert.equal((await (await request('/api/leave/requests',{cookie})).json()).length,1);
+ // An older pending record can still exist after upgrade. Keep the approval guard covered.
+ const overlappingId=randomUUID();
+ await db.query("INSERT INTO leave_requests(id,company_id,employee_id,start_date,end_date,leave_days,reason,calendar_snapshot,status,submitted_by,submitted_at) SELECT ?,company_id,employee_id,start_date,end_date,leave_days,reason,calendar_snapshot,'Pending',submitted_by,submitted_at FROM leave_requests WHERE id=?",[overlappingId,leaveId]);
  assert.equal((await request(`/api/leave/requests/${overlappingId}/decision`,{method:'POST',cookie:secondCookie,body:{decision:'Approved',reason:'Overlaps'}})).status,409);
  assert.equal((await request(`/api/leave/requests/${overlappingId}/decision`,{method:'POST',cookie:secondCookie,body:{decision:'Rejected',reason:'Dates overlap'}})).status,204);
  assert.ok((await (await request('/api/leave/requests',{cookie})).json()).some(x=>x.status==='Rejected'&&x.decision_reason==='Dates overlap'));

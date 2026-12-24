@@ -1,3 +1,4 @@
+import {paddedDate,rosterDateLookup} from './domain/attendance-days.js';
 import {requestScopedDb} from './db-scoped-view.js';
 import {approvalTeamPredicate} from './modules/attendance/approvalTeamScope.js';
 import {employeeWeeklyOffMatrix} from './modules/onboarding/siteWeeklyOff.js';
@@ -381,8 +382,8 @@ export function registerRegularization(app,{db,auth,wrap,audit}){
 
     const empIds=targets.map(t=>t.id);
     const empMarks=empIds.map(()=>'?').join(',');
-    const bufStart=new Date(`${minDate}T00:00:00.000Z`);bufStart.setUTCDate(bufStart.getUTCDate()-1);
-    const bufEnd=new Date(`${maxDate}T23:59:59.999Z`);bufEnd.setUTCDate(bufEnd.getUTCDate()+1);
+    const bufStart=new Date(`${minDate}T00:00:00.000Z`);bufStart.setUTCDate(bufStart.getUTCDate()-2);
+    const bufEnd=new Date(`${maxDate}T23:59:59.999Z`);bufEnd.setUTCDate(bufEnd.getUTCDate()+2);
 
     const calRows=await q('SELECT weekly_off_days FROM leave_calendars WHERE company_id=?',[c]);
     const holidayRows=await q('SELECT holiday_date,name FROM leave_holidays WHERE company_id=? AND holiday_date>=? AND holiday_date<=?',[c,d.fromDate,endDate]);
@@ -390,7 +391,8 @@ export function registerRegularization(app,{db,auth,wrap,audit}){
     const existingPunches=await q(`SELECT id,employee_id,occurred_at,direction,source FROM punches WHERE company_id=? AND employee_id IN (${empMarks}) AND occurred_at>=? AND occurred_at<=? ORDER BY occurred_at ASC,id ASC`,[c,...empIds,bufStart.toISOString(),bufEnd.toISOString()]);
     const existingAssigns=await q(`SELECT employee_id,a.site_id,s.time_zone,a.effective_from,a.effective_to FROM employee_assignments a JOIN sites s ON s.id=a.site_id AND s.company_id=a.company_id WHERE a.company_id=? AND a.employee_id IN (${empMarks}) AND a.effective_from<=? AND (a.effective_to IS NULL OR a.effective_to>=?) ORDER BY a.effective_from DESC`,[c,...empIds,maxDate,minDate]);
     const tzHistory=await q('SELECT site_id,effective_from,time_zone FROM site_time_zones WHERE company_id=? ORDER BY effective_from DESC',[c]);
-    const rosterRows=rosterRowsForScope.length?rosterRowsForScope:await q(`SELECT employee_id,shift_date,shift_start,shift_end,grace_minutes,shift_master_id FROM active_shift_rosters WHERE company_id=? AND employee_id IN (${empMarks}) AND shift_date>=? AND shift_date<=?`,[c,...empIds,minDate,maxDate]);
+    const rosterRows=await q(`SELECT employee_id,shift_date,shift_start,shift_end,grace_minutes,shift_master_id,status,capture_start,capture_end FROM active_shift_rosters WHERE company_id=? AND employee_id IN (${empMarks}) AND shift_date>=? AND shift_date<=?`,[c,...empIds,paddedDate(minDate,-2),paddedDate(maxDate,2)]);
+    const rosterDate=rosterDateLookup(rosterRows);
 
     const rawWo=String(calRows[0]?.weekly_off_days||'0,6').trim();
     const weeklyOffs=new Set(rawWo.startsWith('[')?JSON.parse(rawWo):rawWo.split(',').filter(Boolean).map(Number));
@@ -462,9 +464,12 @@ export function registerRegularization(app,{db,auth,wrap,audit}){
 
         const tz=resolveEmpZone(emp,date);
         const win=siteDay(date,tz);
-        const winEndMs=Date.parse(win.to);
+        const winEndMs=Math.max(Date.parse(win.to),roster?.status==='Published'?Date.parse(roster.capture_end):0);
         const empAllPunches=punchesByEmp.get(emp.id)||[];
-        const dayPunches=empAllPunches.filter(p=>p.occurred_at>=win.from&&p.occurred_at<win.to);
+        const dayPunches=empAllPunches.filter(p=>{
+          const assigned=rosterDate(emp.id,p.occurred_at);
+          return assigned?assigned===date:p.occurred_at>=win.from&&p.occurred_at<win.to;
+        });
         const daySummary=summarizePunches(dayPunches);
         const lastPunch=dayPunches.length?dayPunches[dayPunches.length-1]:null;
         const isOpenIn=lastPunch?.direction==='IN';
