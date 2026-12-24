@@ -33,10 +33,11 @@ function addDaysIso(days: number) {
 }
 
 export function OffboardingManagerPage({ params }: { params?: URLSearchParams }) {
-  const { can } = useApp();
+  const { can, moduleOn } = useApp();
+  const payrollEnabled = moduleOn('payroll');
   const canWrite = can('people.write');
   const canRevoke = can('people.write') || can('access.employees') || can('access.admins');
-  const canPayroll = can('payroll.close') || can('payroll.prepare');
+  const canPayroll = payrollEnabled && (can('payroll.close') || can('payroll.prepare'));
 
   const data = useData(() => api<OffboardingPayload>('/offboarding'), []);
   const me = useData(() => api<{ user?: { displayName?: string } }>('/me'), []);
@@ -158,20 +159,20 @@ export function OffboardingManagerPage({ params }: { params?: URLSearchParams })
       <Kpis
         label="Offboarding overview"
         items={[
-          { label: 'Active exits', value: summary.active, tone: summary.active ? 'warn' : 'ok', sub: 'In clearance or F&F', icon: UserMinus, onClick: () => setFilter('active') },
+          { label: 'Active exits', value: summary.active, tone: summary.active ? 'warn' : 'ok', sub: 'In clearance', icon: UserMinus, onClick: () => setFilter('active') },
           { label: 'Asset returns due', value: summary.pendingAssets, tone: summary.pendingAssets ? 'bad' : 'ok', sub: 'Unreturned IT hardware', icon: Laptop, onClick: () => setFilter('active') },
           { label: 'Access not revoked', value: summary.pendingAccessRevoke, tone: summary.pendingAccessRevoke ? 'warn' : 'ok', sub: 'Sessions, PIN & devices', icon: KeyRound, onClick: () => setFilter('active') },
-          { label: 'Pending F&F approval', value: summary.pendingFnf, tone: summary.pendingFnf ? 'info' : 'ok', sub: 'Settlement & encashment', icon: Banknote, onClick: () => setFilter('ready') },
+          ...(payrollEnabled ? [{ label: 'Pending F&F approval', value: summary.pendingFnf, tone: summary.pendingFnf ? 'info' : 'ok', sub: 'Settlement & encashment', icon: Banknote, onClick: () => setFilter('ready') }] as const : []),
           { label: 'Completed exits', value: summary.completed, tone: 'neutral', sub: 'Relieving letter archived', icon: CheckCircle2, onClick: () => setFilter('completed') },
         ]}
       />
 
       <Panel
         title="Offboarding clearance register"
-        sub="Every active exit automatically checks live IT Assets, active Sessions/Kiosk PIN, open Loans, and F&F settlement status."
+        sub="Review access, outstanding obligations and handover progress for each employee."
         actions={
           <div className="seg-filter" role="group" aria-label="Filter exit cases">
-            {([['all', 'All'], ['active', 'Active'], ['ready', 'Ready for F&F'], ['completed', 'Completed']] as const).map(([id, label]) => (
+            {([['all', 'All'], ['active', 'Active'], ['ready', 'Ready for F&F'], ['completed', 'Completed']] as const).filter(([id]) => id !== 'ready' || payrollEnabled).map(([id, label]) => (
               <button key={id} type="button" className={filter === id ? 'active' : ''} onClick={() => setFilter(id)}>
                 {label}
               </button>
@@ -233,7 +234,7 @@ export function OffboardingManagerPage({ params }: { params?: URLSearchParams })
                 id: 'checks',
                 label: 'Automated Checks',
                 exportValue: c =>
-                  `Assets:${c.liveClearance.assetsCleared ? 'OK' : c.liveClearance.pendingAssets.length} | Access:${c.access_revoked ? 'Revoked' : 'Active'} | Loans:${c.liveClearance.loansCleared ? 'OK' : c.liveClearance.activeLoans.length} | F&F:${c.liveClearance.fnf?.status || 'None'}`,
+                  `Assets:${c.liveClearance.assetsCleared ? 'OK' : c.liveClearance.pendingAssets.length} | Access:${c.access_revoked ? 'Revoked' : 'Active'} | Loans:${c.liveClearance.loansCleared ? 'OK' : c.liveClearance.activeLoans.length}${payrollEnabled ? ' | F&F:' + (c.liveClearance.fnf?.status || 'None') : ''}`,
                 render: c => (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
                     <Pill tone={c.liveClearance.assetsCleared ? 'ok' : 'bad'}>
@@ -245,9 +246,9 @@ export function OffboardingManagerPage({ params }: { params?: URLSearchParams })
                     <Pill tone={c.liveClearance.loansCleared ? 'ok' : 'warn'}>
                       Loans {c.liveClearance.loansCleared ? '✓' : `(${c.liveClearance.activeLoans.length})`}
                     </Pill>
-                    <Pill tone={c.liveClearance.fnf?.status === 'Approved' ? 'ok' : c.liveClearance.fnf ? 'info' : 'neutral'}>
+                    {(payrollEnabled || c.liveClearance.fnf) && <Pill tone={c.liveClearance.fnf?.status === 'Approved' ? 'ok' : c.liveClearance.fnf ? 'info' : 'neutral'}>
                       F&amp;F {c.liveClearance.fnf ? c.liveClearance.fnf.status : 'Pending'}
-                    </Pill>
+                    </Pill>}
                   </div>
                 ),
               },
@@ -293,7 +294,7 @@ export function OffboardingManagerPage({ params }: { params?: URLSearchParams })
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         title="Initiate Employee Offboarding"
-        sub="Creates a live clearance checklist linked to IT Assets, Sessions/Kiosk PIN, Loans, and Full & Final payroll."
+        sub="Create a clearance checklist for this employee."
         footer={
           <>
             <button type="button" className="button" onClick={() => setCreateOpen(false)}>Cancel</button>
@@ -455,7 +456,7 @@ export function MyResignationPanel() {
       ) : (
         <Panel
           title="Submit Formal Resignation"
-          sub="Submitting a resignation opens a structured clearance workflow with HR, IT Assets, and Payroll."
+          sub="Submitting your resignation starts a clearance checklist with HR."
         >
           <div className="panel-body stack" style={{ maxWidth: 620 }}>
             <div className="grid g-2">

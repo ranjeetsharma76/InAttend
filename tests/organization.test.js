@@ -54,6 +54,13 @@ test('role separation, multi-company scope, organization masters and employment 
  assert.equal((await req(`/api/employees/${emp}/transfer`,'POST',{effectiveFrom:'2026-01-05',siteId:pune},hr)).status,400,'transfer must be after current start');
  assert.equal((await req(`/api/employees/${emp}/transfer`,'POST',{effectiveFrom:'2026-06-01',siteId:pune,departmentId:dept},hr)).status,204);
  let profile=await json(req(`/api/employees/${emp}`,'GET',undefined,hr));assert.equal(profile.assignments.length,2);assert.equal(profile.assignments[1].effective_to,'2026-05-31');assert.equal(profile.assignments[0].site_name,'Pune plant');
+ const senior=(await json(req('/api/org/masters','POST',{kind:'designation',code:'sr',name:'Senior Engineer'},hr))).id;
+ assert.equal((await req(`/api/employees/${emp}/transfer`,'POST',{effectiveFrom:'2026-06-02',siteId:pune,designationId:senior},hr)).status,204);
+ profile=await json(req(`/api/employees/${emp}`,'GET',undefined,hr));
+ assert.equal(profile.assignments[0].department_id,dept);
+ assert.equal(profile.assignments[0].designation_id,senior);
+ assert.equal(profile.assignments[1].effective_to,'2026-06-01');
+ assert.equal((await req(`/api/employees/${emp}/separate`,'POST',{lastWorkingDate:'2026-06-01',reason:'Conflict'},hr)).status,409);
  // Employee account loses self-service on separation; history is kept; rehire opens a new span
  assert.equal((await req('/api/employee-accounts','POST',{employeeId:emp,username:'asha',password,role:'employee'},hr)).status,201);const asha=await login('asha');
  assert.equal((await req('/api/self','GET',undefined,asha)).status,200);

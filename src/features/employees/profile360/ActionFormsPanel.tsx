@@ -105,8 +105,8 @@ export function ActionFormsPanel({
       </>}
 
       {action==='transfer'&&access.canTransfer&&<>
-        <h3 style={{margin:0,fontSize:14}}>Record effective-dated transfer</h3>
-        <p className="muted" style={{fontSize:12,margin:0}}>Closes the current assignment the day before the effective date and preserves historical attendance and payroll attribution.</p>
+        <h3 style={{margin:0,fontSize:14}}>Record a transfer or promotion</h3>
+        <p className="muted" style={{fontSize:12,margin:0}}>For a promotion, change the designation. The previous assignment ends the day before this date. Pay stays unchanged.</p>
         <label>Effective from<input type="date" name="effectiveFrom" required min={current?.effective_from}/></label>
         <AssignmentFields sites={sites} masters={masters} defaults={{site:current?.site_id,dept:current?.department_id||'',desig:current?.designation_id||'',cc:current?.cost_centre_id||''}}/>
       </>}

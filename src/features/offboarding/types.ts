@@ -125,6 +125,7 @@ export type OffboardingCase = {
     monthlyGross: number;
     currency: string;
     fnf: LinkedFnf | null;
+    payrollEnabled: boolean;
     readyToComplete: boolean;
   };
 };

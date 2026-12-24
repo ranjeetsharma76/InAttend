@@ -1086,11 +1086,19 @@ export function registerOrganization(app,{db,auth,can,canAtSite,canAtSiteRead=ca
   app.post('/api/employees/:id/transfer',auth,can('people.write'),wrap(async(req,res)=>{
     const d=z.object({effectiveFrom:isoDate,siteId:z.string().uuid(),departmentId:optId,designationId:optId,costCentreId:optId}).parse(req.body);
     await requestScopedDb(db,req.user).transaction(async q=>{
-      const c=req.user.company_id,emp=await q('SELECT id FROM employees WHERE id=? AND company_id=? AND status=?',[req.params.id,c,'Active']);if(!emp.length)throw fail('Active employee not found.',404);
+      const c=req.user.company_id;
+      await q('UPDATE companies SET name=name WHERE id=?',[c]);
+      const emp=await q('SELECT id FROM employees WHERE id=? AND company_id=? AND status=?',[req.params.id,c,'Active']);if(!emp.length)throw fail('Active employee not found.',404);
       await checkRefs(q,c,d);
-      const open=await q('SELECT em.id AS employment_id,em.start_date,a.id,a.effective_from FROM employments em JOIN employee_assignments a ON a.employment_id=em.id AND a.effective_to IS NULL WHERE em.employee_id=? AND em.company_id=? AND em.end_date IS NULL',[req.params.id,c]);
+      const open=await q('SELECT em.id AS employment_id,em.start_date,a.id,a.effective_from,a.department_id,a.designation_id,a.cost_centre_id FROM employments em JOIN employee_assignments a ON a.employment_id=em.id AND a.effective_to IS NULL WHERE em.employee_id=? AND em.company_id=? AND em.end_date IS NULL',[req.params.id,c]);
       if(!open.length)throw fail('No open employment for this employee.',409);
       if(d.effectiveFrom<=open[0].effective_from)throw fail(`Transfer date must be after the current assignment start (${open[0].effective_from}).`,400);
+      const exits=await q("SELECT last_working_day FROM offboarding_cases WHERE employee_id=? AND company_id=? AND status NOT IN ('Completed','Cancelled')",[req.params.id,c]);
+      if(exits.some(x=>d.effectiveFrom>x.last_working_day))throw fail('Transfer date is after the planned last working day.',409);
+      // A partial change (e.g. promotion) retains omitted fields. Explicit blanks clear them.
+      for(const [key,column] of [['departmentId','department_id'],['designationId','designation_id'],['costCentreId','cost_centre_id']]){
+        if(!Object.hasOwn(req.body,key))d[key]=open[0][column];
+      }
       await q('UPDATE employee_assignments SET effective_to=? WHERE id=?',[dayBefore(d.effectiveFrom),open[0].id]);
       await q('INSERT INTO employee_assignments(id,company_id,employee_id,employment_id,effective_from,site_id,department_id,designation_id,cost_centre_id,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?)',[randomUUID(),c,req.params.id,open[0].employment_id,d.effectiveFrom,d.siteId,d.departmentId||null,d.designationId||null,d.costCentreId||null,new Date().toISOString(),req.user.id]);
       await audit(q,req.user,'employee.transferred',req.params.id);
@@ -1102,9 +1110,13 @@ export function registerOrganization(app,{db,auth,can,canAtSite,canAtSiteRead=ca
     const d=z.object({lastWorkingDate:isoDate,reason:text(1,500)}).parse(req.body);
     if(d.lastWorkingDate>today())throw fail('Future-dated separations need the scheduled-job service, which is not available yet. Record it on or after the last working day.',400);
     await requestScopedDb(db,req.user).transaction(async q=>{
-      const c=req.user.company_id,open=await q('SELECT em.id,em.start_date FROM employments em JOIN employees e ON e.id=em.employee_id WHERE em.employee_id=? AND em.company_id=? AND em.end_date IS NULL AND e.status=?',[req.params.id,c,'Active']);
+      const c=req.user.company_id;
+      await q('UPDATE companies SET name=name WHERE id=?',[c]);
+      const open=await q('SELECT em.id,em.start_date FROM employments em JOIN employees e ON e.id=em.employee_id WHERE em.employee_id=? AND em.company_id=? AND em.end_date IS NULL AND e.status=?',[req.params.id,c,'Active']);
       if(!open.length)throw fail('Active employment not found.',404);
       if(d.lastWorkingDate<open[0].start_date)throw fail('Last working day is before the employment start.',400);
+      if((await q('SELECT id FROM employee_assignments WHERE employment_id=? AND company_id=? AND effective_from>?',[open[0].id,c,d.lastWorkingDate])).length)throw fail('Last working day precedes an existing assignment.',409);
+      if((await q("SELECT id FROM offboarding_cases WHERE employee_id=? AND company_id=? AND status NOT IN ('Completed','Cancelled')",[req.params.id,c])).length)throw fail('Finish or cancel the open offboarding case first.',409);
       const reports=await q('SELECT r.employee_id FROM reporting_lines r JOIN employees x ON x.id=r.employee_id WHERE r.manager_employee_id=? AND r.company_id=? AND x.status=?',[req.params.id,c,'Active']);
       if(reports.length)throw fail(`Reassign ${reports.length} direct report(s) before separating this manager.`,409);
       await q('UPDATE employments SET end_date=?,end_reason=? WHERE id=?',[d.lastWorkingDate,d.reason,open[0].id]);

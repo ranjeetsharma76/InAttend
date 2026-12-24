@@ -320,7 +320,7 @@ export function OffboardingClearanceModal({
                   <button
                     type="button"
                     className="button primary"
-                    disabled={busy}
+                    disabled={busy || selected.last_working_day > new Date().toISOString().slice(0, 10)}
                     onClick={() => void completeExit(selected)}
                   >
                     <CheckCircle2 size={14} /> {busy ? 'Finalizing…' : 'Finalize Separation'}
@@ -384,7 +384,7 @@ export function OffboardingClearanceModal({
                 <p className="muted" style={{ margin: '0 0 10px', fontSize: 12.5 }}>
                   Active sessions: <strong className="mono">{selected.liveClearance.activeSessions}</strong> · Kiosk PIN: <strong>{selected.liveClearance.hasKioskPin ? 'Set' : 'None'}</strong> · Biometric mappings: <strong className="mono">{selected.liveClearance.deviceMappings}</strong>
                 </p>
-                {canRevoke && !selected.access_revoked && selected.status !== 'Completed' && (
+                {canRevoke && !selected.access_revoked && selected.status !== 'Completed' && selected.status !== 'Cancelled' && (
                   <button type="button" className="button sm primary" disabled={busy} onClick={() => void revokeAccess(selected)}>
                     <KeyRound size={12} /> Revoke Sessions, PIN &amp; Mappings
                   </button>
@@ -409,7 +409,7 @@ export function OffboardingClearanceModal({
                     <p style={{ margin: '0 0 8px', fontSize: 12.5 }}>
                       Outstanding balance: <strong className="mono">{fmtMoney(selected.liveClearance.totalLoanBalance, selected.liveClearance.currency)}</strong> across {selected.liveClearance.activeLoans.length} loan(s).
                     </p>
-                    {(canPayroll || canWrite) && selected.status !== 'Completed' && (
+                    {(canPayroll || canWrite) && selected.status !== 'Completed' && selected.status !== 'Cancelled' && (
                       <button type="button" className="button sm primary" disabled={busy} onClick={() => void forecloseLoans(selected)}>
                         Foreclose Loans for F&amp;F Recovery
                       </button>
@@ -421,7 +421,7 @@ export function OffboardingClearanceModal({
               </div>
 
               {/* 4. Leave Encashment & F&F */}
-              <div style={{ border: '1px solid var(--line)', borderRadius: 10, padding: 12, background: 'var(--surface)' }}>
+              {(selected.liveClearance.payrollEnabled || selected.liveClearance.fnf) && <div style={{ border: '1px solid var(--line)', borderRadius: 10, padding: 12, background: 'var(--surface)' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                   <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
                     <FileCheck2 size={15} /> Full &amp; Final Settlement
@@ -442,18 +442,18 @@ export function OffboardingClearanceModal({
                       <ExternalLink size={12} /> Open Statutory &amp; F&amp;F
                     </button>
                   </div>
-                ) : canPayroll && selected.status !== 'Completed' ? (
+                ) : canPayroll && selected.status !== 'Completed' && selected.status !== 'Cancelled' ? (
                   <button type="button" className="button sm primary" onClick={() => setShowFnfForm(v => !v)}>
                     {showFnfForm ? 'Hide F&F Calculator' : 'Auto-Generate F&F Settlement'}
                   </button>
                 ) : (
                   <small className="muted">Payroll team can auto-generate F&amp;F once salary structure is assigned.</small>
                 )}
-              </div>
+              </div>}
             </div>
 
             {/* Inline F&F Generator Form */}
-            {showFnfForm && !selected.liveClearance.fnf && (
+            {canPayroll && showFnfForm && !selected.liveClearance.fnf && (
               <form
                 onSubmit={e => void generateFnf(e, selected)}
                 style={{ border: '1px solid var(--accent)', borderRadius: 10, padding: 14, background: 'var(--surface-2)' }}
@@ -621,6 +621,7 @@ export function OffboardingClearanceModal({
             {/* Finalize options */}
             {canWrite && selected.status !== 'Completed' && selected.status !== 'Cancelled' && (
               <div style={{ borderTop: '1px solid var(--line)', paddingTop: 12, display: 'grid', gap: 8 }}>
+                {selected.last_working_day > new Date().toISOString().slice(0, 10) && <p>Finalize separation on or after {shortDate(selected.last_working_day)}.</p>}
                 {selected.liveClearance.fnf && selected.liveClearance.fnf.status !== 'Approved' && (
                   <label className="chk-inline">
                     <input type="checkbox" checked={forceWithoutFnf} onChange={e => setForceWithoutFnf(e.target.checked)} />

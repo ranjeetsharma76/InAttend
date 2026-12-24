@@ -171,8 +171,17 @@ test('Lifecycle, Policies, Pre-Boarding, Offboarding & Ops Alerts E2E', async t 
   lwdDate.setUTCDate(lwdDate.getUTCDate() + 15);
   const lwdIso = lwdDate.toISOString().slice(0, 10);
 
+  const draft = {employeeId:empId,resignationDate:todayIso,lastWorkingDay:lwdIso};
+  assert.equal((await req('/api/offboarding','POST',{...draft,lastWorkingDay:'2099-02-30'},admin)).status,400);
+  const future = (await json(req('/api/offboarding','POST',draft,admin))).id;
+  const exitPath = '/api/offboarding/'+future;
+  assert.equal((await req('/api/employees/'+empId+'/separate','POST',{lastWorkingDate:todayIso,reason:'Exit'},admin)).status,409);
+  assert.equal((await req(exitPath+'/cancel','POST',{},admin)).status,204);
+  assert.equal((await req(exitPath+'/complete','POST',{},admin)).status,409);
+  assert.equal((await req(exitPath+'/cancel','POST',{},admin)).status,409);
+
   const resignCreated = await json(req('/api/self/resignation', 'POST', {
-    lastWorkingDay: lwdIso,
+    lastWorkingDay: todayIso,
     reason: 'Moving abroad for higher studies',
   }, empCookie));
   const caseId = resignCreated.id;

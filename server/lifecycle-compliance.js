@@ -13,7 +13,10 @@ import {addExact,subExact,mulDivExact,round2Exact,decimalToNumberExact} from '..
 const fail = (message, status) => Object.assign(new Error(message), { status });
 const text = (min, max) => z.string().trim().min(min).max(max);
 const optText = max => z.string().trim().max(max).optional().nullable().or(z.literal('').transform(() => null));
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD.');
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD.').refine(value => {
+  const day = new Date(value + 'T00:00:00Z');
+  return Number.isFinite(+day) && day.toISOString().slice(0, 10) === value;
+}, 'Choose a valid calendar date.');
 
 const EXIT_TYPES = ['Resignation', 'Termination', 'Retirement', 'End of Contract', 'Absconding'];
 const POLICY_CATEGORIES = ['Handbook', 'Code of Conduct', 'IT & Security', 'Leave & Attendance', 'POSH / Compliance', 'Expense Policy', 'Other'];
@@ -186,7 +189,8 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
     const loansCleared = activeLoans.length === 0;
     const fnfApproved = Boolean(fnf && fnf.status === 'Approved');
 
-    const enrichedTasks = tasks.map(t => {
+    const payrollEnabled = await isModuleActive(q, tenantId, c, 'MOD_PAYROLL');
+    const enrichedTasks = tasks.filter(t => t.auto_check_key !== 'fnf' || payrollEnabled || fnf).map(t => {
       let liveStatus = t.status;
       if (t.auto_check_key === 'assets') {
         liveStatus = assetsCleared ? 'Cleared' : (t.status === 'Waived' ? 'Waived' : 'Pending');
@@ -214,6 +218,7 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
       access_revoked: Boolean(Number(row.access_revoked)),
       loans_cleared: loansCleared,
       liveClearance: {
+        payrollEnabled,
         assetsCleared,
         pendingAssets: pendingAssets.map(a => ({ ...a, purchase_value: Number(a.purchase_value || 0) })),
         accessCleared,
@@ -231,8 +236,10 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
         readyToComplete:
           row.status !== 'Completed' &&
           row.status !== 'Cancelled' &&
+          row.last_working_day <= new Date().toISOString().slice(0, 10) &&
           (assetsCleared || fnfApproved) &&
           loansCleared &&
+          enrichedTasks.every(t => t.auto_check_key || t.liveStatus === 'Cleared' || t.liveStatus === 'Waived') &&
           Boolean(Number(row.access_revoked)),
       },
       exitInterview: iv ? {
@@ -270,8 +277,22 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
     };
   }
 
+  async function checkExitDate(q, c, employeeId, day) {
+    const later = await q('SELECT id FROM employee_assignments WHERE company_id=? AND employee_id=? AND effective_from>?', [c, employeeId, day]);
+    if (later.length) throw fail('Last working day precedes an existing assignment.', 409);
+  }
+
+  async function lockOpenCase(q, c, caseId) {
+    await q('UPDATE companies SET name=name WHERE id=?', [c]);
+    const [oc] = await q('SELECT * FROM offboarding_cases WHERE id=? AND company_id=?', [caseId, c]);
+    if (!oc) throw fail('Offboarding case not found.', 404);
+    if (oc.status === 'Completed' || oc.status === 'Cancelled') throw fail('Cannot modify a closed offboarding case.', 409);
+    return oc;
+  }
+
   async function createOffboardingCaseTx(q, user, { employeeId, exitType, initiatedBySource, resignationDate, lastWorkingDay, reason }) {
     const c = user.company_id;
+    await q('UPDATE companies SET name=name WHERE id=?', [c]);
     const emps = await q("SELECT id, employee_number, display_name, email, status FROM employees WHERE id=? AND company_id=?", [employeeId, c]);
     if (!emps.length) throw fail('Employee not found.', 404);
     if (emps[0].status !== 'Active') throw fail('Only active employees can enter offboarding.', 409);
@@ -283,6 +304,7 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
     if (existingOpen.length) throw fail('An active offboarding case already exists for this employee.', 409);
 
     if (lastWorkingDay < resignationDate) throw fail('Last working day cannot be earlier than resignation/initiation date.', 400);
+    await checkExitDate(q, c, employeeId, lastWorkingDay);
     const noticeDays = daysBetween(resignationDate, lastWorkingDay);
     const id = randomUUID();
     const now = new Date().toISOString();
@@ -294,7 +316,9 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
     );
 
     const assetsModuleOn = await isModuleActive(q, user.tenant_id||user.home_company_id||c, c, 'MOD_ASSETS');
+    const payrollEnabled = await isModuleActive(q, user.tenant_id||user.home_company_id||c, c, 'MOD_PAYROLL');
     for (const def of DEFAULT_OFFBOARDING_TASKS) {
+      if (def.autoCheckKey === 'fnf' && !payrollEnabled) continue;
       if (def.autoCheckKey === 'assets' && !assetsModuleOn) continue;
       await q(
         `INSERT INTO offboarding_tasks(id,company_id,case_id,department,title,auto_check_key,status,created_at)
@@ -351,7 +375,7 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
       active: cases.filter(x => ['Initiated', 'In Clearance', 'Ready for F&F'].includes(x.status)).length,
       pendingAssets: cases.filter(x => ['Initiated', 'In Clearance', 'Ready for F&F'].includes(x.status) && !x.liveClearance.assetsCleared).length,
       pendingAccessRevoke: cases.filter(x => ['Initiated', 'In Clearance', 'Ready for F&F'].includes(x.status) && !x.access_revoked).length,
-      pendingFnf: cases.filter(x => ['Initiated', 'In Clearance', 'Ready for F&F'].includes(x.status) && x.liveClearance.fnf?.status !== 'Approved').length,
+      pendingFnf: cases.filter(x => x.liveClearance.payrollEnabled && ['Initiated', 'In Clearance', 'Ready for F&F'].includes(x.status) && x.liveClearance.fnf?.status !== 'Approved').length,
       completed: cases.filter(x => x.status === 'Completed').length,
     };
 
@@ -512,6 +536,7 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
 
     await requestScopedDb(db,req.user).transaction(async q => {
       const c = req.user.company_id;
+      await lockOpenCase(q, c, caseId);
       const rows = await q('SELECT id, department, form_data_json FROM offboarding_tasks WHERE id=? AND case_id=? AND company_id=?', [taskId, caseId, c]);
       if (!rows.length) throw fail('Offboarding clearance task not found.', 404);
 
@@ -827,12 +852,8 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
     let result;
     await requestScopedDb(db,req.user).transaction(async q => {
       const c = req.user.company_id;
-      const rows = await q('SELECT * FROM offboarding_cases WHERE id=? AND company_id=?', [caseId, c]);
-      if (!rows.length) throw fail('Offboarding case not found.', 404);
-      const oc = rows[0];
-      if (oc.status === 'Completed' || oc.status === 'Cancelled') {
-        throw fail('Cannot modify a closed offboarding case.', 409);
-      }
+      const oc = await lockOpenCase(q, c, caseId);
+
 
       const links = await q('SELECT user_id FROM employee_accounts WHERE company_id=? AND employee_id=?', [c, oc.employee_id]);
       const targetUserId = links[0]?.user_id || null;
@@ -934,9 +955,7 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
     let result;
     await requestScopedDb(db,req.user).transaction(async q => {
       const c = req.user.company_id;
-      const rows = await q('SELECT * FROM offboarding_cases WHERE id=? AND company_id=?', [caseId, c]);
-      if (!rows.length) throw fail('Offboarding case not found.', 404);
-      const oc = rows[0];
+      const oc = await lockOpenCase(q, c, caseId);
       const activeLoans = await q(
         "SELECT id, remaining_balance FROM employee_loans WHERE company_id=? AND employee_id=? AND status IN ('Active','Paused')",
         [c, oc.employee_id]
@@ -975,9 +994,7 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
     let created;
     await requestScopedDb(db,req.user).transaction(async q => {
       const c = req.user.company_id;
-      const rows = await q('SELECT * FROM offboarding_cases WHERE id=? AND company_id=?', [caseId, c]);
-      if (!rows.length) throw fail('Offboarding case not found.', 404);
-      const oc = rows[0];
+      const oc = await lockOpenCase(q, c, caseId);
       const structs = await q(
         "SELECT monthly_gross, currency FROM employee_salary_structures WHERE company_id=? AND employee_id=? ORDER BY CASE status WHEN 'Active' THEN 0 ELSE 1 END, effective_from DESC LIMIT 1",
         [c, oc.employee_id]
@@ -1060,10 +1077,11 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
     let result;
     await requestScopedDb(db,req.user).transaction(async q => {
       const c = req.user.company_id;
-      const rows = await q('SELECT * FROM offboarding_cases WHERE id=? AND company_id=?', [caseId, c]);
-      if (!rows.length) throw fail('Offboarding case not found.', 404);
-      const oc = rows[0];
-      if (oc.status === 'Completed') throw fail('Offboarding case is already completed.', 409);
+      const oc = await lockOpenCase(q, c, caseId);
+      if (oc.last_working_day > now.slice(0, 10)) throw fail('Finalize on or after the last working day.', 409);
+      await checkExitDate(q, c, oc.employee_id, oc.last_working_day);
+      const reports = await q("SELECT r.employee_id FROM reporting_lines r JOIN employees e ON e.id=r.employee_id AND e.company_id=r.company_id WHERE r.manager_employee_id=? AND r.company_id=? AND e.status='Active'", [oc.employee_id, c]);
+      if (reports.length) throw fail('Reassign direct reports before separating this manager.', 409);
 
       const assetsModuleOn = await isModuleActive(q, req.user.tenant_id||req.user.home_company_id||c, c, 'MOD_ASSETS');
       const pendingAssets = assetsModuleOn ? await getPendingEmployeeAssets(q, c, oc.employee_id) : [];
@@ -1088,6 +1106,9 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
       if (!d.forceWithoutFnf && oc.fnf_settlement_id && !fnfApproved) {
         throw fail('Linked Full & Final settlement is still Draft. Approve it in Statutory & F&F or confirm override.', 409);
       }
+
+      const pending = await q("SELECT id FROM offboarding_tasks WHERE company_id=? AND case_id=? AND auto_check_key IS NULL AND status NOT IN ('Cleared','Waived')", [c, caseId]);
+      if (pending.length) throw fail('Complete or waive outstanding handover and HR tasks before finalizing.', 409);
 
       // Close active employment spans & site assignments cleanly at last_working_day
       await q(
@@ -1136,9 +1157,7 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
     const caseId = z.string().uuid().parse(req.params.id);
     const now = new Date().toISOString();
     await requestScopedDb(db,req.user).transaction(async q => {
-      const rows = await q('SELECT status FROM offboarding_cases WHERE id=? AND company_id=?', [caseId, req.user.company_id]);
-      if (!rows.length) throw fail('Offboarding case not found.', 404);
-      if (rows[0].status === 'Completed') throw fail('Completed offboarding cannot be cancelled.', 409);
+      await lockOpenCase(q, req.user.company_id, caseId);
       await q("UPDATE offboarding_cases SET status='Cancelled', updated_at=? WHERE id=? AND company_id=?", [now, caseId, req.user.company_id]);
       await audit(q, req.user, 'offboarding.cancelled', caseId);
     });
@@ -1194,11 +1213,6 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
     res.json({ summary, policies: enriched, categories: POLICY_CATEGORIES });
   }));
 
-  const policyDate = isoDate.refine(value => {
-    const day = new Date(value + 'T00:00:00Z');
-    return Number.isFinite(+day) && day.toISOString().slice(0, 10) === value;
-  }, 'Choose a valid policy effective date.');
-
   app.post('/api/policies', auth, can('people.write', 'org.write'), wrap(async (req, res) => {
     const d = z.object({
       title: text(2, 180),
@@ -1206,7 +1220,7 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
       version: text(1, 24).default('1.0'),
       summary: optText(400),
       content: text(10, 20000),
-      effectiveDate: policyDate,
+      effectiveDate: isoDate,
       mandatory: z.boolean().default(true),
       appliesTo: z.enum(['All', 'New Hires']).default('All'),
     }).parse(req.body);
@@ -1232,7 +1246,7 @@ export function registerLifecycleCompliance(app, { db, auth, can, wrap, audit })
       version: text(1, 24).optional(),
       summary: optText(400),
       content: text(10, 20000).optional(),
-      effectiveDate: policyDate.optional(),
+      effectiveDate: isoDate.optional(),
       mandatory: z.boolean().optional(),
       status: z.enum(['Active', 'Archived']).optional(),
     }).parse(req.body);
