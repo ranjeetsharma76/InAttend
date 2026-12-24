@@ -1,3 +1,4 @@
+import {useApp} from '../lib/context';
 import {AlertTriangle,Banknote,CheckCircle2,Clock3,CreditCard,Download,Eye,PauseCircle,PlayCircle,Plus,Receipt,RotateCcw,Search,Trash2,Upload,Wallet,XCircle} from 'lucide-react';
 import {useState,type FormEvent} from 'react';
 import {api} from '../api';
@@ -5,12 +6,16 @@ import {DataGrid,Dialog,ErrorState,Kpis,Loading,PageHeader,Panel,Pill,Tabs,useDa
 import {fmtMoney} from '../lib/money';
 import {fullDate,ymd} from '../lib/time';
 
+function financeAmount(amount:Parameters<typeof fmtMoney>[0],currency='INR'){
+  return fmtMoney(amount,currency,2);
+}
+
 type ExpenseClaimItem={
   id:string;item_date:string;category:string;merchant:string;amount:number;description:string;
   receipt_name:string|null;hasReceipt:boolean;
 };
 type ExpenseClaim={
-  id:string;employee_id?:string;employee_number?:string;display_name?:string;
+  id:string;has_manager?:number;employee_id?:string;employee_number?:string;display_name?:string;
   title?:string|null;claim_date:string;category:string;merchant:string;amount:number;currency:string;description:string;
   receipt_name:string|null;hasReceipt:boolean;itemCount?:number;items?:ExpenseClaimItem[];
   status:string;manager_note:string|null;finance_note:string|null;
@@ -35,7 +40,7 @@ type LoanEligibility={
   capWarning:string|null;
 };
 type EmployeeLoan={
-  id:string;employee_id?:string;employee_number?:string;display_name?:string;
+  id:string;has_manager?:number;employee_id?:string;employee_number?:string;display_name?:string;
   loan_type:string;principal_amount:number;emi_amount:number;total_installments:number;paid_installments:number;
   remaining_balance:number;start_period:string;status:string;approval_stage?:string;reason:string;
   decision_note:string|null;pause_note?:string|null;paused_at?:string|null;created_at:string;
@@ -84,6 +89,9 @@ function expenseTone(status:string):'ok'|'info'|'warn'|'bad'|'neutral'{
 }
 
 export function ExpensesLoansPage({mode}:{mode:'self'|'manager'|'admin'}){
+  const {moduleOn}=useApp();
+  const payrollOn=moduleOn('payroll');
+  const defaultMode=payrollOn?'payroll':'off_cycle';
   const [tab,setTab]=useState<'expenses'|'loans'>('expenses');
   const [claimOpen,setClaimOpen]=useState(false);
   const [loanOpen,setLoanOpen]=useState(false);
@@ -106,7 +114,7 @@ export function ExpensesLoansPage({mode}:{mode:'self'|'manager'|'admin'}){
   const nextMonth=`${new Date().getFullYear()}-${String(new Date().getMonth()+1).padStart(2,'0')}`;
   const [claimTitle,setClaimTitle]=useState('');
   const [claimNotes,setClaimNotes]=useState('');
-  const [claimPayoutMode,setClaimPayoutMode]=useState<'payroll'|'off_cycle'>('payroll');
+  const [claimPayoutMode,setClaimPayoutMode]=useState<'payroll'|'off_cycle'>(defaultMode);
   const [headerReceipt,setHeaderReceipt]=useState<{name:string;mime:string;data:string}|null>(null);
   const [draftItems,setDraftItems]=useState<DraftExpenseItem[]>(()=>[makeBlankItem(today)]);
 
@@ -166,9 +174,9 @@ export function ExpensesLoansPage({mode}:{mode:'self'|'manager'|'admin'}){
       });
       setClaimOpen(false);
       setTab('expenses');setExpPage(1);setExpSearch('');setExpStatus('All');
-      setClaimTitle('');setClaimNotes('');setClaimPayoutMode('payroll');setHeaderReceipt(null);
+      setClaimTitle('');setClaimNotes('');setClaimPayoutMode(defaultMode);setHeaderReceipt(null);
       setDraftItems([makeBlankItem(today)]);
-      setMsg(`Expense claim submitted (${res.itemCount} item${res.itemCount===1?'':'s'} · ${fmtMoney(res.amount)}) for ${claimPayoutMode==='off_cycle'?'off-cycle bank transfer':'monthly payroll'} payout.`);
+      setMsg(`Expense claim submitted (${res.itemCount} item${res.itemCount===1?'':'s'} · ${financeAmount(res.amount)}) for ${claimPayoutMode==='off_cycle'?'off-cycle bank transfer':'monthly payroll'} payout.`);
       if(expPage===1&&!expSearch&&expStatus==='All')await expenses.reload();
     }catch(x){setFormErr((x as Error).message)}finally{setBusy(false)}
   }
@@ -202,7 +210,8 @@ export function ExpensesLoansPage({mode}:{mode:'self'|'manager'|'admin'}){
       }
       await api(url,{method:'POST',body:JSON.stringify(payload)});
       setReviewExp(null);setNote('');setPayoutRef('');
-      setMsg(`Expense claim updated to ${decision}.`);
+      const toFinance=mode==='manager'&&decision==='Approved'&&(reviewExp.payout_mode==='off_cycle'||Number(reviewExp.requires_l2)===1);
+      setMsg(toFinance?'Manager review complete. Awaiting Finance approval.':`Expense claim updated to ${decision}.`);
       await expenses.reload();
     }catch(x){setFormErr((x as Error).message)}finally{setBusy(false)}
   }
@@ -243,21 +252,22 @@ export function ExpensesLoansPage({mode}:{mode:'self'|'manager'|'admin'}){
   const filteredExp=expRows;
   const filteredLoans=loanRows;
 
-  const canDecideReviewExp=Boolean(reviewExp&&((mode==='manager'&&reviewExp.status==='Pending')||(mode==='admin'&&['Pending','L1 Approved','Approved'].includes(reviewExp.status))));
-  const canDecideReviewLoan=Boolean(reviewLoan&&((mode==='manager'&&reviewLoan.status==='Pending')||(mode==='admin'&&!['Closed','Rejected'].includes(reviewLoan.status))));
+  const needsManager=(item:ExpenseClaim|EmployeeLoan|null)=>mode==='admin'&&item?.status==='Pending'&&Boolean(Number(item.has_manager));
+  const canDecideReviewExp=!needsManager(reviewExp)&&!reviewExp?.paid_in_run_id&&Boolean(reviewExp&&((mode==='manager'&&reviewExp.status==='Pending')||(mode==='admin'&&['Pending','L1 Approved','Approved'].includes(reviewExp.status))));
+  const canDecideReviewLoan=!needsManager(reviewLoan)&&Boolean(reviewLoan&&((mode==='manager'&&reviewLoan.status==='Pending')||(mode==='admin'&&!['Closed','Rejected'].includes(reviewLoan.status))));
 
   const em=expenses.data?.metrics||{},lm=loans.data?.metrics||{};
   const metric=(m:Record<string,number>,key:string,_fallback:number)=>m[key]||0;
   const displayKpis=tab==='expenses'?[
-    {label:'Pending claims',value:metric(em,'pending_count',0),tone:'warn' as const,sub:`${fmtMoney(metric(em,'pending_amount',0))} awaiting approval`,icon:Clock3},
-    {label:'Queued for payout',value:fmtMoney(metric(em,'queued_amount',0)),tone:'info' as const,sub:`${metric(em,'payroll_count',0)} payroll · ${metric(em,'off_cycle_count',0)} off-cycle`,icon:Receipt},
-    {label:'Paid reimbursements',value:fmtMoney(metric(em,'paid_amount',0)),tone:'ok' as const,sub:`${metric(em,'paid_count',0)} settled claim(s)`,icon:CheckCircle2},
-    {label:'Disallowed / returned',value:metric(em,'disallowed_count',0),tone:'bad' as const,sub:`${fmtMoney(metric(em,'disallowed_amount',0))} rejected or returned`,icon:XCircle},
+    {label:'Pending claims',value:metric(em,'pending_count',0),tone:'warn' as const,sub:`${financeAmount(metric(em,'pending_amount',0))} awaiting approval`,icon:Clock3},
+    {label:'Queued for payout',value:financeAmount(metric(em,'queued_amount',0)),tone:'info' as const,sub:`${metric(em,'payroll_count',0)} payroll · ${metric(em,'off_cycle_count',0)} off-cycle`,icon:Receipt},
+    {label:'Paid reimbursements',value:financeAmount(metric(em,'paid_amount',0)),tone:'ok' as const,sub:`${metric(em,'paid_count',0)} settled claim(s)`,icon:CheckCircle2},
+    {label:'Disallowed / returned',value:metric(em,'disallowed_count',0),tone:'bad' as const,sub:`${financeAmount(metric(em,'disallowed_amount',0))} rejected or returned`,icon:XCircle},
   ]:[
     {label:'Active loans / advances',value:metric(lm,'active_count',0),tone:'violet' as const,sub:`${metric(lm,'paused_count',0)} paused · ${metric(lm,'pending_count',0)} in approval`,icon:CreditCard},
-    {label:'Outstanding balance',value:fmtMoney(metric(lm,'outstanding',0)),tone:'warn' as const,sub:'Remaining principal to recover',icon:Banknote},
-    {label:'Next payroll EMI',value:fmtMoney(metric(lm,'next_emi',0)),tone:'accent' as const,sub:'Auto-deducted for active loans',icon:Wallet},
-    {label:'Total repaid',value:fmtMoney(metric(lm,'repaid',0)),tone:'ok' as const,sub:`Across ${metric(lm,'repaid_count',0)} approved/active loan(s)`,icon:CheckCircle2},
+    {label:'Outstanding balance',value:financeAmount(metric(lm,'outstanding',0)),tone:'warn' as const,sub:'Remaining principal to recover',icon:Banknote},
+    {label:payrollOn?'Next payroll EMI':'Scheduled EMI',value:financeAmount(metric(lm,'next_emi',0)),tone:'accent' as const,sub:payrollOn?'Auto-deducted for active loans':'Payroll deductions are off',icon:Wallet},
+    {label:'Total repaid',value:financeAmount(metric(lm,'repaid',0)),tone:'ok' as const,sub:`Across ${metric(lm,'repaid_count',0)} approved/active loan(s)`,icon:CheckCircle2},
   ];
 
   return <>
@@ -265,10 +275,10 @@ export function ExpensesLoansPage({mode}:{mode:'self'|'manager'|'admin'}){
       title={mode==='self'?'Expenses & Salary Advances':mode==='manager'?'Team Expenses & Advance Approvals':'Expenses, Reimbursements & Employee Loans'}
       tag="Payroll & Finance"
       sub={mode==='self'
-        ?'Submit single or itemized expense claims with payroll or off-cycle bank payout, and track salary advances through Manager → HR → Finance approval.'
+        ? (payrollOn?'Submit single or itemized claims and track advances through manager, HR and finance review.':'Submit off-cycle expense claims and track salary advances. Payroll deductions are off.')
         :mode==='manager'
         ?'Review team expense claims and endorse salary advances for HR and Finance review.'
-        :'Review expense reimbursements for payroll or off-cycle bank transfer, and manage employee loan approvals, EMI pauses, and foreclosures.'}
+        :!payrollOn?'Review off-cycle reimbursements and manage advances and loans. Payroll deductions are off.':'Review expense reimbursements for payroll or off-cycle bank transfer, and manage employee loan approvals, EMI pauses, and foreclosures.'}
       actions={mode==='self'&&<div className="inline-actions">
         <button type="button" className="button primary" onClick={()=>{setErr('');setFormErr('');setClaimOpen(true)}}><Plus size={14}/>New Expense Claim</button>
         <button type="button" className="button" onClick={()=>{setErr('');setFormErr('');setLoanOpen(true)}}><CreditCard size={14}/>Request Advance / Loan</button>
@@ -334,7 +344,7 @@ export function ExpensesLoansPage({mode}:{mode:'self'|'manager'|'admin'}){
               <Pill tone={x.payout_mode==='off_cycle'?'info':'neutral'}>{x.payout_mode==='off_cycle'?'Off-Cycle Bank':'Monthly Payroll'}</Pill>
               {x.payout_reference&&<small className="mono muted">Ref: {x.payout_reference}</small>}
             </div>},
-            {id:'amt',label:'Total',render:x=><strong className="mono" style={{fontVariantNumeric:'tabular-nums'}}>{fmtMoney(x.amount,x.currency)}</strong>},
+            {id:'amt',label:'Total',render:x=><strong className="mono" style={{fontVariantNumeric:'tabular-nums'}}>{financeAmount(x.amount,x.currency)}</strong>},
             {id:'st',label:'Status',render:x=><div style={{display:'flex',flexDirection:'column',gap:4,alignItems:'flex-start'}}>
               <Pill tone={expenseTone(x.status)}>{x.status}</Pill>
               {x.escalated_at&&<Pill tone="bad">SLA Escalated</Pill>}
@@ -343,7 +353,7 @@ export function ExpensesLoansPage({mode}:{mode:'self'|'manager'|'admin'}){
             {id:'act',label:'Actions',render:x=><div className="inline-actions">
               {mode==='manager'&&x.status==='Pending'?
                 <button type="button" className="button sm primary" onClick={()=>{setFormErr('');setReviewExp(x);setNote('');setPayoutRef('')}}>Review &amp; Decide</button>
-                :mode==='admin'&&['Pending','L1 Approved','Approved'].includes(x.status)?
+                :mode==='admin'&&!needsManager(x)&&!x.paid_in_run_id&&['Pending','L1 Approved','Approved'].includes(x.status)?
                 <button type="button" className="button sm primary" onClick={()=>{setFormErr('');setReviewExp(x);setNote('');setPayoutRef(x.payout_reference||'')}}>Finance Review</button>
                 :<button type="button" className="button sm" onClick={()=>{setFormErr('');setReviewExp(x);setNote('');setPayoutRef(x.payout_reference||'')}}><Eye size={12}/>Details</button>}
             </div>}
@@ -354,7 +364,7 @@ export function ExpensesLoansPage({mode}:{mode:'self'|'manager'|'admin'}){
 
     {tab==='loans'&&<Panel
       title="Salary Advances & Employee Loans"
-      sub="Requests follow an independent Manager → HR → Finance approval chain with salary-multiple eligibility guardrails. Active loans deduct EMI automatically in payroll unless paused or foreclosed."
+      sub={payrollOn?'Active loan installments are deducted in payroll unless paused or foreclosed.':'Track advances and loan balances here. Payroll deductions are off.'}
       actions={<span className="inline-actions">
         <div className="input-icon"><Search size={13}/><input value={loanSearch} onChange={e=>{setLoanPage(1);setLoanSearch(e.target.value)}} maxLength={150} placeholder="Search type, reason, employee…" aria-label="Search advances and loans"/></div>
         <select value={loanStatus} onChange={e=>{setLoanPage(1);setLoanStatus(e.target.value)}} aria-label="Filter loans by status" style={{width:'auto'}}>
@@ -390,16 +400,16 @@ export function ExpensesLoansPage({mode}:{mode:'self'|'manager'|'admin'}){
               <small className="muted" style={{display:'block'}}>{l.reason}</small>
               {l.eligibility?.capWarning&&<span style={{display:'inline-flex',alignItems:'center',gap:4,marginTop:4,fontSize:11,color:'var(--warn)'}}><AlertTriangle size={11}/>{l.eligibility.capWarning}</span>}
             </>},
-            {id:'pr',label:'Principal',render:l=><span className="mono" style={{fontVariantNumeric:'tabular-nums'}}>{fmtMoney(l.principal_amount)}</span>},
-            {id:'emi',label:'Monthly EMI',render:l=><strong className="mono" style={{fontVariantNumeric:'tabular-nums'}}>{fmtMoney(l.emi_amount)}</strong>},
+            {id:'pr',label:'Principal',render:l=><span className="mono" style={{fontVariantNumeric:'tabular-nums'}}>{financeAmount(l.principal_amount)}</span>},
+            {id:'emi',label:'Monthly EMI',render:l=><strong className="mono" style={{fontVariantNumeric:'tabular-nums'}}>{financeAmount(l.emi_amount)}</strong>},
             {id:'prog',label:'Installments',render:l=><span className="mono" style={{fontVariantNumeric:'tabular-nums'}}>{l.paid_installments} / {l.total_installments} (from {l.start_period})</span>},
-            {id:'rem',label:'Remaining',render:l=><strong className="mono" style={{fontVariantNumeric:'tabular-nums'}}>{fmtMoney(l.remaining_balance)}</strong>},
+            {id:'rem',label:'Remaining',render:l=><strong className="mono" style={{fontVariantNumeric:'tabular-nums'}}>{financeAmount(l.remaining_balance)}</strong>},
             {id:'st',label:'Status',render:l=><div style={{display:'flex',flexDirection:'column',gap:3,alignItems:'flex-start'}}>
               <Pill tone={loanTone(l.status)}>{l.status}</Pill>
               {l.approval_stage&&!['Completed','Active','Closed','Rejected'].includes(l.status)&&<small className="muted">Stage: {l.approval_stage}</small>}
             </div>},
             ...(mode!=='self'?[{id:'act',label:'Action',render:(l:EmployeeLoan)=>{
-              const actionable=(mode==='manager'&&l.status==='Pending')||(mode==='admin'&&!['Closed','Rejected'].includes(l.status));
+              const actionable=(mode==='manager'&&l.status==='Pending')||(mode==='admin'&&!needsManager(l)&&!['Closed','Rejected'].includes(l.status));
               return actionable
                 ?<button type="button" className="button sm primary" onClick={()=>{setFormErr('');setReviewLoan(l);setNote('')}}>{mode==='manager'?'Endorse / Decide':'Manage'}</button>
                 :<button type="button" className="button sm" onClick={()=>{setFormErr('');setReviewLoan(l);setNote('')}}><Eye size={12}/>View</button>;
@@ -412,7 +422,7 @@ export function ExpensesLoansPage({mode}:{mode:'self'|'manager'|'admin'}){
     <Dialog wide open={claimOpen} onClose={()=>{setClaimOpen(false);setFormErr('')}} title="Submit Expense Claim" sub="Add one or multiple expense line items with receipts and select your preferred reimbursement settlement mode." footer={<>
       <div style={{marginRight:'auto',fontSize:12.5}}>
         <span className="muted">{draftItems.length} line item{draftItems.length===1?'':'s'} · Total: </span>
-        <strong className="mono" style={{fontSize:15,fontVariantNumeric:'tabular-nums'}}>{fmtMoney(draftTotal)}</strong>
+        <strong className="mono" style={{fontSize:15,fontVariantNumeric:'tabular-nums'}}>{financeAmount(draftTotal)}</strong>
       </div>
       <button type="button" className="button" onClick={()=>{setClaimOpen(false);setFormErr('')}}>Cancel</button>
       <button className="button primary" form="exp-claim-form" disabled={busy||draftTotal<=0}>{busy?'Submitting…':'Submit Claim'}</button>
@@ -428,7 +438,7 @@ export function ExpensesLoansPage({mode}:{mode:'self'|'manager'|'admin'}){
             </label>
             <label>Payout settlement option
               <select value={claimPayoutMode} onChange={e=>setClaimPayoutMode(e.target.value as 'payroll'|'off_cycle')}>
-                <option value="payroll">Settle via Monthly Payroll</option>
+                {payrollOn&&<option value="payroll">Settle via Monthly Payroll</option>}
                 <option value="off_cycle">Settle Off-Cycle (Finance / Bank Transfer)</option>
               </select>
             </label>
@@ -517,21 +527,22 @@ export function ExpensesLoansPage({mode}:{mode:'self'|'manager'|'admin'}){
           <label>Principal amount (₹)<input type="number" min="500" step="100" value={principal} onChange={e=>setPrincipal(e.target.value)} required placeholder="30000"/></label>
           <label>Installments (months)<input type="number" min="1" max="60" value={installments} onChange={e=>setInstallments(e.target.value)} required/></label>
         </div>
-        {Number(principal)>0&&Number(installments)>0&&<div className="alert" style={{marginBottom:10}}>Estimated monthly EMI: <strong className="mono" style={{fontVariantNumeric:'tabular-nums'}}>{fmtMoney(Number(principal)/Number(installments))}</strong> × {installments} month(s)</div>}
+        {Number(principal)>0&&Number(installments)>0&&<div className="alert" style={{marginBottom:10}}>Estimated monthly EMI: <strong className="mono" style={{fontVariantNumeric:'tabular-nums'}}>{financeAmount(Number(principal)/Number(installments))}</strong> × {installments} month(s)</div>}
         <label>Reason<textarea value={loanReason} onChange={e=>setLoanReason(e.target.value)} required maxLength={400} placeholder="Relocation deposit / medical emergency / salary advance"/></label>
       </form>
     </Dialog>
 
-    <Dialog wide open={!!reviewExp} onClose={()=>{setReviewExp(null);setFormErr('');}} title={canDecideReviewExp?'Review & Decide Expense Claim':'Expense Claim Breakdown'} sub={reviewExp?`${reviewExp.display_name?`${reviewExp.display_name} · `:''}${reviewExp.title||reviewExp.merchant} · ${fmtMoney(reviewExp.amount,reviewExp.currency)}`:''} footer={<>
+    <Dialog wide open={!!reviewExp} onClose={()=>{setReviewExp(null);setFormErr('');}} title={canDecideReviewExp?'Review & Decide Expense Claim':'Expense Claim Breakdown'} sub={reviewExp?`${reviewExp.display_name?`${reviewExp.display_name} · `:''}${reviewExp.title||reviewExp.merchant} · ${financeAmount(reviewExp.amount,reviewExp.currency)}`:''} footer={<>
       <button type="button" className="button" onClick={()=>{setReviewExp(null);setFormErr('');}}>{canDecideReviewExp?'Cancel':'Close'}</button>
+      {needsManager(reviewExp)&&<span>Awaiting manager review</span>}
       {canDecideReviewExp&&<>
         <button type="button" className="button danger" disabled={busy} onClick={()=>void decideExpense('Rejected')}>Reject</button>
         <button type="button" className="button" disabled={busy} onClick={()=>void decideExpense('Returned')}><RotateCcw size={13}/>Return</button>
         {mode==='manager'
           ?<button type="button" className="button primary" disabled={busy} onClick={()=>void decideExpense('Approved')}>Approve</button>
           :<>
-            <button type="button" className="button primary" disabled={busy} onClick={()=>void decideExpense('Approved','payroll')}>Approve for Payroll</button>
-            <button type="button" className="button" disabled={busy} onClick={()=>void decideExpense('Paid','off_cycle')}>Mark Paid Off-Cycle</button>
+            {payrollOn&&reviewExp?.status!=='Approved'&&<button type="button" className="button primary" disabled={busy} onClick={()=>void decideExpense('Approved','payroll')}>Approve for Payroll</button>}
+            <button type="button" className="button" disabled={busy||!payoutRef.trim()} onClick={()=>void decideExpense('Paid','off_cycle')}>Mark Paid Off-Cycle</button>
           </>}
       </>}
     </>}>
@@ -545,7 +556,7 @@ export function ExpensesLoansPage({mode}:{mode:'self'|'manager'|'admin'}){
           <div style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}}>
             <Pill tone={reviewExp.payout_mode==='off_cycle'?'info':'neutral'}>{reviewExp.payout_mode==='off_cycle'?'Off-Cycle Bank':'Monthly Payroll'}</Pill>
             <Pill tone={expenseTone(reviewExp.status)}>{reviewExp.status}</Pill>
-            <strong className="mono" style={{fontSize:16,fontVariantNumeric:'tabular-nums'}}>{fmtMoney(reviewExp.amount,reviewExp.currency)}</strong>
+            <strong className="mono" style={{fontSize:16,fontVariantNumeric:'tabular-nums'}}>{financeAmount(reviewExp.amount,reviewExp.currency)}</strong>
             {reviewExp.hasReceipt&&<button type="button" className="button sm" onClick={()=>void downloadReceipt(reviewExp.id)}><Download size={12}/>Main Receipt</button>}
           </div>
         </div>
@@ -564,7 +575,7 @@ export function ExpensesLoansPage({mode}:{mode:'self'|'manager'|'admin'}){
                   <td className="mono">{fullDate(it.item_date)}</td>
                   <td><strong>{it.category}</strong></td>
                   <td style={{whiteSpace:'normal'}}><strong>{it.merchant}</strong><small className="muted" style={{display:'block'}}>{it.description}</small></td>
-                  <td className="mono" style={{textAlign:'right',fontVariantNumeric:'tabular-nums'}}><strong>{fmtMoney(it.amount,reviewExp.currency)}</strong></td>
+                  <td className="mono" style={{textAlign:'right',fontVariantNumeric:'tabular-nums'}}><strong>{financeAmount(it.amount,reviewExp.currency)}</strong></td>
                   <td>
                     {it.hasReceipt
                       ?<button type="button" className="button sm" onClick={()=>void downloadItemReceipt(reviewExp.id,it.id)}><Download size={12}/>Receipt</button>
@@ -586,7 +597,7 @@ export function ExpensesLoansPage({mode}:{mode:'self'|'manager'|'admin'}){
         </div>}
 
         {canDecideReviewExp&&<div className="stack" style={{gap:10}}>
-          {mode==='admin'&&<label style={{marginBottom:0}}>Payout reference / Bank UTR (for Off-Cycle Bank Transfer)
+          {mode==='admin'&&<label style={{marginBottom:0}}>Payment reference required to mark paid
             <input value={payoutRef} onChange={e=>setPayoutRef(e.target.value)} maxLength={120} placeholder="e.g. NEFT260412994812"/>
           </label>}
           <label style={{marginBottom:0}}>Decision note
@@ -596,20 +607,20 @@ export function ExpensesLoansPage({mode}:{mode:'self'|'manager'|'admin'}){
       </div>}
     </Dialog>
 
-    <Dialog open={!!reviewLoan} onClose={()=>{setReviewLoan(null);setFormErr('');}} title={canDecideReviewLoan?'Manage Employee Advance / Loan':'Advance / Loan Details'} sub={reviewLoan?`${reviewLoan.display_name||''} · ${reviewLoan.loan_type} · ${fmtMoney(reviewLoan.principal_amount)} (${reviewLoan.total_installments} EMIs)`:''} footer={<>
+    <Dialog open={!!reviewLoan} onClose={()=>{setReviewLoan(null);setFormErr('');}} title={canDecideReviewLoan?'Manage Employee Advance / Loan':'Advance / Loan Details'} sub={reviewLoan?`${reviewLoan.display_name||''} · ${reviewLoan.loan_type} · ${financeAmount(reviewLoan.principal_amount)} (${reviewLoan.total_installments} EMIs)`:''} footer={<>
       <button type="button" className="button" onClick={()=>{setReviewLoan(null);setFormErr('');}}>{canDecideReviewLoan?'Cancel':'Close'}</button>
       {mode==='manager'&&reviewLoan?.status==='Pending'&&<>
         <button type="button" className="button danger" disabled={busy} onClick={()=>void decideLoan('Rejected')}>Reject</button>
         <button type="button" className="button primary" disabled={busy} onClick={()=>void decideLoan('Manager Approved')}>Approve (→ HR)</button>
       </>}
-      {mode==='admin'&&(reviewLoan?.status==='Pending'||reviewLoan?.status==='Manager Approved')&&<>
+      {needsManager(reviewLoan)&&<span>Awaiting manager review</span>}
+      {mode==='admin'&&canDecideReviewLoan&&(reviewLoan?.status==='Pending'||reviewLoan?.status==='Manager Approved')&&<>
         <button type="button" className="button danger" disabled={busy} onClick={()=>void decideLoan('Rejected')}>Reject</button>
         <button type="button" className="button" disabled={busy} onClick={()=>void decideLoan('HR Approved')}>HR Approve (→ Finance)</button>
-        <button type="button" className="button primary" disabled={busy} onClick={()=>void decideLoan('Active')}>Activate &amp; Start EMI</button>
       </>}
       {mode==='admin'&&reviewLoan?.status==='HR Approved'&&<>
         <button type="button" className="button danger" disabled={busy} onClick={()=>void decideLoan('Rejected')}>Reject</button>
-        <button type="button" className="button primary" disabled={busy} onClick={()=>void decideLoan('Active')}>Activate &amp; Start EMI</button>
+        <button type="button" className="button primary" disabled={busy} onClick={()=>void decideLoan('Active')}>{payrollOn?'Activate & Start EMI':'Activate loan'}</button>
       </>}
       {mode==='admin'&&reviewLoan?.status==='Active'&&<>
         <button type="button" className="button" disabled={busy} onClick={()=>void decideLoan('Paused')}><PauseCircle size={13}/>Pause EMI</button>
@@ -628,8 +639,8 @@ export function ExpensesLoansPage({mode}:{mode:'self'|'manager'|'admin'}){
         </div>}
         <div className="info-strip">
           <span>
-            <strong>Status:</strong> {reviewLoan.status} · <strong>EMI:</strong> <span className="mono">{fmtMoney(reviewLoan.emi_amount)}</span>/mo · <strong>Remaining:</strong> <span className="mono">{fmtMoney(reviewLoan.remaining_balance)}</span>
-            {reviewLoan.eligibility?.monthlyGross?<> · <strong>Monthly Gross:</strong> <span className="mono">{fmtMoney(reviewLoan.eligibility.monthlyGross)}</span></>:null}
+            <strong>Status:</strong> {reviewLoan.status} · <strong>EMI:</strong> <span className="mono">{financeAmount(reviewLoan.emi_amount)}</span>/mo · <strong>Remaining:</strong> <span className="mono">{financeAmount(reviewLoan.remaining_balance)}</span>
+            {reviewLoan.eligibility?.monthlyGross?<> · <strong>Monthly Gross:</strong> <span className="mono">{financeAmount(reviewLoan.eligibility.monthlyGross)}</span></>:null}
           </span>
         </div>
         {reviewLoan.decision_note&&<div className="note" style={{margin:0}}><strong>Latest note:</strong> {reviewLoan.decision_note}</div>}

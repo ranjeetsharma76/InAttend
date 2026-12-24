@@ -249,11 +249,14 @@ test('Compensation Revision Workflow, Retroactive Arrears, Expenses/Loans Chains
   // Manager approves Claim A -> Approved (payroll); Manager approves Claim B -> L1 Approved (routes to Finance because off_cycle!)
   assert.equal((await req(`/api/team/expenses/${expPayroll.id}/decision`, 'POST', { decision: 'Approved', note: 'OK' }, mgrCookie)).status, 204);
   assert.equal((await req(`/api/team/expenses/${expOffCycle.id}/decision`, 'POST', { decision: 'Approved', note: 'Send to Finance' }, mgrCookie)).status, 204);
+  const paymentPath='/api/expenses/'+expOffCycle.id+'/decision';
+  assert.equal((await req(paymentPath,'POST',{decision:'Paid',note:'Missing reference'},admin)).status,400);
   // Finance pays Claim B off-cycle with bank UTR
   assert.equal((await req(`/api/expenses/${expOffCycle.id}/decision`, 'POST', {
     decision: 'Paid', note: 'NEFT transferred', payoutMode: 'off_cycle', payoutReference: 'NEFT260507001',
   }, admin)).status, 204);
 
+  assert.equal((await req(paymentPath,'POST',{decision:'Rejected',note:'Already paid'},admin)).status,409);
   // Employee requests a Salary Advance -> Manager -> HR -> Finance -> Active -> Pause EMI
   const loan = await json(req('/api/self/loans', 'POST', {
     loanType: 'Salary Advance',
@@ -298,4 +301,5 @@ test('Compensation Revision Workflow, Retroactive Arrears, Expenses/Loans Chains
   // Resume EMI and Foreclose loan
   assert.equal((await req(`/api/loans/${loan.id}/decision`, 'POST', { decision: 'Active', note: 'Resumed EMI' }, admin)).status, 204);
   assert.equal((await req(`/api/loans/${loan.id}/decision`, 'POST', { decision: 'Closed', note: 'Employee paid balance directly' }, admin)).status, 204);
+  assert.equal((await req('/api/loans/'+loan.id+'/decision','POST',{decision:'Rejected',note:'Already closed'},admin)).status,409);
 });

@@ -21,7 +21,17 @@ const CONFIDENTIAL_DOC_CATEGORIES = new Set([
 const fail = (message, status) => Object.assign(new Error(message), { status });
 const text = (min, max) => z.string().trim().min(min).max(max);
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD.');
-const periodRe = z.string().regex(/^\d{4}-\d{2}$/, 'Period must be YYYY-MM.');
+const periodRe = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Period must be YYYY-MM.');
+const claimDay = isoDate.refine(value => {
+  const day = new Date(value + 'T00:00:00Z');
+  return Number.isFinite(+day) && day.toISOString().slice(0, 10) === value;
+}, 'Choose a valid expense date.');
+
+async function requireManagerReview(q, company, record) {
+  if (record.status !== 'Pending') return;
+  const lines = await q('SELECT manager_employee_id FROM reporting_lines WHERE company_id=? AND employee_id=? AND manager_employee_id IS NOT NULL', [company, record.employee_id]);
+  if (lines.length) throw fail('Manager review is required first.', 409);
+}
 
 const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const SAFE_DOC_MIME = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'application/pdf', DOCX_MIME]);
@@ -482,7 +492,7 @@ export function registerWorkplaceSuite(app, { db, auth, can, wrap, audit }) {
   const EXPENSE_CATEGORIES = ['Travel', 'Meals & Client', 'Lodging', 'Internet & Telecom', 'Office Supplies', 'Training', 'Medical', 'Other'];
   const expenseSchema = z.object({
     title: z.string().trim().max(160).optional().nullable(),
-    claimDate: isoDate,
+    claimDate: claimDay,
     category: z.enum(EXPENSE_CATEGORIES),
     merchant: text(2, 140),
     amount: z.coerce.number().positive().max(10000000),
@@ -494,7 +504,7 @@ export function registerWorkplaceSuite(app, { db, auth, can, wrap, audit }) {
   });
 
   const expenseItemSchema = z.object({
-    itemDate: isoDate,
+    itemDate: claimDay,
     category: z.enum(EXPENSE_CATEGORIES),
     merchant: text(2, 140),
     amount: z.coerce.number().positive().max(10000000),
@@ -506,7 +516,7 @@ export function registerWorkplaceSuite(app, { db, auth, can, wrap, audit }) {
 
   const multiExpenseSchema = z.object({
     title: z.string().trim().max(160).optional().nullable(),
-    claimDate: isoDate.optional(),
+    claimDate: claimDay.optional(),
     description: z.string().trim().max(500).optional().nullable(),
     payoutMode: z.enum(['payroll', 'off_cycle']).default('payroll'),
     receiptName: z.string().trim().max(200).optional().nullable(),
@@ -631,6 +641,7 @@ export function registerWorkplaceSuite(app, { db, auth, can, wrap, audit }) {
       }];
     }
 
+    if (lineItems.some(item => item.amount <= 0)) throw fail('Each item must be at least 0.01.', 400);
     const totalAmount = round2(lineItems.reduce((sum, it) => sum + it.amount, 0));
     if (totalAmount <= 0 || totalAmount > 10000000) throw fail('Expense claim total must be between 0.01 and 10,000,000.', 400);
 
@@ -641,7 +652,7 @@ export function registerWorkplaceSuite(app, { db, auth, can, wrap, audit }) {
       const emp = await linked(q, req.user);
       const comp = await q('SELECT currency FROM companies WHERE id=?', [req.user.company_id]);
       const rule = await getWorkflowRule(q, req.user.company_id, 'expense');
-      requiresL2 = rule.enabled && totalAmount >= Number(rule.threshold_value || 10000) ? 1 : 0;
+      requiresL2 = rule.enabled && totalAmount >= Number(rule.threshold_value ?? 10000) ? 1 : 0;
       await q(
         `INSERT INTO expense_claims(id,company_id,employee_id,title,claim_date,category,merchant,amount,currency,description,receipt_name,receipt_mime,receipt_data,status,approval_stage,requires_l2,payout_mode,created_at)
          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -687,6 +698,7 @@ export function registerWorkplaceSuite(app, { db, auth, can, wrap, audit }) {
     const d = z.object({ decision: z.enum(['Approved', 'Returned', 'Rejected']), note: text(1, 300) }).parse(req.body);
     let notifyMeta = null;
     await requestScopedDb(db,req.user).transaction(async q => {
+      await q('UPDATE companies SET name=name WHERE id=?', [req.user.company_id]);
       const mgr = await linked(q, req.user);
       const scope=await approvalTeamPredicate(q,req.user.company_id,mgr.id,'e.id','e.company_id');
       const rows = await q(
@@ -757,15 +769,21 @@ export function registerWorkplaceSuite(app, { db, auth, can, wrap, audit }) {
     }).parse(req.body);
     let notifyMeta = null;
     await requestScopedDb(db,req.user).transaction(async q => {
+      await q('UPDATE companies SET name=name WHERE id=?', [req.user.company_id]);
       const rows = await q(
-        "SELECT x.employee_id, x.status, x.amount, x.currency, x.merchant, COALESCE(x.payout_mode,'payroll') AS payout_mode, e.display_name, e.email FROM expense_claims x JOIN employees e ON e.id=x.employee_id AND e.company_id=x.company_id WHERE x.id=? AND x.company_id=?",
+        "SELECT x.employee_id, x.status, x.paid_in_run_id, x.amount, x.currency, x.merchant, COALESCE(x.payout_mode,'payroll') AS payout_mode, e.display_name, e.email FROM expense_claims x JOIN employees e ON e.id=x.employee_id AND e.company_id=x.company_id WHERE x.id=? AND x.company_id=?",
         [id, req.user.company_id]
       );
       if (!rows.length) throw fail('Expense claim not found.', 404);
       const claim = rows[0];
       const own = await q('SELECT employee_id FROM employee_accounts WHERE user_id=? AND company_id=?', [req.user.id, req.user.company_id]);
       if (own.length && own[0].employee_id === claim.employee_id) throw fail('A different approver must decide your own expense claim.', 403);
-      if (claim.status === 'Paid') throw fail('Paid expense claims cannot be modified.', 409);
+      if (claim.paid_in_run_id || !['Pending','L1 Approved','Approved'].includes(claim.status)) {
+        throw fail('This expense claim is already settled, rejected or returned.', 409);
+      }
+      await requireManagerReview(q, req.user.company_id, claim);
+      if (claim.status === 'Approved' && d.decision === 'Approved') throw fail('Claim already approved.', 409);
+      if (d.decision === 'Paid' && !d.payoutReference) throw fail('Enter the off-cycle payment reference.', 400);
       const nextPayoutMode = d.decision === 'Paid' ? 'off_cycle' : (d.payoutMode || claim.payout_mode || 'payroll');
       const disallow = d.decision === 'Rejected' || d.decision === 'Returned' ? d.note : null;
       await q(
@@ -876,12 +894,13 @@ export function registerWorkplaceSuite(app, { db, auth, can, wrap, audit }) {
     const now = new Date().toISOString();
     const principal = round2(d.principalAmount);
     const emi = round2(principal / d.totalInstallments);
+    if (emi <= 0 || principal <= 0) throw fail('Principal and installment amounts must be at least 0.01.', 400);
     let requiresL2 = 1;
     let eligibilityWarning = null;
     await requestScopedDb(db,req.user).transaction(async q => {
       const emp = await linked(q, req.user);
       const rule = await getWorkflowRule(q, req.user.company_id, 'loan');
-      requiresL2 = rule.enabled && principal >= Number(rule.threshold_value || 25000) ? 1 : 0;
+      requiresL2 = rule.enabled && principal >= Number(rule.threshold_value ?? 25000) ? 1 : 0;
       const activeStructs = await q("SELECT monthly_gross FROM employee_salary_structures WHERE company_id=? AND employee_id=? AND status='Active' ORDER BY effective_from DESC LIMIT 1", [req.user.company_id, emp.id]);
       const openLoans = await q("SELECT COUNT(*) AS cnt FROM employee_loans WHERE company_id=? AND employee_id=? AND status IN ('Active','Paused')", [req.user.company_id, emp.id]);
       const gross = Number(activeStructs[0]?.monthly_gross || 0);
@@ -928,6 +947,7 @@ export function registerWorkplaceSuite(app, { db, auth, can, wrap, audit }) {
     const id = z.string().uuid().parse(req.params.id);
     const d = z.object({ decision: z.enum(['Manager Approved', 'Rejected']), note: text(1, 300) }).parse(req.body);
     await requestScopedDb(db,req.user).transaction(async q => {
+      await q('UPDATE companies SET name=name WHERE id=?', [req.user.company_id]);
       const mgr = await linked(q, req.user);
       const scope=await approvalTeamPredicate(q,req.user.company_id,mgr.id,'e.id','e.company_id');
       const rows = await q('SELECT * FROM employee_loans WHERE id=? AND company_id=?', [id, req.user.company_id]);
@@ -978,6 +998,7 @@ export function registerWorkplaceSuite(app, { db, auth, can, wrap, audit }) {
     }).parse(req.body);
 
     await requestScopedDb(db,req.user).transaction(async q => {
+      await q('UPDATE companies SET name=name WHERE id=?', [req.user.company_id]);
       const rows = await q('SELECT * FROM employee_loans WHERE id=? AND company_id=?', [id, req.user.company_id]);
       if (!rows.length) throw fail('Loan / advance record not found.', 404);
       const loan = rows[0];
@@ -985,6 +1006,10 @@ export function registerWorkplaceSuite(app, { db, auth, can, wrap, audit }) {
       if (own.length && own[0].employee_id === loan.employee_id) throw fail('A different administrator must decide your own loan.', 403);
       const now = new Date().toISOString();
 
+      await requireManagerReview(q, req.user.company_id, loan);
+      if (d.decision === 'Rejected' && !['Pending','Manager Approved','HR Approved'].includes(loan.status)) {
+        throw fail('Only a loan awaiting approval can be rejected.', 409);
+      }
       if (d.decision === 'HR Approved') {
         if (!['Pending', 'Manager Approved'].includes(loan.status)) {
           throw fail(`Cannot mark loan in status "${loan.status}" as HR Approved.`, 409);
@@ -1003,8 +1028,13 @@ export function registerWorkplaceSuite(app, { db, auth, can, wrap, audit }) {
         await audit(q, req.user, 'loan.emi_paused', id);
       } else if (d.decision === 'Active') {
         const isResume = loan.status === 'Paused';
-        if (!['Pending', 'Manager Approved', 'HR Approved', 'Paused'].includes(loan.status)) {
+        if (loan.status === 'Manager Approved') throw fail('HR approval is required before activation.', 409);
+        if (!['Pending', 'HR Approved', 'Paused'].includes(loan.status)) {
           throw fail(`Cannot activate loan in status "${loan.status}".`, 409);
+        }
+        if (!isResume) {
+          const open = await q("SELECT COUNT(*) AS cnt FROM employee_loans WHERE company_id=? AND employee_id=? AND status IN ('Active','Paused')", [req.user.company_id, loan.employee_id]);
+          if (Number(open[0].cnt) >= 3) throw fail('Maximum of 3 concurrent active/paused loans reached.', 409);
         }
         await q(
           "UPDATE employee_loans SET status='Active', approval_stage='Completed', paused_at=NULL, pause_reason=NULL, decision_note=?, approved_by=?, approved_at=? WHERE id=? AND company_id=?",

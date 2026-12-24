@@ -230,7 +230,8 @@ test('Enterprise suite: Extended Heatmap, Selfie Punch, Docs/Letters, Expenses/L
     panNumber: 'ABCDE1234F',
   }, admin));
 
-  // Employee submits ₹2,500 expense -> Admin approves
+  const reviewer = cookie(await req('/api/login', 'POST', { username: 'rohan.l2', password: 'StrongPassword#2' }));
+  // Assigned employees require manager review before Finance can act.
   const exp = await json(req('/api/self/expenses', 'POST', {
     claimDate: '2026-05-10',
     category: 'Travel',
@@ -241,7 +242,8 @@ test('Enterprise suite: Extended Heatmap, Selfie Punch, Docs/Letters, Expenses/L
     receiptMime: 'image/jpeg',
     receiptData: TINY_JPEG,
   }, l3Cookie));
-  assert.equal((await req(`/api/expenses/${exp.id}/decision`, 'POST', { decision: 'Approved', note: 'Approved for May payroll' }, admin)).status, 204);
+  assert.equal((await req('/api/expenses/'+exp.id+'/decision', 'POST', { decision: 'Approved', note: 'Premature' }, admin)).status, 409);
+  assert.equal((await req('/api/team/expenses/'+exp.id+'/decision', 'POST', { decision: 'Approved', note: 'Approved for May payroll' }, reviewer)).status, 204);
 
   // Employee requests ₹10,000 advance in 2 EMIs (₹5,000/mo) starting 2026-05 -> Admin activates
   const loan = await json(req('/api/self/loans', 'POST', {
@@ -252,6 +254,11 @@ test('Enterprise suite: Extended Heatmap, Selfie Punch, Docs/Letters, Expenses/L
     reason: 'Relocation deposit assistance',
   }, l3Cookie));
   assert.equal(loan.emiAmount, 5000);
+  const decisionPath='/api/loans/'+loan.id+'/decision';
+  assert.equal((await req(decisionPath,'POST',{decision:'Active',note:'Premature'},admin)).status,409);
+  assert.equal((await req('/api/team/loans/'+loan.id+'/decision','POST',{decision:'Manager Approved',note:'Checked'},reviewer)).status,204);
+  assert.equal((await req(decisionPath,'POST',{decision:'Active',note:'Before HR'},admin)).status,409);
+  assert.equal((await req(decisionPath,'POST',{decision:'HR Approved',note:'Verified'},admin)).status,204);
   assert.equal((await req(`/api/loans/${loan.id}/decision`, 'POST', { decision: 'Active', note: 'Approved 2 EMIs' }, admin)).status, 204);
 
   // Overtime request & approval for 2026-05 (120 mins @ 1.5x)

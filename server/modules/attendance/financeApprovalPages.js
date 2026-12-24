@@ -32,6 +32,7 @@ export async function financeApprovalPage(q,params,company,scope,kind,scopeArgs=
  if(search){const fields=expense?['e.display_name','e.employee_number','x.title','x.merchant','x.category','x.description']:['e.display_name','e.employee_number','l.loan_type','l.reason','l.start_period'];
   where+=` AND (${fields.map(f=>`LOWER(COALESCE(${f},'')) LIKE ?`).join(' OR ')})`;args.push(...fields.map(()=>`%${search}%`));}
  const select=expense?`x.id,x.employee_id,e.employee_number,e.display_name,x.title,x.claim_date,x.category,x.merchant,x.amount,x.currency,x.description,x.receipt_name,CASE WHEN x.receipt_data IS NOT NULL THEN 1 ELSE 0 END AS has_receipt,x.status,x.approval_stage,x.requires_l2,x.l1_approved_at,x.escalated_at,x.manager_note,x.finance_note,x.reviewed_at,x.paid_in_run_id,COALESCE(x.payout_mode,'payroll') AS payout_mode,x.payout_reference,x.disallowed_reason,x.created_at`:'l.*,e.employee_number,e.display_name';
- const result=await approvalPage(q,params,{select,from,where,args,order:`${alias}.created_at DESC,${alias}.id DESC`});
+ const managerFlag=`CASE WHEN EXISTS (SELECT 1 FROM reporting_lines rl WHERE rl.company_id=e.company_id AND rl.employee_id=e.id AND rl.manager_employee_id IS NOT NULL) THEN 1 ELSE 0 END AS has_manager`;
+ const result=await approvalPage(q,params,{select:select+','+managerFlag,from,where,args,order:`${alias}.created_at DESC,${alias}.id DESC`});
  return {...result,metrics:Object.fromEntries(Object.entries(metrics).map(([k,v])=>[k,Number(v||0)]))};
 }
