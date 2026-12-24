@@ -37,6 +37,7 @@ export async function runEmployeesMapper(q, ctx, { records, mapping, cfDefs, dry
   const enabledCfs = cfDefs.filter(d => Number(d.is_enabled));
   const dlq = [];
   const pass2Queue = [];
+  const seenEmployees = new Set();
   const previewRows = [];
   let createdCount = 0, updatedCount = 0, skippedCount = 0;
   const now = new Date().toISOString();
@@ -118,8 +119,24 @@ export async function runEmployeesMapper(q, ctx, { records, mapping, cfDefs, dry
       if (fields.employment_status) fields.employment_status = resolveInternalCode(ctx.codeLookup, sourceSystem, 'EMPLOYMENT_STATUS', fields.employment_status) || fields.employment_status;
     }
 
-    const existing = (extId && maps.byExtId.get(extId.toLowerCase())) || (email && maps.byEmail.get(email)) || (empCode && maps.byCode.get(empCode.toLowerCase())) || null;
+    const matches = [
+      extId && maps.byExtId.get(extId.toLowerCase()),
+      email && maps.byEmail.get(email),
+      empCode && maps.byCode.get(empCode.toLowerCase()),
+    ].filter(Boolean);
+    const existing = matches[0];
+    const conflict = matches.some(match => match.id !== existing.id);
+    if (existing && (conflict || seenEmployees.has(existing.id))) {
+      const errorCode = conflict ? 'CONFLICTING_EMPLOYEE_IDS' : 'DUPLICATE_EMPLOYEE';
+      const errorMessage = conflict
+        ? 'Identifiers match different employees. Check employee code, email and external ID.'
+        : 'Employee already appears in this file. Combine the rows and retry.';
+      dlq.push({ rowNumber: rec.rowNumber, errorCode, errorMessage, identifier, rawRow: rec.data });
+      previewRows.push({ rowNumber: rec.rowNumber, action: 'ERROR', identifier, error: errorMessage });
+      continue;
+    }
     if (existing && isDeltaUnchanged(existing.sync_watermarks_json, watermarks)) {
+      seenEmployees.add(existing.id);
       skippedCount++;
       previewRows.push({ rowNumber: rec.rowNumber, action: 'SKIP_DELTA', identifier, summary: `${fullName} (delta unchanged)` });
       continue;
@@ -132,6 +149,18 @@ export async function runEmployeesMapper(q, ctx, { records, mapping, cfDefs, dry
     if (action === 'CREATE') createdCount++; else updatedCount++;
     previewRows.push({ rowNumber: rec.rowNumber, action, identifier, summary: `${fullName} (${email}) · ${status}` });
 
+    // Resolve links against the final email directory, including later CSV rows.
+    const empId = existing ? existing.id : randomUUID();
+    seenEmployees.add(empId);
+    const mergedWm = mergeWatermarks(existing?.sync_watermarks_json, watermarks);
+    const previousEmail = normEmail(existing?.email);
+    if (email && previousEmail && email !== previousEmail) maps.byEmail.delete(previousEmail);
+    const entry = { ...existing, id: empId, email: email || previousEmail, sync_watermarks_json: mergedWm };
+    if (entry.email) maps.byEmail.set(entry.email, entry);
+    if (extId && existing?.external_person_id) maps.byExtId.delete(existing.external_person_id.toLowerCase());
+    if (extId) maps.byExtId.set(extId.toLowerCase(), entry);
+    if (existing?.employee_number || empCode) maps.byCode.set((existing?.employee_number || empCode).toLowerCase(), entry);
+    pass2Queue.push({ rowNumber: rec.rowNumber, empId, identifier, hireDate, relationships, rawRow: rec.data, preview: previewRows.at(-1) });
     if (dryRun) continue;
 
     const resolvedName = resolveEmployeeName({ displayName: fullName });
@@ -139,8 +168,6 @@ export async function runEmployeesMapper(q, ctx, { records, mapping, cfDefs, dry
     const siteId = siteByKey.get(siteKey) || fallbackSiteId;
     const deptId = fields.department_name ? await ensureMaster(q, companyId, masterCache, 'department', fields.department_name, now) : null;
     const desigId = fields.designation ? await ensureMaster(q, companyId, masterCache, 'designation', fields.designation, now) : null;
-    const mergedWm = mergeWatermarks(existing?.sync_watermarks_json, watermarks);
-    const empId = existing ? existing.id : randomUUID();
 
     if (!existing) {
       let code = empCode;
@@ -156,7 +183,6 @@ export async function runEmployeesMapper(q, ctx, { records, mapping, cfDefs, dry
       if (isExitPastOrToday) {
         await q("UPDATE employments SET end_date=?, end_reason='HRIS Exit Sync' WHERE employee_id=? AND company_id=? AND end_date IS NULL", [exitDate, empId, companyId]);
       }
-      if(email)maps.byEmail.set(email, { id: empId, employee_number: code, email, sync_watermarks_json: mergedWm });
     } else {
       const cfCols = Object.keys(cfValues);
       const cfSet = cfCols.map(k => `, ${k}=?`).join('');
@@ -177,51 +203,58 @@ export async function runEmployeesMapper(q, ctx, { records, mapping, cfDefs, dry
         }
       }
     }
-    pass2Queue.push({ rowNumber: rec.rowNumber, empId, identifier, hireDate, relationships, rawRow: rec.data });
   }
 
   // Pass 2: Link person_relationships by lowercased email without blocking employee upserts
-  if (!dryRun) {
-    for (const item of pass2Queue) {
-      for (const [relType, emails] of Object.entries(item.relationships)) {
-        for (const mgrEmail of emails) {
-          const mgr = maps.byEmail.get(mgrEmail);
-          if (!mgr || mgr.id === item.empId) {
-            dlq.push({ rowNumber: item.rowNumber, errorCode: 'MANAGER_EMAIL_NOT_FOUND', errorMessage: `Manager email "${mgrEmail}" not found for ${relType} link.`, identifier: item.identifier, rawRow: item.rawRow });
-            continue;
-          }
-          const existingRel = await q(
-            'SELECT id FROM person_relationships WHERE company_id=? AND employee_id=? AND manager_employee_id=? AND relationship_type=?',
-            [companyId, item.empId, mgr.id, relType]
+  for (const item of pass2Queue) {
+    for (const [relType, emails] of Object.entries(item.relationships)) {
+      for (const mgrEmail of emails) {
+        const mgr = maps.byEmail.get(mgrEmail);
+        if (!mgr || mgr.id === item.empId) {
+          const errorCode = mgr ? 'SELF_MANAGER' : 'MANAGER_EMAIL_NOT_FOUND';
+          const errorMessage = mgr ? 'An employee cannot manage themselves.' : `Manager email "${mgrEmail}" not found for ${relType} link.`;
+          dlq.push({ rowNumber: item.rowNumber, errorCode, errorMessage, identifier: item.identifier, rawRow: item.rawRow });
+          item.preview.error = [item.preview.error, errorMessage].filter(Boolean).join(' ');
+          continue;
+        }
+        if (dryRun) continue;
+        if (relType === 'PRIMARY') {
+          await q(
+            "UPDATE person_relationships SET effective_to=?,updated_at=? WHERE company_id=? AND employee_id=? AND relationship_type='PRIMARY' AND manager_employee_id<>? AND effective_to IS NULL",
+            [today, now, companyId, item.empId, mgr.id]
           );
-          if (existingRel.length) {
+        }
+        const existingRel = await q(
+          'SELECT id FROM person_relationships WHERE company_id=? AND employee_id=? AND manager_employee_id=? AND relationship_type=?',
+          [companyId, item.empId, mgr.id, relType]
+        );
+        if (existingRel.length) {
+          await q(
+            'UPDATE person_relationships SET effective_to=NULL,updated_at=?,import_batch_id=? WHERE company_id=? AND employee_id=? AND manager_employee_id=? AND relationship_type=?',
+            [now, batchId, companyId, item.empId, mgr.id, relType]
+          );
+        } else {
+          await q(
+            `INSERT INTO person_relationships(id,company_id,employee_id,manager_employee_id,relationship_type,source,import_batch_id,effective_from,created_at,updated_at)
+             VALUES(?,?,?,?,?,?,?,?,?,?)`,
+            [randomUUID(), companyId, item.empId, mgr.id, relType, extSource, batchId, item.hireDate, now, now]
+          );
+        }
+        if (relType === 'PRIMARY') {
+          const existingLine = await q(
+            'SELECT employee_id FROM reporting_lines WHERE employee_id=? AND company_id=?',
+            [item.empId, companyId]
+          );
+          if (existingLine.length) {
             await q(
-              'UPDATE person_relationships SET updated_at=?,import_batch_id=? WHERE company_id=? AND employee_id=? AND manager_employee_id=? AND relationship_type=?',
-              [now, batchId, companyId, item.empId, mgr.id, relType]
+              'UPDATE reporting_lines SET manager_employee_id=? WHERE employee_id=? AND company_id=?',
+              [mgr.id, item.empId, companyId]
             );
           } else {
             await q(
-              `INSERT INTO person_relationships(id,company_id,employee_id,manager_employee_id,relationship_type,source,import_batch_id,effective_from,created_at,updated_at)
-               VALUES(?,?,?,?,?,?,?,?,?,?)`,
-              [randomUUID(), companyId, item.empId, mgr.id, relType, extSource, batchId, item.hireDate, now, now]
+              'INSERT INTO reporting_lines(employee_id,company_id,manager_employee_id) VALUES(?,?,?)',
+              [item.empId, companyId, mgr.id]
             );
-          }
-          if (relType === 'PRIMARY') {
-            const existingLine = await q(
-              'SELECT employee_id FROM reporting_lines WHERE employee_id=?',
-              [item.empId]
-            );
-            if (existingLine.length) {
-              await q(
-                'UPDATE reporting_lines SET manager_employee_id=? WHERE employee_id=? AND company_id=?',
-                [mgr.id, item.empId, companyId]
-              );
-            } else {
-              await q(
-                'INSERT INTO reporting_lines(employee_id,company_id,manager_employee_id) VALUES(?,?,?)',
-                [item.empId, companyId, mgr.id]
-              );
-            }
           }
         }
       }

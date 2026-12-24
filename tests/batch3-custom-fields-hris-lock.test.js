@@ -141,3 +141,45 @@ test('SuccessFactors 28-col two-pass mapper, watermarks, DateOfExit, and Read-On
   const deltaJson = await sfPreviewDelta.json();
   assert.equal(deltaJson.skippedCount, 2);
 });
+
+test('Employee preview validates forward links and manager changes leave one active primary', async t => {
+  const { db, req, adminCookie, companyId } = await setupBatch3Env(t);
+  const columns = ['employee_number', 'full_name', 'work_email', 'rel:PRIMARY'];
+  const run = async (operation, rows, key) => {
+    const response = await req('/api/imports/mapper/' + operation, 'POST', {
+      datasetType: 'EMPLOYEES', importMode: 'LIVE', sourceSystem: 'CSV',
+      fileName: 'team.csv', dateFormat: 'YYYY-MM-DD', auditNote: 'Team mapping regression',
+      csvText: [columns.join(','), ...rows].join('\n'),
+      mapping: Object.fromEntries(columns.map(target => [target, { target }])),
+    }, adminCookie, { 'Idempotency-Key': key });
+    assert.ok(response.ok, await response.clone().text());
+    return response.json();
+  };
+  const team = [
+    'TEAM1,Staff,staff@example.test,LEAD@example.test',
+    'TEAM2,Lead,lead@example.test,',
+    'TEAM3,Other,other@example.test,',
+  ];
+  const preview = await run('preview', [...team,
+    'TEAM4,Missing,missing@example.test,unknown@example.test',
+    'TEAM5,Self,self@example.test,self@example.test',
+  ], 'team-preview');
+  assert.equal(preview.dlqCount, 2);
+  assert.match(preview.previewRows[3].error, /unknown@example.test/);
+  assert.match(preview.previewRows[4].error, /themselves/);
+  assert.equal((await run('commit', team, 'team-create')).createdCount, 3);
+  const repeated = await run('commit', [
+    'TEAM2,Lead Updated,lead@example.test,',
+    'TEAM2,Duplicate,different@example.test,',
+    'TEAM3,Conflict,staff@example.test,',
+  ], 'team-repeated');
+  assert.equal(repeated.updatedCount, 1);
+  assert.deepEqual(repeated.dlq.map(row => row.errorCode), ['DUPLICATE_EMPLOYEE', 'CONFLICTING_EMPLOYEE_IDS']);
+  for (const manager of ['other', 'lead']) {
+    await run('commit', ['TEAM1,Staff,staff@example.test,' + manager + '@example.test'], 'team-' + manager);
+    const links = await db.query(
+      "SELECT m.email FROM person_relationships p JOIN employees e ON e.id=p.employee_id JOIN employees m ON m.id=p.manager_employee_id JOIN reporting_lines r ON r.employee_id=e.id AND r.manager_employee_id=m.id WHERE p.company_id=? AND e.employee_number='TEAM1' AND p.effective_to IS NULL", [companyId]);
+    assert.deepEqual(links.map(row => row.email), [manager + '@example.test']);
+    assert.equal((await db.query("SELECT p.id FROM person_relationships p JOIN employees e ON e.id=p.employee_id WHERE p.company_id=? AND e.employee_number='TEAM1' AND p.effective_to IS NULL", [companyId])).length, 1);
+  }
+});

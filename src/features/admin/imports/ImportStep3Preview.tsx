@@ -32,7 +32,7 @@ export function ImportStep3Preview({
           { label: 'Will Create', value: preview.createdCount, tone: 'ok', sub: 'New records', icon: CheckCircle2 },
           { label: 'Will Update', value: preview.updatedCount, tone: 'info', sub: 'Existing matched records', icon: RefreshCw },
           { label: 'Skipped (Delta)', value: preview.skippedCount, tone: 'neutral', sub: 'Watermark unchanged', icon: FileWarning },
-          { label: 'DLQ Errors', value: preview.dlqCount, tone: preview.dlqCount > 0 ? 'bad' : 'neutral', sub: 'Quarantined rows', icon: XCircle },
+          { label: 'DLQ Errors', value: preview.dlqCount, tone: preview.dlqCount > 0 ? 'bad' : 'neutral', sub: 'Rows or links skipped', icon: XCircle },
         ]}
       />
 
@@ -87,7 +87,7 @@ export function ImportStep3Preview({
                     </td>
                     <td className="mono">{r.identifier}</td>
                     <td style={{ whiteSpace: 'normal' }}>
-                      {r.error ? <span style={{ color: 'var(--bad)' }}>{r.error}</span> : r.summary || '—'}
+                      {r.error ? <span style={{ color: 'var(--bad)' }}>{r.action !== 'ERROR' && 'Employee will be saved without the invalid link. '}{r.error}</span> : r.summary || '—'}
                     </td>
                   </tr>
                 ))}
