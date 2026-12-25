@@ -13,7 +13,7 @@ The one-account browser setup is currently marked experimental in the applicatio
 ## 1. Prepare the computer
 
 - Install a supported Windows x64 system and SQL Server 2022 or 2025. Use a SQL Server edition licensed for your deployment. The EXE includes Node.js; the ZIP installation requires Node.js 22.13 or newer with npm separately.
-- Enable SQL Server TCP/IP and have the server name, port or named instance, and a **new, dedicated database name** ready. Arrange a temporary SQL setup login with permission to create the database and application login; remove that temporary access according to your administrator's process after setup.
+- Enable SQL Server TCP/IP and have the server name, port or named instance, and a **new, dedicated database name** ready. Either arrange a temporary SQL setup login with permission to create the database and application login, or use the wizard's managed temporary-login option when its Windows SQL administrator and mixed-authentication prerequisites are met.
 - Use a trusted SQL Server certificate for production. The wizard can test the connection before making changes.
 - Choose the Windows identity that will run InAttend. Create an existing, access-controlled local directory for its protected SQL credential. The wizard checks whether that directory is writable by other identities. Windows DPAPI ties the credential to the identity used for setup; running as a different identity requires the separately configured and tested recovery process in [SINGLE_SQL_SERVICE_RECOVERY.md](SINGLE_SQL_SERVICE_RECOVERY.md).
 - Reserve local port 3000 and choose a restricted installation folder. The setup wizard listens only on `127.0.0.1`.
@@ -42,7 +42,7 @@ The launcher refuses to overwrite an existing setup state or `.env.mssql`. If se
 ## 3. Complete the wizard
 
 1. Choose **Microsoft SQL Server** and continue.
-2. Enter the setup token, server, database name and temporary SQL setup credentials. Keep TLS and certificate verification enabled for production. Select **Test connection** and resolve any reported error before continuing.
+2. Enter the setup token, server and database name. Enter temporary SQL setup credentials or select **Create temporary SQL login automatically** when available. Keep TLS and certificate verification enabled for production. Select **Test connection** and resolve any reported error before continuing.
 3. Enter the first administrator's name, username and strong password. Keep the administrator credentials in your approved password manager.
 4. Enter your organization name, or choose the placeholder if you will complete it after signing in.
 5. Review the database, account model and security settings. Select **Complete & lock setup**. Creating a database and applying migrations can take time.
@@ -57,6 +57,19 @@ The wizard saves `.env.mssql` and the protected credential in the directory you 
 Automatic startup must use the **same Windows identity** as the DPAPI credential unless credential recovery has been configured and tested for the service identity. The older `deploy-service.ps1` uses a different virtual service account and must not be used directly with a wizard-created CurrentUser credential. LAN access requires a separately configured trusted HTTPS endpoint, firewall rules and client connectivity checks; see [DEPLOY.md](DEPLOY.md) for the existing LAN procedure.
 
 For SFTP integrations, obtain the server's SHA-256 host key fingerprint from the provider through a trusted channel and enter it in the connection settings. Without a fingerprint, the connection does not verify the server's identity. A local packaged transport test covered connection, authentication, fingerprint checks and file operations; verify connectivity and permissions against your actual provider before using it.
+
+## Uninstalling the EXE installation
+
+Verify the database backup and credential recovery materials first. Stop InAttend and any separately configured service or startup task. Closing the browser does not necessarily stop the server. For the default installation, an administrator can stop only processes running the installed runtime with the following PowerShell command; adjust the path if InAttend was installed elsewhere:
+
+```powershell
+Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq 'C:\Program Files\InAttend\runtime\node.exe' } | ForEach-Object { Stop-Process -Id $_.ProcessId }
+```
+
+Under the Windows account that installed the application, select **InAttend** in **Settings → Apps → Installed apps → Uninstall**, or run `UninstallInAttend.exe` from the installed folder. Approve administrator elevation when requested for Program Files. Older installations made before the uninstaller was added will not have this entry or executable.
+
+The uninstaller removes application files recorded in its package manifest, the matching current-user Windows uninstall registration and the matching Start menu shortcut. It preserves the SQL database and logins, `.env` configuration, `.data` directory, protected credentials, backups and unknown files. It does not stop or remove separately installed services, scheduled jobs or automatic-startup settings. The uninstaller and installation marker remain in the folder. If a file is in use or removal is denied, resolve the reported issue and run it again. A fresh installer requires a new folder; handle retained configuration and data through your approved recovery or retention process before reusing that location.
+
 # Temporary SQL setup login
 
 For a fresh one-account installation, the setup wizard can create a dedicated temporary SQL login when the Windows account running setup is a SQL Server sysadmin and SQL authentication is enabled. After provisioning, it checks the permanent application connection and administrator state before removing the temporary login. An existing SQL administrator login supplied by the operator is never removed. If the wizard reports that cleanup is pending, contact the SQL administrator; do not assume the login was removed.

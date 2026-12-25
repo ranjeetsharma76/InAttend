@@ -33,6 +33,17 @@ $compiler=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if(!(Test-Path -LiteralPath $compiler)){throw '.NET Framework compiler not found.'}
 & $compiler /nologo /target:winexe /platform:x64 /reference:System.Windows.Forms.dll "/out:$(Join-Path $stage 'InAttend.exe')" (Join-Path $root 'scripts\windows\InAttendLauncher.cs')
 if($LASTEXITCODE -ne 0){throw 'Application launcher compilation failed.'}
+$stagePrefix=$stage.TrimEnd('\')+'\'
+$uninstallManifest=Join-Path $buildRoot 'uninstall-manifest.txt'
+$uninstallFiles=@(Get-ChildItem -LiteralPath $stage -File -Recurse -Force | ForEach-Object {
+ if(!$_.FullName.StartsWith($stagePrefix,[StringComparison]::OrdinalIgnoreCase)){throw 'Unexpected uninstall manifest path.'}
+ $relative=$_.FullName.Substring($stagePrefix.Length).Replace('\','/')
+ if($relative -match '[\r\n]' -or $relative -match '^\.env|(^|/)\.data(/|$)'){throw 'Unexpected protected file in uninstall manifest.'}
+ $relative
+})
+[IO.File]::WriteAllLines($uninstallManifest,[string[]]$uninstallFiles,[Text.UTF8Encoding]::new($false))
+& $compiler /nologo /target:winexe /platform:x64 /reference:System.Windows.Forms.dll /reference:Microsoft.CSharp.dll "/resource:$uninstallManifest,uninstall-manifest.txt" "/out:$(Join-Path $stage 'UninstallInAttend.exe')" (Join-Path $root 'scripts\windows\InAttendUninstaller.cs')
+if($LASTEXITCODE -ne 0){throw 'Uninstaller compilation failed.'}
 $payload=Join-Path $buildRoot 'payload.zip'
 $out=[IO.File]::Open($payload,[IO.FileMode]::CreateNew)
 try {

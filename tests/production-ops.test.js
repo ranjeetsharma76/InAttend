@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
-import {readFileSync,mkdtempSync,rmSync,mkdirSync,writeFileSync} from 'node:fs'
+import {readFileSync,mkdtempSync,rmSync,mkdirSync,writeFileSync,existsSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 
@@ -42,13 +42,30 @@ test('Windows installer compiles, checks its payload and refuses an existing fol
  try{
   const payload=join(dir,'payload'),zip=join(dir,'payload.zip'),out=join(dir,'installer.exe');
   mkdirSync(join(payload,'runtime'),{recursive:true});mkdirSync(join(payload,'dist'));
-  for(const name of ['runtime/node.exe','dist/index.html','InAttend.exe'])writeFileSync(join(payload,name),'fixture');
+  for(const name of ['runtime/node.exe','dist/index.html','InAttend.exe','UninstallInAttend.exe'])writeFileSync(join(payload,name),'fixture');
   const pack=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',"Add-Type -AssemblyName System.IO.Compression.FileSystem;[IO.Compression.ZipFile]::CreateFromDirectory($env:INATTEND_TEST_PAYLOAD,$env:INATTEND_TEST_ZIP)"],{env:{...process.env,INATTEND_TEST_PAYLOAD:payload,INATTEND_TEST_ZIP:zip},encoding:'utf8',windowsHide:true,timeout:20000});assert.equal(pack.status,0,pack.stdout+pack.stderr);
   const compiler=join(process.env.WINDIR,'Microsoft.NET','Framework64','v4.0.30319','csc.exe');
   const launcher=spawnSync(compiler,['/nologo','/target:winexe','/platform:x64','/reference:System.Windows.Forms.dll',`/out:${join(dir,'launcher.exe')}`,join(process.cwd(),'scripts','windows','InAttendLauncher.cs')],{encoding:'utf8',windowsHide:true,timeout:20000});assert.equal(launcher.status,0,launcher.stdout+launcher.stderr);
   const result=spawnSync(compiler,['/nologo','/target:winexe','/platform:x64','/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll','/reference:System.IO.Compression.dll','/reference:System.IO.Compression.FileSystem.dll','/reference:Microsoft.CSharp.dll',`/resource:${zip},payload.zip`,`/out:${out}`,join(process.cwd(),'scripts','windows','InAttendInstaller.cs')],{encoding:'utf8',windowsHide:true,timeout:20000});assert.equal(result.status,0,result.stdout+result.stderr);
   assert.equal(spawnSync(out,['--verify-payload'],{windowsHide:true,timeout:5000}).status,0);
   assert.equal(spawnSync(out,['--extract-only',payload],{windowsHide:true,timeout:5000}).status,2);
+ }finally{rmSync(dir,{recursive:true,force:true})}
+})
+
+test('uninstaller removes only manifest files and protects configuration and unrelated data',windows,()=>{
+ const dir=mkdtempSync(join(tmpdir(),'inattend-uninstall-'));
+ try{
+  const compiler=join(process.env.WINDIR,'Microsoft.NET','Framework64','v4.0.30319','csc.exe'),fixture=join(dir,'fixture.exe');
+  const compile=spawnSync(compiler,['/nologo','/target:exe','/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll','/reference:System.IO.Compression.dll','/reference:System.IO.Compression.FileSystem.dll','/reference:Microsoft.CSharp.dll','/main:UninstallerFixture',`/out:${fixture}`,join(process.cwd(),'scripts/windows/InAttendInstaller.cs'),join(process.cwd(),'scripts/windows/InAttendUninstaller.cs'),join(process.cwd(),'tests/fixtures/UninstallerFixture.cs')],{encoding:'utf8',windowsHide:true,timeout:20000});assert.equal(compile.status,0,compile.stdout+compile.stderr);
+  const root=join(dir,'installed');mkdirSync(join(root,'dist'),{recursive:true});mkdirSync(join(root,'runtime'));mkdirSync(join(root,'.data','secrets'),{recursive:true});
+  writeFileSync(join(root,'.inattend-installation'),'InAttend installation v1');writeFileSync(join(root,'dist','index.html'),'application');writeFileSync(join(root,'runtime','node.exe'),'application');
+  for(const [name,value] of [['.env.mssql','config'],['.data/secrets/secret.dpapi','credential'],['notes.txt','user file']])writeFileSync(join(root,name),value);
+  const run=mode=>spawnSync(fixture,[mode,root],{windowsHide:true,timeout:10000}).status;
+  assert.equal(run('registration'),0);
+  assert.equal(run('traversal'),1);assert.equal(run('protected'),1);assert.equal(existsSync(join(root,'dist','index.html')),true);
+  assert.equal(run('valid'),0);assert.equal(existsSync(join(root,'dist','index.html')),false);assert.equal(existsSync(join(root,'runtime','node.exe')),false);
+  assert.equal(readFileSync(join(root,'.env.mssql'),'utf8'),'config');assert.equal(readFileSync(join(root,'.data','secrets','secret.dpapi'),'utf8'),'credential');assert.equal(readFileSync(join(root,'notes.txt'),'utf8'),'user file');
+  rmSync(join(root,'.inattend-installation'));assert.equal(run('valid'),1);
  }finally{rmSync(dir,{recursive:true,force:true})}
 })
 

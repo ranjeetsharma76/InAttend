@@ -12,6 +12,7 @@ using System.Security.Principal;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 sealed class Installer : Form {
     readonly TextBox destination = new TextBox(), token = new TextBox();
@@ -83,8 +84,23 @@ sealed class Installer : Form {
             shortcut.Description = "Start InAttend"; shortcut.Save(); return true;
         } catch { return false; }
     }
+    static bool RegisterUninstaller(string root) {
+        try {
+            byte[] hash; using (var sha = SHA256.Create()) hash = sha.ComputeHash(Encoding.UTF8.GetBytes(Path.GetFullPath(root).TrimEnd('\\').ToUpperInvariant()));
+            string key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\InAttend-" + BitConverter.ToString(hash, 0, 8).Replace("-", "");
+            using (var entry = Registry.CurrentUser.CreateSubKey(key)) {
+                entry.SetValue("DisplayName", "InAttend"); entry.SetValue("Publisher", "InAttend");
+                entry.SetValue("DisplayVersion", "0.1.0"); entry.SetValue("InstallLocation", root);
+                entry.SetValue("UninstallString", "\"" + Path.Combine(root, "UninstallInAttend.exe") + "\"");
+                entry.SetValue("DisplayIcon", Path.Combine(root, "InAttend.exe"));
+                entry.SetValue("NoModify", 1, RegistryValueKind.DWord); entry.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+            }
+            return true;
+        } catch { return false; }
+    }
     static Process PrepareAndStart(string root, string setupToken, string vaultKey, int port) {
         ProtectDirectory(root); Extract(root);
+        File.WriteAllText(Path.Combine(root, ".inattend-installation"), "InAttend installation v1", new UTF8Encoding(false));
         string setup = Path.Combine(root, @".data\production-setup"), secrets = Path.Combine(root, @".data\secrets");
         Directory.CreateDirectory(setup); Directory.CreateDirectory(secrets);
         var start = new ProcessStartInfo(Path.Combine(root, @"runtime\node.exe"), "scripts/start-prod.mjs") { WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = true };
@@ -119,17 +135,18 @@ sealed class Installer : Form {
         try {
             await Task.Run(() => PrepareAndStart(root, setupToken, vaultKey, 3000));
             bool shortcutCreated = CreateShortcut(root);
+            bool uninstallRegistered = RegisterUninstaller(root);
             setupStarted = true; title.Text = "Continue in your browser";
             description.Text = "Copy this one-time token, then open the guided setup. Choose SQL Server, test the connection, and create the first administrator. Keep this window open until setup is complete.";
             destination.Visible = false; browse.Visible = false; action.Visible = false; token.Text = setupToken; token.Visible = true; copy.Visible = true; open.Visible = true;
-            status.Text = (shortcutCreated ? "Use InAttend in the Start menu to open the app later. " : "Use InAttend.exe in the installation folder to open the app later. ") + "Automatic startup and backups need separate configuration.";
+            status.Text = (shortcutCreated ? "Use InAttend in the Start menu to open the app later. " : "Use InAttend.exe in the installation folder to open the app later. ") + (uninstallRegistered ? "Uninstall is available in Windows Settings. " : "To remove the app, run UninstallInAttend.exe in the installation folder. ") + "Automatic startup and backups need separate configuration.";
             OpenSetup();
         } catch (Exception ex) { status.Text = "Installation stopped. A partial folder may remain; inspect it before retrying."; MessageBox.Show(ex.Message, "InAttend Setup", MessageBoxButtons.OK, MessageBoxIcon.Error); }
         finally { installing = false; }
     }
     [STAThread] static int Main(string[] args) {
         if (args.Length == 1 && args[0] == "--verify-payload") {
-            try { using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip")) using (var z = new ZipArchive(s, ZipArchiveMode.Read)) { bool node = false, ui = false, launcher = false; foreach (var entry in z.Entries) { string name = entry.FullName.Replace('\\', '/'); node |= name == "runtime/node.exe"; ui |= name == "dist/index.html"; launcher |= name == "InAttend.exe"; } return node && ui && launcher ? 0 : 1; } } catch { return 1; }
+            try { using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip")) using (var z = new ZipArchive(s, ZipArchiveMode.Read)) { bool node = false, ui = false, launcher = false, uninstaller = false; foreach (var entry in z.Entries) { string name = entry.FullName.Replace('\\', '/'); node |= name == "runtime/node.exe"; ui |= name == "dist/index.html"; launcher |= name == "InAttend.exe"; uninstaller |= name == "UninstallInAttend.exe"; } return node && ui && launcher && uninstaller ? 0 : 1; } } catch { return 1; }
         }
         if (args.Length == 2 && args[0] == "--extract-only") {
             try { string path = Path.GetFullPath(args[1]); if (Directory.Exists(path) || File.Exists(path) || path.StartsWith(@"\\")) return 2; ProtectDirectory(path); Extract(path); return 0; } catch { return 1; }

@@ -34,7 +34,7 @@ type GuideTopic={
 
 const TOPICS:GuideTopic[]=[
   {id:'hardware',label:'Biometric Hardware & Machines',tagline:'eSSL, ZKTeco, Matrix COSEC, Hikvision — ADMS, MS-SQL, SDK & REST',icon:Fingerprint},
-  {id:'setup',label:'Getting Started & Modules',tagline:'Sites, departments, Payroll Mode, display preferences & scheduler',icon:Blocks},
+  {id:'setup',label:'Getting Started & Modules',tagline:'Windows installation, backup, uninstall, sites and modules',icon:Blocks},
   {id:'people',label:'Onboarding, Joiners & Lifecycle',tagline:'Unified intake, 3 access modes, Upcoming Joiners, documents & exits',icon:Users},
   {id:'attendance',label:'Attendance, Shifts & Kiosk',tagline:'Site/WFH/Field Duty punch, kiosk, rosters, 1.5x/2.0x OT & contractors',icon:Clock3},
   {id:'leave',label:'Leave & Holidays',tagline:'Leave types, accruals, weekly offs, Comp-Off rules & approvals',icon:CalendarDays},
@@ -45,6 +45,40 @@ const TOPICS:GuideTopic[]=[
 
 function buildArticles(origin:string):GuideArticle[]{
   return [
+    {
+      id:'setup-windows-install',topicId:'setup',title:'Install InAttend on Windows',audience:'System Admin · IT',readTime:'6 min',
+      summary:'Install the self-contained application, connect a new SQL Server database and create the first administrator.',
+      steps:[
+        {title:'Prepare the computer and SQL Server',detail:'Use 64-bit Windows and a supported SQL Server instance with TCP/IP enabled. Choose a new database name, verify port 3000 is free, and obtain a trusted SQL Server certificate. The installer includes Node.js and its application dependencies.'},
+        {title:'Run the installer',detail:'Sign in as the Windows account that will run InAttend. Run the installer as administrator for Program Files, choose a new installation folder, and copy the one-time setup token. Keep the installer window open while completing the browser wizard.'},
+        {title:'Connect and test SQL Server',detail:'Choose Microsoft SQL Server, enter the token, host, port or instance and new database name. Select a setup login or, when available, create a dedicated temporary login using a Windows account that is a SQL Server administrator. Test the connection before continuing.'},
+        {title:'Create the administrator and organization',detail:'Enter the first administrator details and organization, review the settings, and complete setup. Start InAttend and sign in only after the wizard confirms the SQL Server connection.'},
+        {title:'Finish operations',detail:'Set up sites and time zones, departments, employees, reporting managers, shifts, weekly offs, leave types and holidays. Configure and test backups, recovery, startup and HTTPS separately for the installation.'},
+      ],
+      checklist:['Use the same Windows account for setup and normal startup unless credential recovery for another identity has been configured and tested.','The installer does not automatically configure backups, automatic startup or LAN HTTPS.','If temporary SQL login cleanup is reported as pending, ask a SQL administrator to inspect it. A manually supplied login is not deleted automatically.'],
+    },
+    {
+      id:'setup-windows-uninstall',topicId:'setup',title:'Uninstall InAttend safely',audience:'System Admin · IT',readTime:'3 min',
+      summary:'Remove the installed application while keeping its database, protected credentials and other user data.',
+      steps:[
+        {title:'Protect and verify recovery materials',detail:'Before making changes, verify the SQL Server database backup and the application configuration and credential recovery materials. Confirm that your administrator can restore them.'},
+        {title:'Stop InAttend',detail:'Stop any separately configured InAttend service or startup task. Closing the browser alone may leave InAttend running. If necessary, stop only the node.exe process whose executable path is the installed InAttend runtime folder; the production release guide includes a PowerShell example. Sign in as the Windows user who installed the application.'},
+        {title:'Run the uninstaller',detail:'Open Windows Settings → Apps → Installed apps, find InAttend and select Uninstall. Alternatively, run UninstallInAttend.exe from the installation folder. Program Files may require administrator approval. Confirm the removal in the dialog.'},
+        {title:'Review what remains',detail:'The uninstaller removes packaged application files and its matching Windows registration and shortcut. It keeps the SQL database and logins, .env configuration, protected credentials, backups, user-created files, the uninstaller and the installation marker. Separate services and scheduled tasks are not removed.'},
+        {title:'Reinstall or retire data separately',detail:'The preserved folder cannot be overwritten by the fresh installer. Follow your administrator’s approved migration or data-retention process before moving or removing it; the uninstaller does not delete database data.'},
+      ],
+      checklist:['If the uninstaller reports the app is still running, close it or stop its service and retry.','If a file cannot be removed, resolve the reported access or running-process issue and retry.','Installations made with older installers may not include an uninstaller.'],
+    },
+    {
+      id:'setup-recovery-troubleshooting',topicId:'setup',title:'Backup, startup and setup troubleshooting',audience:'System Admin · IT',readTime:'4 min',
+      summary:'Know what to check when the wizard, SQL connection, startup or protected credential needs attention.',
+      steps:[
+        {title:'Connection fails in setup',detail:'Check that SQL Server is running, the host and port are reachable, the selected authentication mode is enabled, and the server certificate is trusted. Retry Test connection before completing setup.'},
+        {title:'Setup is interrupted or cleanup is pending',detail:'Do not repeat a fresh installation over the same database. Ask a SQL administrator to inspect the database, temporary login, setup state and protected receipt. The production release guide describes the guarded temporary-login recovery command.'},
+        {title:'Application does not start',detail:'Check that the SQL Server is reachable and port 3000 is available. Start InAttend using the same Windows account used during setup, or use the documented and tested credential recovery procedure for the service identity.'},
+        {title:'Back up and rehearse recovery',detail:'Configure database backups, off-computer copies, retention and failure alerts for your environment. Protect the configuration, encryption key and credential recovery materials separately, and regularly test restoration on an isolated system.'},
+      ],
+    },
     {
       id:'hw-essl-zk-adms',
       topicId:'hardware',
