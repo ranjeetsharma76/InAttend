@@ -31,8 +31,18 @@ export function ExcelOnboarding(){
     }catch(e){setError((e as Error).message||'Unable to confirm import.')}
     finally{setBusy(false)}
   }
+  async function downloadTemplate(){
+    try{
+      const [{onboardingWorkbookEntries},{buildZipBlob,triggerBlobDownload}]=await Promise.all([
+        import('../../../../shared/onboardingWorkbook.js'),import('../../../lib/zipBuilder'),
+      ]);
+      const zip=buildZipBlob(onboardingWorkbookEntries());
+      triggerBlobDownload(new Blob([zip],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),'InAttend-employee-onboarding.xlsx');
+    }catch{setError('Unable to create the workbook template. Please try again.')}
+  }
   return <Panel title="Onboard from Excel" sub="Create employee records, reporting lines, shift assignments and the first 30 days of published rosters together.">
     <div className="panel-body" style={{display:'grid',gridTemplateColumns:'minmax(0, 1fr)',gap:16}}>
+      <div><button className="button" type="button" onClick={()=>void downloadTemplate()} disabled={busy}>Download Excel template</button></div>
       <label><strong><FileSpreadsheet size={16}/> InAttend employee workbook</strong>
         <input type="file" accept=".xlsx" disabled={busy} onChange={e=>{
           const file=e.target.files?.[0];e.target.value='';if(file)void load(file);

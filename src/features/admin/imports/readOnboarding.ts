@@ -1,6 +1,6 @@
 import {strFromU8,unzipSync} from 'fflate';
+import {onboardingColumns as columns} from '../../../../shared/onboardingColumns.js';
 
-const columns=['employee_number','first_name','last_name','email','phone','site_code','department','designation','hire_date','work_mode','shift_code','manager_number'];
 const dayNames=['sun','mon','tue','wed','thu','fri','sat'];
 function days(value:string,row:number){
   if(!value||value.toLowerCase()==='site')return null;
