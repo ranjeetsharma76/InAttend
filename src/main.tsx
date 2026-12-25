@@ -13,8 +13,11 @@ import {clearOfflineQueueForUser,getAllOfflinePunchCount,setOfflineQueueUser} fr
 import {clearKioskQueues,kioskQueueCount} from './lib/kioskQueue';
 import {builtInDefaults,usePreferences,type GlobalPrefs} from './lib/prefs';
 import {go,useRoute} from './lib/router';
+import {startDesktopPresence} from './lib/desktopPresence';
 import {defaultWorkspace,isModuleEnabled,workspacesFor,type Identity} from './lib/workspaces';
 import './styles.css';
+
+startDesktopPresence();
 
 // Google Maps Platform Demo Key Tier 1 quota defense
 if(typeof window!=='undefined'){

@@ -10,6 +10,7 @@ using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -19,6 +20,7 @@ sealed class Installer : Form {
     readonly Label title = new Label(), description = new Label(), status = new Label();
     readonly Button browse = new Button(), action = new Button(), copy = new Button(), open = new Button();
     bool installing, setupStarted;
+    System.Windows.Forms.Timer completionTimer;
     Installer() {
         Text = "InAttend Setup"; ClientSize = new Size(720, 490); MinimumSize = new Size(720, 490);
         Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -33,6 +35,11 @@ sealed class Installer : Form {
         token.SetBounds(40, 253, 490, 30); token.ReadOnly = true; token.Visible = false; Controls.Add(token);
         copy.SetBounds(542, 251, 120, 33); copy.Text = "Copy token"; copy.Visible = false; copy.Click += delegate { try { Clipboard.SetText(token.Text); status.Text = "Token copied. Paste it into the setup wizard."; } catch { status.Text = "Select and copy the token manually."; } }; Controls.Add(copy);
         status.SetBounds(40, 304, 630, 58); status.ForeColor = Color.FromArgb(67, 86, 103); Controls.Add(status);
+        var brandPanel = new Panel { Location = new Point(40, 382), Size = new Size(305, 65), BackColor = Color.FromArgb(235, 247, 245) };
+        brandPanel.Controls.Add(new PictureBox { Image = Icon.ToBitmap(), SizeMode = PictureBoxSizeMode.Zoom, Location = new Point(12, 13), Size = new Size(36, 36) });
+        brandPanel.Controls.Add(new Label { Text = "YOUR WORKFORCE, IN SYNC", Font = new Font("Segoe UI", 8, FontStyle.Bold), ForeColor = Color.FromArgb(13, 110, 102), Location = new Point(58, 12), AutoSize = true });
+        brandPanel.Controls.Add(new Label { Text = "Attendance  ·  Leave  ·  People", Font = new Font("Segoe UI", 9), ForeColor = Color.FromArgb(55, 75, 91), Location = new Point(58, 32), AutoSize = true });
+        Controls.Add(brandPanel);
         action.SetBounds(490, 405, 172, 42); action.Text = "Install"; action.BackColor = Color.FromArgb(13, 148, 136); action.ForeColor = Color.White; action.FlatStyle = FlatStyle.Flat; action.Click += Install; Controls.Add(action);
         open.SetBounds(490, 405, 172, 42); open.Text = "Open setup"; open.BackColor = action.BackColor; open.ForeColor = Color.White; open.FlatStyle = FlatStyle.Flat; open.Visible = false; open.Click += delegate { OpenSetup(); }; Controls.Add(open);
         var close = new Button { Text = "Close", Location = new Point(385, 405), Size = new Size(90, 42), FlatStyle = FlatStyle.Flat }; close.Click += delegate { Close(); }; Controls.Add(close);
@@ -40,6 +47,7 @@ sealed class Installer : Form {
             if (installing) { e.Cancel = true; return; }
             if (setupStarted && MessageBox.Show("Keep this window open until the browser setup is complete. The one-time token is shown here. Close anyway?", "InAttend Setup", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) e.Cancel = true;
         };
+        FormClosed += delegate { if (completionTimer != null) completionTimer.Dispose(); };
     }
     void Browse(object sender, EventArgs e) {
         using (var dialog = new FolderBrowserDialog { Description = "Choose the parent folder for a new InAttend installation" })
@@ -76,13 +84,46 @@ sealed class Installer : Form {
         try { Process.Start(new ProcessStartInfo("http://127.0.0.1:3000") { UseShellExecute = true }); }
         catch { status.Text = "Open http://127.0.0.1:3000 in your browser to continue."; }
     }
+    static string LocalJson(string path) {
+        try {
+            var request=(HttpWebRequest)WebRequest.Create("http://127.0.0.1:3000"+path);
+            request.Proxy=null;request.Timeout=1200;request.ReadWriteTimeout=1200;request.AllowAutoRedirect=false;
+            using(var response=(HttpWebResponse)request.GetResponse()) {
+                if(response.StatusCode!=HttpStatusCode.OK||!(response.ContentType??"").StartsWith("application/json",StringComparison.OrdinalIgnoreCase))return "";
+                using(var reader=new StreamReader(response.GetResponseStream())) {char[] data=new char[8192];int count=reader.ReadBlock(data,0,data.Length);return new String(data,0,count);}
+            }
+        } catch(WebException) { return ""; } catch(IOException) { return ""; }
+    }
+    static bool JsonFlag(string json,string key,bool value) {
+        return Regex.IsMatch(json,"\\\""+Regex.Escape(key)+"\\\"\\s*:\\s*"+(value?"true":"false")+"(?=\\s*[,}])",RegexOptions.IgnoreCase);
+    }
+    public static bool SetupIsReady(string lifecycle,string status,string health) {
+        return JsonFlag(lifecycle,"locked",true)&&JsonFlag(status,"setupRequired",false)&&JsonFlag(status,"setupRecoveryRequired",false)&&JsonFlag(health,"ok",true)&&Regex.IsMatch(status,"\\\"dbProvider\\\"\\s*:\\s*\\\"mssql\\\"",RegexOptions.IgnoreCase);
+    }
+    void WatchForCompletion() {
+        completionTimer=new System.Windows.Forms.Timer { Interval=1500 };
+        completionTimer.Tick+=async delegate {
+            completionTimer.Stop();
+            bool ready=await Task.Run(()=>SetupIsReady(LocalJson("/api/setup/lifecycle"),LocalJson("/api/status"),LocalJson("/api/health")));
+            if(IsDisposed)return;
+            if(ready){setupStarted=false;Close();}else completionTimer.Start();
+        };
+        completionTimer.Start();
+    }
     static bool CreateShortcut(string root) {
         try {
             string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "InAttend.lnk");
-            if (File.Exists(path)) return false;
             dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
             dynamic shortcut = shell.CreateShortcut(path);
+            if (File.Exists(path)) {
+                string existing = (string)shortcut.TargetPath, arguments = (string)shortcut.Arguments;
+                string perUser = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"InAttend\Launcher\InAttend.exe");
+                bool installed = String.Equals(existing, Path.Combine(root, "InAttend.exe"), StringComparison.OrdinalIgnoreCase) && String.IsNullOrEmpty(arguments);
+                bool repaired = String.Equals(existing, perUser, StringComparison.OrdinalIgnoreCase) && String.Equals(arguments, "--install-root \"" + root + "\"", StringComparison.OrdinalIgnoreCase);
+                if (!installed && !repaired) return false;
+            }
             shortcut.TargetPath = Path.Combine(root, "InAttend.exe"); shortcut.WorkingDirectory = root;
+            shortcut.Arguments = "";
             shortcut.IconLocation = Path.Combine(root, "InAttend.exe") + ",0";
             shortcut.Description = "Start InAttend"; shortcut.Save(); return true;
         } catch { return false; }
@@ -107,11 +148,11 @@ sealed class Installer : Form {
         string setup = Path.Combine(root, @".data\production-setup"), secrets = Path.Combine(root, @".data\secrets");
         Directory.CreateDirectory(setup); Directory.CreateDirectory(secrets);
         var start = new ProcessStartInfo(Path.Combine(root, @"runtime\node.exe"), "scripts/start-prod.mjs") { WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = true };
-        foreach (string key in new[] { "DATABASE_URL", "INATTEND_BOOTSTRAP_DATABASE_URL", "INATTEND_COMPANY_DB_URLS", "INATTEND_SINGLE_SQL_IDENTITY", "INATTEND_SINGLE_SQL_COMPANIES", "INATTEND_SQL_SECRET_REF", "INATTEND_SQL_SECRET_DIR_B64", "INATTEND_TRUSTED_TENANT_ROUTING", "INATTEND_MSSQL_SINGLE_ORG", "INATTEND_MSSQL_FLAG_STORAGE", "INATTEND_SERVICE_HOST" }) start.EnvironmentVariables.Remove(key);
+        foreach (string key in new[] { "DATABASE_URL", "INATTEND_BOOTSTRAP_DATABASE_URL", "INATTEND_COMPANY_DB_URLS", "INATTEND_SINGLE_SQL_IDENTITY", "INATTEND_SINGLE_SQL_COMPANIES", "INATTEND_SQL_SECRET_REF", "INATTEND_SQL_SECRET_DIR_B64", "INATTEND_TRUSTED_TENANT_ROUTING", "INATTEND_MSSQL_SINGLE_ORG", "INATTEND_MSSQL_FLAG_STORAGE", "INATTEND_SERVICE_HOST", "INATTEND_DESKTOP_AUTOSTOP" }) start.EnvironmentVariables.Remove(key);
         start.EnvironmentVariables["NODE_ENV"] = "production"; start.EnvironmentVariables["DB_PROVIDER"] = "sqlite"; start.EnvironmentVariables["HOST"] = "127.0.0.1"; start.EnvironmentVariables["PORT"] = port.ToString();
         start.EnvironmentVariables["SQLITE_PATH"] = Path.Combine(setup, "bootstrap.db"); start.EnvironmentVariables["INATTEND_INSTALL_STATE_PATH"] = Path.Combine(setup, "installation-state.json");
         start.EnvironmentVariables["INATTEND_MSSQL_ENV_OUTPUT"] = Path.Combine(root, ".env.mssql"); start.EnvironmentVariables["INATTEND_EXPERIMENTAL_SINGLE_SQL_SETUP"] = "1";
-        start.EnvironmentVariables["INATTEND_SQL_SECRET_DIR"] = secrets; start.EnvironmentVariables["INATTEND_SETUP_KEY"] = setupToken; start.EnvironmentVariables["INATTEND_SECRET_KEY"] = vaultKey;
+        start.EnvironmentVariables["INATTEND_SQL_SECRET_DIR"] = secrets; start.EnvironmentVariables["INATTEND_SETUP_KEY"] = setupToken; start.EnvironmentVariables["INATTEND_SECRET_KEY"] = vaultKey; start.EnvironmentVariables["INATTEND_DESKTOP_SETUP"] = "1";
         var child = Process.Start(start); bool ready = false;
         try {
             for (int i = 0; i < 30; i++) {
@@ -143,6 +184,7 @@ sealed class Installer : Form {
             description.Text = "Copy this one-time token, then open the guided setup. Choose SQL Server, test the connection, and create the first administrator. Keep this window open until setup is complete.";
             destination.Visible = false; browse.Visible = false; action.Visible = false; token.Text = setupToken; token.Visible = true; copy.Visible = true; open.Visible = true;
             status.Text = (shortcutCreated ? "Use InAttend in the Start menu to open the app later. " : "Use InAttend.exe in the installation folder to open the app later. ") + (uninstallRegistered ? "Uninstall is available in Windows Settings. " : "To remove the app, run UninstallInAttend.exe in the installation folder. ") + "Automatic startup and backups need separate configuration.";
+            WatchForCompletion();
             OpenSetup();
         } catch (Exception ex) { status.Text = "Installation stopped. A partial folder may remain; inspect it before retrying."; MessageBox.Show(ex.Message, "InAttend Setup", MessageBoxButtons.OK, MessageBoxIcon.Error); }
         finally { installing = false; }

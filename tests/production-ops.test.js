@@ -1,9 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {spawnSync} from 'node:child_process'
-import {readFileSync,mkdtempSync,rmSync,mkdirSync,writeFileSync,existsSync} from 'node:fs'
+import {spawn,spawnSync} from 'node:child_process'
+import {readFileSync,mkdtempSync,rmSync,mkdirSync,writeFileSync,existsSync,copyFileSync,linkSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {once} from 'node:events'
 
 const windows={skip:process.platform!=='win32'}
 function ps(...args){
@@ -68,6 +69,22 @@ test('uninstaller removes only manifest files and protects configuration and unr
   assert.equal(readFileSync(join(root,'.env.mssql'),'utf8'),'config');assert.equal(readFileSync(join(root,'.data','secrets','secret.dpapi'),'utf8'),'credential');assert.equal(readFileSync(join(root,'notes.txt'),'utf8'),'user file');
   rmSync(join(root,'.inattend-installation'));assert.equal(run('valid'),1);
  }finally{rmSync(dir,{recursive:true,force:true})}
+})
+
+test('launcher recognizes the actual installed runtime and waits for SQL setup readiness',windows,async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'inattend-launcher-test-'));let server;
+ try{
+  const compiler=join(process.env.WINDIR,'Microsoft.NET','Framework64','v4.0.30319','csc.exe'),fixture=join(dir,'fixture.exe'),runtime=join(dir,'runtime','node.exe');
+  mkdirSync(join(dir,'runtime'));
+  try{linkSync(process.execPath,runtime)}catch{copyFileSync(process.execPath,runtime)}
+  const compile=spawnSync(compiler,['/nologo','/target:exe','/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll','/reference:System.IO.Compression.dll','/reference:System.IO.Compression.FileSystem.dll','/reference:Microsoft.CSharp.dll','/main:LauncherFixture',`/out:${fixture}`,join(process.cwd(),'scripts/windows/InAttendLauncher.cs'),join(process.cwd(),'scripts/windows/InAttendInstaller.cs'),join(process.cwd(),'tests/fixtures/LauncherFixture.cs')],{encoding:'utf8',windowsHide:true,timeout:20000});assert.equal(compile.status,0,compile.stdout+compile.stderr);
+  assert.equal(spawnSync(fixture,['readiness'],{windowsHide:true,timeout:10000}).status,0);
+  const code=`require('node:http').createServer((req,res)=>{res.setHeader('content-type','application/json');res.end('{"ok":true}')}).listen(0,'127.0.0.1',function(){console.log(this.address().port)})`;
+  server=spawn(runtime,['-e',code],{stdio:['ignore','pipe','pipe'],windowsHide:true});
+  const [chunk]=await Promise.race([once(server.stdout,'data'),once(server,'exit').then(()=>{throw new Error('Fixture server exited before listening')})]),port=Number(String(chunk).trim());assert.ok(port>0);
+  const own=spawnSync(fixture,['listener',dir,String(port)],{encoding:'utf8',windowsHide:true,timeout:10000});assert.equal(own.status,0,own.stderr);assert.match(own.stdout,/Own\s+True/);
+  const other=spawnSync(fixture,['listener',join(dir,'elsewhere'),String(port)],{encoding:'utf8',windowsHide:true,timeout:10000});assert.equal(other.status,0,other.stderr);assert.match(other.stdout,/Other\s+True/);
+ }finally{if(server&&server.exitCode===null){const stopped=once(server,'exit');server.kill();await stopped.catch(()=>{})}rmSync(dir,{recursive:true,force:true})}
 })
 
 test('disposable recovery service host compiles and rejects missing arguments',windows,()=>{

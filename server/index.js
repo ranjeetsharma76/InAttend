@@ -24,6 +24,7 @@ import {configureOrganizationFlags} from './mssql-organization-flags.js';
 import {singleIdentityCompanyIds} from './mssql-single-identity-config.js';
 import {resolveSingleIdentityConnection} from './mssql-single-identity-secret.js';
 import {serveProductionAssets} from './static-assets.js';
+import {desktopLifecycleEnabled,registerDesktopLifecycle} from './desktop-lifecycle.js';
 
 function readCliArg(flag) {
   const idx = process.argv.indexOf(flag);
@@ -166,6 +167,10 @@ const stopDigestScheduler = startDigestScheduler(db);
 const rootApp = express();
 rootApp.disable('x-powered-by');
 rootApp.use(responseCompression);
+const cliPort = Number(readCliArg('--port'));
+const port = (Number.isFinite(cliPort) && cliPort > 0 ? cliPort : Number(process.env.PORT)) || 3000;
+const host = readCliArg('--host') || process.env.HOST || '0.0.0.0';
+const desktopLifecycle=registerDesktopLifecycle(rootApp,{enabled:desktopLifecycleEnabled({production,host,port}),onIdle:()=>process.emit('SIGTERM')});
 rootApp.use(app);
 
 // Always serve sw.js uncached so browsers pick up Service Worker updates immediately.
@@ -189,9 +194,6 @@ if (process.env.NODE_ENV === 'production' && existsSync(resolve(distDir, 'index.
   rootApp.use(vite.middlewares);
 }
 
-const cliPort = Number(readCliArg('--port'));
-const port = (Number.isFinite(cliPort) && cliPort > 0 ? cliPort : Number(process.env.PORT)) || 3000;
-const host = readCliArg('--host') || process.env.HOST || '0.0.0.0';
 const lanFolder = process.env.INATTEND_SERVICE_HOST==='1' && port===3000 && process.env.INATTEND_TLS_DIRECTORY;
 if(lanFolder && (!production || host!=='127.0.0.1'))throw Error('LAN TLS requires production and loopback HTTP');
 const lanServer=lanFolder ? startLan(rootApp,lanFolder) : null;
@@ -211,6 +213,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
     if (shuttingDown) return;
     shuttingDown = true;
+    desktopLifecycle.close();
     lanServer?.close();
     lanServer?.closeAllConnections();
     const forceExit = setTimeout(() => process.exit(0), 2500);
