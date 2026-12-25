@@ -141,7 +141,7 @@ export function Layout({identity,workspaces,workspace,page,prefs,orgDefaults,onP
     if(identity.user.hasEmployee&&salaryOn){
       items.push({key:'act-payslips',group:'actions',label:'View my payslips & CTC',sub:'My Workspace · Pay & Benefits',icon:Wallet,run:()=>go('my','payslips')});
     }
-    items.push({key:'act-help',group:'actions',label:'Open Help & Setup Guide',sub:'Onboarding, Upcoming Joiners, Biometric Hardware, Payroll & Security guides',icon:BookOpen,run:()=>go(workspace.id,'help')});
+    items.push({key:'act-help',group:'actions',label:'Open Help & Setup Guide',sub:'Installation, uninstall, onboarding, hardware, payroll & security',icon:BookOpen,run:()=>go(workspace.id,'help')});
     return items;
   },[identity.user.permissions,identity.user.roles,identity.user.hasEmployee,identity.features?.leave,identity.features?.modules?.devices,identity.features?.modules?.period_close,salaryOn,workspaces,workspace.id]);
 
@@ -422,7 +422,7 @@ export function Layout({identity,workspaces,workspace,page,prefs,orgDefaults,onP
             </button>
             <button type="button" className="pop-item" role="menuitem" onClick={()=>{me.setOpen(false);go(workspace.id,'help')}}>
               <BookOpen size={15}/>
-              <span><b>Help &amp; Setup Guide</b><small>Onboarding, documents, biometric hardware, payroll &amp; security</small></span>
+              <span><b>Help &amp; Setup Guide</b><small>Installation, uninstall, onboarding, hardware, payroll &amp; security</small></span>
             </button>
             <button type="button" className="pop-item" role="menuitem" onClick={()=>{me.setOpen(false);setSearch(true)}}>
               <Search size={15}/>
