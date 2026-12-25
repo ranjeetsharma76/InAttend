@@ -24,8 +24,8 @@ sealed class Installer : Form {
         var header = new Panel { Dock = DockStyle.Top, Height = 82, BackColor = Color.FromArgb(12, 28, 49) };
         header.Controls.Add(new Label { Text = "inAttend", ForeColor = Color.White, Font = new Font("Segoe UI", 22, FontStyle.Bold), AutoSize = true, Location = new Point(32, 18) }); Controls.Add(header);
         title.SetBounds(38, 108, 630, 35); title.Font = new Font("Segoe UI", 17, FontStyle.Bold); title.Text = "Install InAttend"; Controls.Add(title);
-        description.SetBounds(40, 155, 635, 76); description.Text = "Install the application for this Windows account. SQL Server 2022 or 2025 must already be available. The guided database setup opens after installation."; Controls.Add(description);
-        destination.SetBounds(40, 253, 490, 30); destination.Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "InAttend"); Controls.Add(destination);
+        description.SetBounds(40, 155, 635, 76); description.Text = "Install using the Windows account that will run InAttend. Program Files requires running setup as administrator. SQL Server 2022 or 2025 must already be available."; Controls.Add(description);
+        destination.SetBounds(40, 253, 490, 30); destination.Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "InAttend"); Controls.Add(destination);
         browse.SetBounds(542, 251, 120, 33); browse.Text = "Browse..."; browse.Click += Browse; Controls.Add(browse);
         token.SetBounds(40, 253, 490, 30); token.ReadOnly = true; token.Visible = false; Controls.Add(token);
         copy.SetBounds(542, 251, 120, 33); copy.Text = "Copy token"; copy.Visible = false; copy.Click += delegate { try { Clipboard.SetText(token.Text); status.Text = "Token copied. Paste it into the setup wizard."; } catch { status.Text = "Select and copy the token manually."; } }; Controls.Add(copy);
@@ -43,6 +43,13 @@ sealed class Installer : Form {
             if (dialog.ShowDialog(this) == DialogResult.OK) destination.Text = Path.Combine(dialog.SelectedPath, "InAttend");
     }
     static string RandomHex() { byte[] b = new byte[32]; using (var r = RandomNumberGenerator.Create()) r.GetBytes(b); return BitConverter.ToString(b).Replace("-", "").ToLowerInvariant(); }
+    static bool IsProgramFilesPath(string path) {
+        string programFiles = Path.GetFullPath(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        return path.StartsWith(programFiles, StringComparison.OrdinalIgnoreCase);
+    }
+    static bool IsElevatedAdministrator() {
+        using (var identity = WindowsIdentity.GetCurrent()) return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+    }
     static void ProtectDirectory(string path) {
         var acl = new DirectorySecurity(); acl.SetAccessRuleProtection(true, false);
         foreach (var sid in new[] { WindowsIdentity.GetCurrent().User, new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null) })
@@ -103,6 +110,7 @@ sealed class Installer : Form {
             root = Path.GetFullPath(destination.Text.Trim());
             if (Directory.Exists(root) || File.Exists(root)) throw new IOException("Choose a new folder that does not already exist.");
             if (root.StartsWith(@"\\") || root.IndexOfAny(new[] { '%', '"', '\r', '\n' }) >= 0) throw new IOException("Choose a local folder without percent signs.");
+            if (IsProgramFilesPath(root) && !IsElevatedAdministrator()) throw new IOException("To install in Program Files, close setup and run it as administrator using the same Windows account that will run InAttend.");
             if (IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Length > 0)
                 foreach (var item in IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners()) if (item.Port == 3000) throw new IOException("Port 3000 is already in use. Stop the existing application before installing.");
         } catch (Exception ex) { MessageBox.Show(ex.Message, "InAttend Setup", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }

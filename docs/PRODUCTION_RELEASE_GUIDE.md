@@ -4,7 +4,7 @@ This guide is for a **new** installation on Windows with one application SQL acc
 
 ## Windows EXE installer
 
-The self-contained x64 `InAttend-Setup` executable includes Node.js and the application dependencies; SQL Server is a separate prerequisite. Verify its SHA-256 checksum, run it under the Windows account that will use InAttend, and choose a new installation folder. It will not overwrite an existing folder. Copy the one-time token shown by the installer, then open the browser wizard and follow the SQL Server steps below. Keep the installer window open until setup completes. The application can later be opened from the InAttend Start menu shortcut, or by running `InAttend.exe` in the installation folder.
+The self-contained x64 `InAttend-Setup` executable includes Node.js and the application dependencies; SQL Server is a separate prerequisite. Verify its SHA-256 checksum. The default is `C:\Program Files\InAttend`; this must be a new folder, and setup must be run as administrator. Sign in as the Windows account that will subsequently run InAttend, then right-click the installer and choose **Run as administrator**. Approving elevation with a different administrator account would bind the protected credential to that other account. The installer will not overwrite an existing folder. Copy the one-time token shown by the installer, then open the browser wizard and follow the SQL Server steps below. Keep the installer window open until setup completes. The application can later be opened from the InAttend Start menu shortcut, or by running `InAttend.exe` in the installation folder under the same Windows account.
 
 The installer does not configure automatic startup, database backups, off-host copies, or LAN HTTPS. Arrange those for the target installation before relying on it. The locally built EXE is not digitally signed; production distribution should use your organization's approved code-signing process. The installed SQL credential is bound to the setup Windows account unless the separate service recovery process is configured and tested.
 
@@ -12,7 +12,7 @@ The one-account browser setup is currently marked experimental in the applicatio
 
 ## 1. Prepare the computer
 
-- Install a supported Windows x64 system, Node.js 22.13 or newer with npm, and SQL Server 2022 or 2025. Use a SQL Server edition licensed for your deployment.
+- Install a supported Windows x64 system and SQL Server 2022 or 2025. Use a SQL Server edition licensed for your deployment. The EXE includes Node.js; the ZIP installation requires Node.js 22.13 or newer with npm separately.
 - Enable SQL Server TCP/IP and have the server name, port or named instance, and a **new, dedicated database name** ready. Arrange a temporary SQL setup login with permission to create the database and application login; remove that temporary access according to your administrator's process after setup.
 - Use a trusted SQL Server certificate for production. The wizard can test the connection before making changes.
 - Choose the Windows identity that will run InAttend. Create an existing, access-controlled local directory for its protected SQL credential. The wizard checks whether that directory is writable by other identities. Windows DPAPI ties the credential to the identity used for setup; running as a different identity requires the separately configured and tested recovery process in [SINGLE_SQL_SERVICE_RECOVERY.md](SINGLE_SQL_SERVICE_RECOVERY.md).
