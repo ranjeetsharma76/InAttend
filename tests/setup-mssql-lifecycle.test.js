@@ -17,6 +17,30 @@ import { buildIdentityNames, buildTrustedRoutingEnvLines } from '../server/setup
 
 const TOKEN = 'a'.repeat(40);
 
+for(const mode of ['managed','cleanup failure','manual'])test(`single identity setup ${mode} handles temporary login cleanup safely`,async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'inattend-managed-route-')),events=[];
+ const app=express();app.use(express.json());const wrap=fn=>(req,res,next)=>Promise.resolve(fn(req,res,next)).catch(next);
+ const id='b'.repeat(32),username='inattend_setup_'+id;
+ const managed={prepare:async()=>({managedId:id,username}),resolve:async(_id,cfg)=>({...cfg,password:'temporary-secret'}),remove:async()=>{events.push('remove');if(mode==='cleanup failure')throw Error('cleanup failed')}};
+ registerMssqlSetupRoutes(app,{db:{provider:'sqlite'},setupKey:TOKEN,limit:(_req,_res,next)=>next(),wrap,singleIdentitySetup:true,singleIdentitySecretDirectory:dir,secretStoreFactory:()=>({check:async()=>{}}),managedLogin:managed,statePath:join(dir,'state.json'),envOutputPath:join(dir,'.env'),
+  probe:async()=>({databaseName:'fresh',willCreateDatabase:true,rlsPolicies:0}),createAndMigrate:async()=>({createdDatabase:true,schemaVersion:142}),
+  provision:async()=>({initialAdminProvisioned:true,organizationProvisioned:true,companyId:'company'}),
+  provisionIdentities:async()=>({applicationLogin:'fresh_app',envLines:['INATTEND_SQL_SECRET_REF=sql-app-'+ 'c'.repeat(32)]}),
+  verifyManagedRuntime:async()=>{events.push('verify');assert.equal(readInstallState(join(dir,'state.json')).lifecycleState,'COMPLETED')},
+ });
+ const server=app.listen(0,'127.0.0.1');await once(server,'listening');const base=`http://127.0.0.1:${server.address().port}`;
+ const payload={server:'localhost',database:'fresh',authMode:'sql',username:mode==='manual'?'shared_admin':username,password:mode==='manual'?'existing-secret':'',createDatabaseIfMissing:true,admin:{displayName:'Fixture',username:'fixture',password:'StrongPassword!99'},...(mode==='manual'?{}:{managedId:id})};
+ try{
+  const post=(path,body,token=TOKEN)=>fetch(base+path,{method:'POST',headers:{'content-type':'application/json',...(token?{'X-InAttend-Setup-Token':token}:{})},body:JSON.stringify(body)});
+  const noToken=await post('/api/setup/mssql/managed-login',{...payload,username:'',password:'',managedId:undefined},'');assert.equal(noToken.status,403);
+  const shared=await post('/api/setup/mssql/managed-login',{...payload,username:'shared_admin',password:'',managedId:undefined});assert.equal(shared.status,400);
+  const response=await post('/api/setup/mssql/save',payload);assert.equal(response.status,201);const body=await response.json();
+  assert.equal(body.temporaryLogin?.status,mode==='manual'?undefined:mode==='cleanup failure'?'cleanup_pending':'removed');
+  assert.deepEqual(events,mode==='manual'?[]:['verify','remove']);assert.doesNotMatch(JSON.stringify(body),/temporary-secret|existing-secret/);
+  assert.doesNotMatch(readFileSync(join(dir,'.env'),'utf8'),/temporary-secret|existing-secret/);
+ }finally{server.close();rmSync(dir,{recursive:true,force:true})}
+});
+
 test('installer relaunch lets its newly written database settings override inherited credentials',()=>{
  const source={DATABASE_URL:'stale',INATTEND_COMPANY_DB_URLS:'stale',INATTEND_SQL_SECRET_REF:'stale',INATTEND_SINGLE_SQL_IDENTITY:'1',INATTEND_SETUP_KEY:TOKEN,PORT:'3000'};
  const env=mssqlSetupRelaunchEnv(source);assert.equal(env.DB_PROVIDER,'mssql');assert.equal(env.PORT,'3000');

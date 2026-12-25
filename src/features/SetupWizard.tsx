@@ -14,6 +14,7 @@ type LifecycleInfo={
   activeTokenSource:'env'|'local'|'none';
   canGenerateLocalToken:boolean;
   mssqlIdentityModel?:'single'|'legacy';
+  managedSqlSetupAvailable?:boolean;
 };
 
 type MssqlProbeResult={
@@ -41,6 +42,7 @@ type MssqlSaveResult={
   organizationProvisioned?:boolean;
   organizationName?:string|null;
   identities?:{applicationLogin?:string;bootLogin?:string;runtimeLogin?:string;companyLogin?:string;tenantRoutingEnabled:boolean}|null;
+  temporaryLogin?:{status:'removed'|'cleanup_pending';username:string}|null;
   note:string;
 };
 
@@ -73,6 +75,8 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
   const [sqlAuthMode,setSqlAuthMode]=useState<'sql'|'windows'>('sql');
   const [sqlUser,setSqlUser]=useState('');
   const [sqlPassword,setSqlPassword]=useState('');
+  const [managedId,setManagedId]=useState('');
+  const [managingLogin,setManagingLogin]=useState(false);
   const [sqlEncrypt,setSqlEncrypt]=useState(true);
   const [sqlTrustCert,setSqlTrustCert]=useState(false);
   const [createDbIfMissing,setCreateDbIfMissing]=useState(true);
@@ -185,7 +189,8 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
       database:sqlDatabase.trim(),
       authMode:sqlAuthMode,
       username:sqlAuthMode==='sql'?sqlUser.trim():'',
-      password:sqlAuthMode==='sql'?sqlPassword:'',
+      password:sqlAuthMode==='sql'&&!managedId?sqlPassword:'',
+      ...(managedId?{managedId}:{}),
       encrypt:sqlEncrypt,
       trustServerCertificate:sqlTrustCert,
       createDatabaseIfMissing:createDbIfMissing,
@@ -205,7 +210,7 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
     if(!sqlInstance.trim()&&(!Number.isInteger(Number(sqlPort))||Number(sqlPort)<1||Number(sqlPort)>65535)){
       setError('Enter a port from 1 to 65535 or specify a named instance.');return;
     }
-    if(sqlAuthMode==='sql'&&!sqlPassword){setError('Enter the password for the SQL login.');return}
+    if(sqlAuthMode==='sql'&&!managedId&&!sqlPassword){setError('Enter the password for the SQL login.');return}
     if(sqlAuthMode==='sql'&&!sqlUser.trim()){setError('Enter a SQL username.');return}
     setTesting(true);
     try{
@@ -218,6 +223,26 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
     }catch(err){setError((err as Error).message)}finally{setTesting(false)}
   }
 
+  async function prepareManagedLogin(){
+    setError('');setProbe(null);
+    if(!setupKey.trim()||!sqlServer.trim()||!sqlDatabase.trim()){setError('Enter the setup token, SQL Server host and new database name first.');return}
+    if(!createDbIfMissing||(!sqlInstance.trim()&&(!Number.isInteger(Number(sqlPort))||Number(sqlPort)<1||Number(sqlPort)>65535))){setError('Choose a new database and a valid SQL Server port.');return}
+    setManagingLogin(true);
+    try{
+      const result=await api<{managedId:string;username:string}>('/setup/mssql/managed-login',{method:'POST',headers:{'X-InAttend-Setup-Token':setupKey},body:JSON.stringify({...mssqlPayload(false),authMode:'sql',username:'',password:''})});
+      setManagedId(result.managedId);setSqlUser(result.username);setSqlPassword('');setSqlAuthMode('sql');
+    }catch(err){setError((err as Error).message)}finally{setManagingLogin(false)}
+  }
+
+  async function removeManagedLogin(){
+    if(!managedId)return;
+    setError('');setManagingLogin(true);
+    try{
+      await api('/setup/mssql/managed-login/remove',{method:'POST',headers:{'X-InAttend-Setup-Token':setupKey},body:JSON.stringify(mssqlPayload(false))});
+      setManagedId('');setSqlUser('');setSqlPassword('');setProbe(null);
+    }catch(err){setError((err as Error).message)}finally{setManagingLogin(false)}
+  }
+
   function validateAdminFields(){
     if(!displayName.trim()||username.trim().length<3){setError('Enter an administrator name and a username of at least 3 characters.');return false}
     if(!pwChecks.len||!pwChecks.upper||!pwChecks.lower||!pwChecks.digit||!pwChecks.sym){setError('Password must meet all 5 requirements below.');return false}
@@ -227,13 +252,13 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
 
   async function submit(event:FormEvent<HTMLFormElement>){
     event.preventDefault();
-    if(busy||testing||generating||lifecycle.locked)return;
+    if(busy||testing||generating||managingLogin||lifecycle.locked)return;
     setError('');
     if(isMssql){
       if(step===0){if(!selectedReady)return;setStep(1);return}
       if(step===1){
         if(!sqlServer.trim()||!sqlDatabase.trim()){setError('Enter a SQL Server host and database name.');return}
-        if(sqlAuthMode==='sql'&&(!sqlUser.trim()||!sqlPassword)){setError('Enter SQL username and password.');return}
+        if(sqlAuthMode==='sql'&&(!sqlUser.trim()||(!managedId&&!sqlPassword))){setError('Enter SQL username and password.');return}
         if(!probe?.ok){setError('Test the SQL Server connection successfully before continuing.');return}
         setShowToken(false);setStep(2);return;
       }
@@ -299,9 +324,10 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
     title?.focus({preventScroll:true});
     window.scrollTo(0,0);
   },[step]);
-  const pending=busy||testing||generating;
+  const pending=busy||testing||generating||managingLogin;
   function revisit(index:number){
     if(pending||index>=step)return;
+    if(managedId&&index===0){setError('Remove the temporary SQL login on the connection step before switching databases.');return}
     setShowToken(false);setError('');setStep(index);
   }
 
@@ -318,6 +344,8 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
         <div><dt>Saved config</dt><dd><code>{saved.configPath}</code></dd></div>
       </dl>
       {error&&<div className="alert error" role="alert">{error}</div>}
+      {saved.temporaryLogin?.status==='removed'&&<div className="setup-note success" role="status">The temporary SQL setup login was removed automatically.</div>}
+      {saved.temporaryLogin?.status==='cleanup_pending'&&<div className="alert error" role="alert">Setup succeeded, but automatic removal of temporary SQL login <strong>{saved.temporaryLogin.username}</strong> could not be confirmed. Ask your SQL administrator to inspect and remove it.</div>}
       <p className="setup-note">Select <strong>Start InAttend</strong> to restart the server with the saved configuration. Sign-in opens once the SQL Server connection is confirmed.</p>
       <div className="setup-actions">
         <button type="button" className="auth-submit" disabled={switching} onClick={launchMssqlAndSignIn}>{switching?'Starting InAttend…':'Start InAttend'}</button>
@@ -379,30 +407,33 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
     {isMssql&&step===1&&<>
       <h1 tabIndex={-1}>SQL Server connection</h1>
       <p>Enter your setup token and connection details. Test the connection before continuing.</p>
-      <fieldset disabled={testing||generating} className="install-connection">
+      <fieldset disabled={testing||generating||managingLogin} className="install-connection">
       {renderTokenBox()}
       <div className="setup-grid-2">
-        <label>Server / host<input value={sqlServer} onChange={e=>{setSqlServer(e.target.value);setProbe(null)}} required maxLength={255}/></label>
-        <label>Port<input type="number" value={sqlPort} onChange={e=>{setSqlPort(e.target.value);setProbe(null)}} min={1} max={65535} disabled={Boolean(sqlInstance.trim())}/></label>
+        <label>Server / host<input value={sqlServer} onChange={e=>{setSqlServer(e.target.value);setProbe(null)}} required maxLength={255} disabled={Boolean(managedId)}/></label>
+        <label>Port<input type="number" value={sqlPort} onChange={e=>{setSqlPort(e.target.value);setProbe(null)}} min={1} max={65535} disabled={Boolean(sqlInstance.trim()||managedId)}/></label>
       </div>
       <div className="setup-grid-2">
-        <label>Database name<input value={sqlDatabase} onChange={e=>{setSqlDatabase(e.target.value);setProbe(null)}} required maxLength={128} placeholder="e.g. inattendE"/></label>
-        <label>Named instance (optional)<input value={sqlInstance} onChange={e=>{setSqlInstance(e.target.value);setProbe(null)}} maxLength={64} placeholder="e.g. SQLEXPRESS"/></label>
+        <label>Database name<input value={sqlDatabase} onChange={e=>{setSqlDatabase(e.target.value);setProbe(null)}} required maxLength={128} placeholder="e.g. inattendE" disabled={Boolean(managedId)}/></label>
+        <label>Named instance (optional)<input value={sqlInstance} onChange={e=>{setSqlInstance(e.target.value);setProbe(null)}} maxLength={64} placeholder="e.g. SQLEXPRESS" disabled={Boolean(managedId)}/></label>
       </div>
-      <label className="setup-toggle"><input type="checkbox" checked={createDbIfMissing} onChange={e=>{setCreateDbIfMissing(e.target.checked);setProbe(null)}}/><span><strong>Create database if it does not exist</strong><small>Creates the database and applies the current schema migrations during Finish.</small></span></label>
-      <label>Authentication<select value={sqlAuthMode} onChange={e=>{setSqlAuthMode(e.target.value as 'sql'|'windows');setProbe(null)}}>
+      <label className="setup-toggle"><input type="checkbox" checked={createDbIfMissing} onChange={e=>{setCreateDbIfMissing(e.target.checked);setProbe(null)}} disabled={Boolean(managedId)}/><span><strong>Create database if it does not exist</strong><small>Creates the database and applies the current schema migrations during Finish.</small></span></label>
+      <label>Authentication<select value={sqlAuthMode} onChange={e=>{setSqlAuthMode(e.target.value as 'sql'|'windows');setProbe(null)}} disabled={Boolean(managedId)}>
         <option value="windows">Windows Integrated Auth</option>
         <option value="sql">SQL Login</option>
       </select></label>
-      {sqlAuthMode==='sql'&&<div className="setup-grid-2">
+      {sqlAuthMode==='sql'&&!managedId&&<div className="setup-grid-2">
         <label>SQL username<input value={sqlUser} onChange={e=>{setSqlUser(e.target.value);setProbe(null)}} required maxLength={128} autoComplete="off"/></label>
         <label>SQL password<input type="password" value={sqlPassword} onChange={e=>{setSqlPassword(e.target.value);setProbe(null)}} required maxLength={256} autoComplete="new-password"/></label>
       </div>}
       <details className="install-security">
         <summary><Settings2 size={16}/>Connection security · {sqlEncrypt?(sqlTrustCert?'Certificate trusted manually':'TLS with certificate check'):'Encryption off'}</summary>
-      <label className="setup-toggle"><input type="checkbox" checked={sqlEncrypt} onChange={e=>{setSqlEncrypt(e.target.checked);setProbe(null)}}/><span><strong>Encrypt connection (TLS)</strong><small>Recommended for all environments.</small></span></label>
-      <label className="setup-toggle"><input type="checkbox" checked={sqlTrustCert} onChange={e=>{setSqlTrustCert(e.target.checked);setProbe(null)}}/><span><strong>Trust server certificate</strong><small>Local/dev self-signed certificates only. Keep off in production.</small></span></label>
+      <label className="setup-toggle"><input type="checkbox" checked={sqlEncrypt} onChange={e=>{setSqlEncrypt(e.target.checked);setProbe(null)}} disabled={Boolean(managedId)}/><span><strong>Encrypt connection (TLS)</strong><small>Recommended for all environments.</small></span></label>
+      <label className="setup-toggle"><input type="checkbox" checked={sqlTrustCert} onChange={e=>{setSqlTrustCert(e.target.checked);setProbe(null)}} disabled={Boolean(managedId)}/><span><strong>Trust server certificate</strong><small>Local/dev self-signed certificates only. Keep off in production.</small></span></label>
       </details>
+      {lifecycle.managedSqlSetupAvailable&&<div className="setup-note">
+        {managedId?<><p>A dedicated temporary SQL login is prepared. It will be removed after successful setup; you will be warned if removal cannot be confirmed.</p><button type="button" className="setup-btn-ghost" onClick={()=>void removeManagedLogin()}>Remove temporary login and change settings</button></>:<><p>Alternatively, use your current Windows account with SQL Server administrator access to create a dedicated temporary SQL login. InAttend removes it after setup; existing SQL logins are never removed.</p><button type="button" className="setup-btn-ghost" onClick={()=>void prepareManagedLogin()}>Create temporary SQL login automatically</button></>}
+      </div>}
       </fieldset>
       <div className="setup-test-row">
         <button type="button" className="setup-btn-ghost" disabled={pending||!setupKey.trim()||lifecycle.locked} onClick={testMssql}>{testing?'Testing connection…':'Test connection'}</button>

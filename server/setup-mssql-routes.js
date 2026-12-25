@@ -9,6 +9,7 @@ import { defaultMssqlProvisionIdentities } from './setup-mssql-identities.js';
 import { provisionSingleMssqlIdentity } from './setup-mssql-single-identity-provision.js';
 import { protectSingleIdentityConnection } from './mssql-single-identity-secret.js';
 import { createWindowsOrgSecretStore } from './modules/integrations/windowsOrgSecretStore.js';
+import { createManagedSqlSetup, verifyManagedSqlRuntime } from './setup-mssql-managed-login.js';
 import { hashPassword } from './security.js';
 import { seedNewTenantModuleFlags } from './modules/flags/flagsStore.js';
 import {
@@ -34,6 +35,7 @@ const mssqlConfigSchema = z.object({
   authMode: z.enum(['sql', 'windows']).default('sql'),
   username: z.string().trim().max(128).optional().default(''),
   password: z.string().max(256).optional().default(''),
+  managedId: z.string().regex(/^[a-f0-9]{32}$/).optional(),
   encrypt: z.boolean().optional().default(true),
   trustServerCertificate: z.boolean().optional().default(false),
   createDatabaseIfMissing: z.boolean().optional().default(false),
@@ -331,7 +333,7 @@ export async function defaultMssqlProvision(cfg, { admin, companyName, skipOrgan
   }
 }
 
-export function registerMssqlSetupRoutes(app, { db, setupKey = '', limit, wrap, probe = defaultMssqlProbe, createAndMigrate = defaultMssqlCreateAndMigrate, provision = defaultMssqlProvision, singleIdentitySetup = process.env.INATTEND_EXPERIMENTAL_SINGLE_SQL_SETUP === '1', provisionIdentities = singleIdentitySetup ? provisionSingleMssqlIdentity : defaultMssqlProvisionIdentities, singleIdentitySecretDirectory=process.env.INATTEND_SQL_SECRET_DIR, secretStoreFactory, statePath, envOutputPath }) {
+export function registerMssqlSetupRoutes(app, { db, setupKey = '', limit, wrap, probe = defaultMssqlProbe, createAndMigrate = defaultMssqlCreateAndMigrate, provision = defaultMssqlProvision, singleIdentitySetup = process.env.INATTEND_EXPERIMENTAL_SINGLE_SQL_SETUP === '1', provisionIdentities = singleIdentitySetup ? provisionSingleMssqlIdentity : defaultMssqlProvisionIdentities, singleIdentitySecretDirectory=process.env.INATTEND_SQL_SECRET_DIR, secretStoreFactory, managedLogin, verifyManagedRuntime=verifyManagedSqlRuntime, statePath, envOutputPath }) {
   const resolvedState = resolveInstallStatePath({ statePath, sqlitePath: db?.sqlitePath });
   const resolvedEnvPath = resolve(envOutputPath || process.env.INATTEND_MSSQL_ENV_OUTPUT || join(process.cwd(), '.env.mssql'));
   let generatedToken = '';
@@ -339,6 +341,7 @@ export function registerMssqlSetupRoutes(app, { db, setupKey = '', limit, wrap, 
   const getActiveSetupKey = () => (hasEnvKey ? setupKey : generatedToken);
   const getTokenSource = () => (hasEnvKey ? 'env' : generatedToken ? 'local' : 'none');
   const tokenFromReq = (req, body) => String(req.get('X-InAttend-Setup-Token') || body?.setupKey || '');
+  const managed = singleIdentitySetup && (managedLogin || (process.platform==='win32' && typeof singleIdentitySecretDirectory==='string' && isAbsolute(singleIdentitySecretDirectory) ? createManagedSqlSetup({directory:singleIdentitySecretDirectory,storeFactory:secretStoreFactory}) : null));
 
   app.get('/api/setup/lifecycle', wrap(async (req, res) => {
     const state = readInstallState(resolvedState);
@@ -353,6 +356,7 @@ export function registerMssqlSetupRoutes(app, { db, setupKey = '', limit, wrap, 
       canGenerateLocalToken: !locked && !hasEnvKey && isLoopbackReq(req),
       mssqlSetupEnabled: true,
       mssqlIdentityModel: singleIdentitySetup ? 'single' : 'legacy',
+      managedSqlSetupAvailable: Boolean(managed),
       hasExternalState: Boolean(state),
     });
   }));
@@ -372,11 +376,30 @@ export function registerMssqlSetupRoutes(app, { db, setupKey = '', limit, wrap, 
     res.status(201).json({ token: generatedToken, length: generatedToken.length, source: 'local' });
   }));
 
+  app.post('/api/setup/mssql/managed-login', limit, wrap(async (req,res)=>{
+    const cfg=mssqlConfigSchema.parse(req.body);
+    if(!isLoopbackReq(req))return res.status(403).json({error:'Temporary SQL setup is only available on localhost.'});
+    const auth=verifySetupToken({provided:tokenFromReq(req,cfg),configured:getActiveSetupKey(),state:readInstallState(resolvedState)});
+    if(!auth.ok)return res.status(auth.status).json({error:auth.error});
+    if(!managed||cfg.authMode!=='sql'||cfg.username||cfg.password||cfg.managedId||!cfg.createDatabaseIfMissing)return res.status(400).json({error:'Automatic temporary SQL setup requires a new database and Windows SQL administrator access.'});
+    try{return res.status(201).json(await managed.prepare(cfg))}catch(err){return res.status(err.status===409?409:400).json({error:err.status===409?'A temporary SQL setup login is already prepared.':'Automatic temporary SQL login preparation failed. If cleanup could not be confirmed, ask a SQL administrator to inspect the server before retrying.'})}
+  }));
+
+  app.post('/api/setup/mssql/managed-login/remove', limit, wrap(async (req,res)=>{
+    const cfg=mssqlConfigSchema.parse(req.body);
+    if(!isLoopbackReq(req))return res.status(403).json({error:'Temporary SQL setup is only available on localhost.'});
+    const auth=verifySetupToken({provided:tokenFromReq(req,cfg),configured:getActiveSetupKey(),state:readInstallState(resolvedState)});
+    if(!auth.ok)return res.status(auth.status).json({error:auth.error});
+    if(!managed||!cfg.managedId)return res.status(400).json({error:'No managed temporary SQL login was supplied.'});
+    try{return res.json(await managed.remove(cfg.managedId,cfg))}catch{return res.status(400).json({error:'Temporary SQL login removal could not be confirmed. Contact a SQL administrator.'})}
+  }));
+
   app.post('/api/setup/mssql/test', limit, wrap(async (req, res) => {
-    const cfg = mssqlConfigSchema.parse(req.body);
+    let cfg = mssqlConfigSchema.parse(req.body);
     const state = readInstallState(resolvedState);
     const auth = verifySetupToken({ provided: tokenFromReq(req, cfg), configured: getActiveSetupKey(), state });
     if (!auth.ok) return res.status(auth.status).json({ error: auth.error });
+    if(cfg.managedId){try{if(!managed)throw Error();cfg=await managed.resolve(cfg.managedId,cfg)}catch{return res.status(400).json({error:'Managed temporary SQL login does not match this setup.'})}}
     if (cfg.authMode === 'sql' && !cfg.username) {
       return res.status(400).json({ error: 'SQL username is required for SQL authentication.' });
     }
@@ -389,10 +412,11 @@ export function registerMssqlSetupRoutes(app, { db, setupKey = '', limit, wrap, 
   }));
 
   app.post('/api/setup/mssql/save', limit, wrap(async (req, res) => {
-    const cfg = mssqlConfigSchema.parse(req.body);
+    let cfg = mssqlConfigSchema.parse(req.body);
     const state = readInstallState(resolvedState);
     const auth = verifySetupToken({ provided: tokenFromReq(req, cfg), configured: getActiveSetupKey(), state });
     if (!auth.ok) return res.status(auth.status).json({ error: auth.error });
+    if(cfg.managedId){try{if(!managed)throw Error();cfg=await managed.resolve(cfg.managedId,cfg)}catch{return res.status(400).json({error:'Managed temporary SQL login does not match this setup.'})}}
     if (cfg.authMode === 'sql' && (!cfg.username || !cfg.password)) {
       return res.status(400).json({ error: 'SQL username and password are required for SQL authentication.' });
     }
@@ -444,6 +468,9 @@ export function registerMssqlSetupRoutes(app, { db, setupKey = '', limit, wrap, 
         return res.status(400).json({ error: describeMssqlProbeError(err, cfg) });
       }
     }
+    if(singleIdentitySetup&&(!createdDb.createdDatabase||!provisioned.initialAdminProvisioned||!provisioned.companyId||!identities?.envLines?.some(line=>line.startsWith('INATTEND_SQL_SECRET_REF=')))){
+      return res.status(400).json({error:'Setup did not establish the protected application SQL identity. The setup login has not been removed; ask a SQL administrator to inspect the incomplete installation.'});
+    }
     const finalSchemaVersion = createdDb.schemaVersion ?? info.schemaVersion;
     writeProtectedMssqlEnv(resolvedEnvPath, cfg, identities?.envLines || []);
     markSetupCompleted(resolvedState, {
@@ -453,6 +480,11 @@ export function registerMssqlSetupRoutes(app, { db, setupKey = '', limit, wrap, 
       schemaVersion: finalSchemaVersion,
     });
     generatedToken = '';
+    let temporaryLogin=null;
+    if(cfg.managedId){
+      try{await verifyManagedRuntime(cfg,identities,{directory:singleIdentitySecretDirectory,storeFactory:secretStoreFactory});await managed.remove(cfg.managedId,cfg);temporaryLogin={status:'removed',username:cfg.username}}
+      catch{temporaryLogin={status:'cleanup_pending',username:cfg.username}}
+    }
     res.status(201).json({
       ok: true,
       restartRequired: true,
@@ -464,6 +496,7 @@ export function registerMssqlSetupRoutes(app, { db, setupKey = '', limit, wrap, 
       initialAdminProvisioned: provisioned.initialAdminProvisioned,
       organizationProvisioned: provisioned.organizationProvisioned,
       organizationName: provisioned.organizationName || (cfg.companyName || null),
+      temporaryLogin,
       identities: identities ? {
         ...(identities.applicationLogin ? {applicationLogin:identities.applicationLogin} : {}),
         bootLogin: identities.bootLogin,
