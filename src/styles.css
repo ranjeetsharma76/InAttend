@@ -571,8 +571,8 @@ button.cal-day:hover{border-color:var(--accent);transform:translateY(-1px);box-s
 .auth-card .fine svg{flex:none;margin-top:2px;color:var(--accent)}
 
 .auth-hero{background:#091120;color:#f1f5fb;padding:38px clamp(32px,4.5vw,64px);display:flex;flex-direction:column;justify-content:space-between;gap:28px;position:relative;overflow:hidden}
-.auth-hero-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center;opacity:.52;transform:scale(1.01);pointer-events:none;user-select:none}
-.auth-hero-scrim{position:absolute;inset:0;pointer-events:none;background:radial-gradient(68% 54% at 15% 15%,rgba(45,212,191,.13),transparent 58%),radial-gradient(58% 54% at 88% 85%,rgba(56,189,248,.12),transparent 58%),linear-gradient(155deg,rgba(9,17,32,.66) 0%,rgba(9,17,32,.80) 54%,rgba(6,11,22,.94) 100%)}
+.auth-hero-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:64% center;opacity:.76;pointer-events:none;user-select:none}
+.auth-hero-scrim{position:absolute;inset:0;pointer-events:none;background:radial-gradient(68% 54% at 15% 15%,rgba(45,212,191,.10),transparent 58%),linear-gradient(155deg,rgba(9,17,32,.62) 0%,rgba(9,17,32,.72) 54%,rgba(6,11,22,.91) 100%)}
 .auth-hero-top{position:relative;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
 .auth-hero-brand{display:flex;align-items:center;gap:14px}
 .auth-hero-brand svg{width:260px;height:auto;aspect-ratio:170 / 36;max-width:100%;display:block}
@@ -2707,7 +2707,7 @@ dialog.dlg.e360-payslip-dlg{width:min(860px,calc(100vw - 32px));max-width:860px;
 .install-page{min-height:100dvh;padding:clamp(16px,5vh,64px) 24px;display:grid;place-items:center;background:radial-gradient(ellipse at top left,#ddf6f1,transparent 55%),#eff3f8;color:#13283e}
 .install-frame,.install-complete{width:min(100%,1000px);background:var(--surface);border:1px solid var(--line);border-radius:24px;box-shadow:0 24px 70px -30px #173b5952;overflow:hidden}
 .install-frame{display:grid;grid-template-columns:288px minmax(0,1fr);min-height:640px}
-.install-rail{background:radial-gradient(ellipse at 0 0,#104453,transparent 68%),#0c1c31;color:white;padding:42px 32px;display:flex;flex-direction:column;gap:52px}
+.install-rail{background:linear-gradient(160deg,rgba(9,27,43,.88),rgba(9,27,43,.94)),url('./assets/images/inattend-insights.jpg') 68% center/cover;color:white;padding:42px 32px;display:flex;flex-direction:column;gap:52px}
 .install-eyebrow{font-size:11px;font-weight:750;letter-spacing:.12em;text-transform:uppercase;color:#08796e}
 .install-rail .install-eyebrow{color:#89e9da}
 .install-track progress{display:block;border:0;width:100%;height:4px;accent-color:#2dd4bf;background:#ffffff20;border-radius:8px;margin:14px 0 26px}

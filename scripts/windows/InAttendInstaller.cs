@@ -21,9 +21,11 @@ sealed class Installer : Form {
     bool installing, setupStarted;
     Installer() {
         Text = "InAttend Setup"; ClientSize = new Size(720, 490); MinimumSize = new Size(720, 490);
+        Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition = FormStartPosition.CenterScreen; BackColor = Color.White; Font = new Font("Segoe UI", 10);
         var header = new Panel { Dock = DockStyle.Top, Height = 82, BackColor = Color.FromArgb(12, 28, 49) };
-        header.Controls.Add(new Label { Text = "inAttend", ForeColor = Color.White, Font = new Font("Segoe UI", 22, FontStyle.Bold), AutoSize = true, Location = new Point(32, 18) }); Controls.Add(header);
+        header.Controls.Add(new PictureBox { Image = Icon.ToBitmap(), SizeMode = PictureBoxSizeMode.Zoom, Location = new Point(30, 20), Size = new Size(42, 42) });
+        header.Controls.Add(new Label { Text = "inAttend", ForeColor = Color.White, Font = new Font("Segoe UI", 22, FontStyle.Bold), AutoSize = true, Location = new Point(85, 18) }); Controls.Add(header);
         title.SetBounds(38, 108, 630, 35); title.Font = new Font("Segoe UI", 17, FontStyle.Bold); title.Text = "Install InAttend"; Controls.Add(title);
         description.SetBounds(40, 155, 635, 76); description.Text = "Install using the Windows account that will run InAttend. Program Files requires running setup as administrator. SQL Server 2022 or 2025 must already be available."; Controls.Add(description);
         destination.SetBounds(40, 253, 490, 30); destination.Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "InAttend"); Controls.Add(destination);
@@ -81,6 +83,7 @@ sealed class Installer : Form {
             dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
             dynamic shortcut = shell.CreateShortcut(path);
             shortcut.TargetPath = Path.Combine(root, "InAttend.exe"); shortcut.WorkingDirectory = root;
+            shortcut.IconLocation = Path.Combine(root, "InAttend.exe") + ",0";
             shortcut.Description = "Start InAttend"; shortcut.Save(); return true;
         } catch { return false; }
     }

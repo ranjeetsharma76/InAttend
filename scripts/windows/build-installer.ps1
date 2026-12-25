@@ -31,7 +31,9 @@ Invoke-WebRequest -Uri "https://raw.githubusercontent.com/nodejs/node/v$version/
 if((Get-Item -LiteralPath $licensePath).Length -lt 10000 -or (Get-Content -LiteralPath $licensePath -TotalCount 1) -notmatch 'Node.js is licensed'){throw 'Node.js license is incomplete.'}
 $compiler=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if(!(Test-Path -LiteralPath $compiler)){throw '.NET Framework compiler not found.'}
-& $compiler /nologo /target:winexe /platform:x64 /reference:System.Windows.Forms.dll "/out:$(Join-Path $stage 'InAttend.exe')" (Join-Path $root 'scripts\windows\InAttendLauncher.cs')
+$brandIcon=Join-Path $root 'public\favicon.ico'
+if(!(Test-Path -LiteralPath $brandIcon)){throw 'Windows brand icon is missing. Run scripts/generate-brand-icons.ps1.'}
+& $compiler /nologo /target:winexe /platform:x64 /reference:System.Windows.Forms.dll "/win32icon:$brandIcon" "/out:$(Join-Path $stage 'InAttend.exe')" (Join-Path $root 'scripts\windows\InAttendLauncher.cs')
 if($LASTEXITCODE -ne 0){throw 'Application launcher compilation failed.'}
 $stagePrefix=$stage.TrimEnd('\')+'\'
 $uninstallManifest=Join-Path $buildRoot 'uninstall-manifest.txt'
@@ -42,7 +44,7 @@ $uninstallFiles=@(Get-ChildItem -LiteralPath $stage -File -Recurse -Force | ForE
  $relative
 })
 [IO.File]::WriteAllLines($uninstallManifest,[string[]]$uninstallFiles,[Text.UTF8Encoding]::new($false))
-& $compiler /nologo /target:winexe /platform:x64 /reference:System.Windows.Forms.dll /reference:Microsoft.CSharp.dll "/resource:$uninstallManifest,uninstall-manifest.txt" "/out:$(Join-Path $stage 'UninstallInAttend.exe')" (Join-Path $root 'scripts\windows\InAttendUninstaller.cs')
+& $compiler /nologo /target:winexe /platform:x64 /reference:System.Windows.Forms.dll /reference:Microsoft.CSharp.dll "/win32icon:$brandIcon" "/resource:$uninstallManifest,uninstall-manifest.txt" "/out:$(Join-Path $stage 'UninstallInAttend.exe')" (Join-Path $root 'scripts\windows\InAttendUninstaller.cs')
 if($LASTEXITCODE -ne 0){throw 'Uninstaller compilation failed.'}
 $payload=Join-Path $buildRoot 'payload.zip'
 $out=[IO.File]::Open($payload,[IO.FileMode]::CreateNew)
@@ -64,7 +66,7 @@ $releaseDir=Join-Path $root '.data\releases';New-Item -ItemType Directory -Path 
 $suffix=if($dirty){'-development-'+[guid]::NewGuid().ToString('N').Substring(0,8)}else{''}
 $installer=Join-Path $releaseDir ('InAttend-Setup-'+$revision.Substring(0,7)+$suffix+'.exe')
 if(Test-Path -LiteralPath $installer){throw 'Installer already exists; refusing to overwrite it.'}
-& $compiler /nologo /target:winexe /platform:x64 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:Microsoft.CSharp.dll "/resource:$payload,payload.zip" "/out:$installer" (Join-Path $root 'scripts\windows\InAttendInstaller.cs')
+& $compiler /nologo /target:winexe /platform:x64 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:Microsoft.CSharp.dll "/win32icon:$brandIcon" "/resource:$payload,payload.zip" "/out:$installer" (Join-Path $root 'scripts\windows\InAttendInstaller.cs')
 if($LASTEXITCODE -ne 0){throw 'Installer compilation failed.'}
 $check=Start-Process -FilePath $installer -ArgumentList '--verify-payload' -WindowStyle Hidden -Wait -PassThru
 if($check.ExitCode -ne 0){throw 'Installer payload verification failed.'}

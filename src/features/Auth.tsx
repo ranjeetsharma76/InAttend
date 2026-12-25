@@ -4,7 +4,7 @@ import {CompanyBrandMark,type CompanyBranding} from '../components/brand/Company
 import {useEffect,useState,type FormEvent} from 'react';
 import {api} from '../api';
 import {SetupWizard} from './SetupWizard';
-import loginBackdrop from '../assets/images/login_corporate_backdrop_1797171275545.jpg';
+import loginBackdrop from '../assets/images/inattend-insights.jpg';
 
 const REMEMBER_KEY='inattend.remember.username';
 

@@ -1,5 +1,5 @@
-const CACHE_NAME = 'inattend-shell-v7';
-const STATIC_ASSETS = ['/manifest.webmanifest', '/favicon.svg', '/icon.svg', '/pwa-192x192.png', '/pwa-512x512.png', '/apple-touch-icon.png'];
+const CACHE_NAME = 'inattend-shell-v8';
+const STATIC_ASSETS = ['/manifest.webmanifest', '/favicon.svg', '/favicon.ico', '/icon.svg', '/pwa-192x192.png', '/pwa-512x512.png', '/pwa-maskable-512x512.png', '/apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -43,6 +43,7 @@ self.addEventListener('fetch', (event) => {
   const isStaticAsset =
     url.pathname.startsWith('/assets/') ||
     url.pathname.endsWith('.png') ||
+    url.pathname.endsWith('.ico') ||
     url.pathname.endsWith('.svg') ||
     url.pathname.endsWith('.woff2') ||
     url.pathname === '/manifest.webmanifest';

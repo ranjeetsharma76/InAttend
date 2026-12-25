@@ -18,6 +18,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
 OutputDir=..\dist
 OutputBaseFilename=InAttend-Setup-{#MyAppVersion}
+SetupIconFile=..\public\favicon.ico
 Compression=lzma2/fast
 SolidCompression=yes
 Uninstallable=yes
@@ -32,7 +33,7 @@ Source: "..\package.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\package-lock.json"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\InAttend Web Console"; Filename: "http://localhost:3000"
+Name: "{group}\InAttend Web Console"; Filename: "http://localhost:3000"; IconFilename: "{app}\dist\favicon.ico"
 Name: "{group}\Uninstall InAttend"; Filename: "{uninstallexe}"
 
 [Run]
