@@ -75,12 +75,17 @@ static class InAttendUninstaller {
         }
         return false;
     }
+    public static bool IsOwnedShortcut(string root,string target,string arguments) {
+        if(String.Equals(target,Path.Combine(root,"InAttend.exe"),StringComparison.OrdinalIgnoreCase)&&String.IsNullOrEmpty(arguments))return true;
+        string perUser=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"InAttend\Launcher\InAttend.exe");
+        return String.Equals(target,perUser,StringComparison.OrdinalIgnoreCase)&&String.Equals(arguments,"--install-root \""+root+"\"",StringComparison.OrdinalIgnoreCase);
+    }
     static void RemoveShortcut(string root) {
         string shortcut = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "InAttend.lnk");
         if (!File.Exists(shortcut)) return;
         dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
         dynamic link = shell.CreateShortcut(shortcut);
-        if (String.Equals((string)link.TargetPath, Path.Combine(root, "InAttend.exe"), StringComparison.OrdinalIgnoreCase)) File.Delete(shortcut);
+        if (IsOwnedShortcut(root,(string)link.TargetPath,(string)link.Arguments)) File.Delete(shortcut);
     }
     static void RemoveRegistration(string root) {
         string key = RegistryRoot + RegistrationName(root);

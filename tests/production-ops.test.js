@@ -63,6 +63,7 @@ test('uninstaller removes only manifest files and protects configuration and unr
   writeFileSync(join(root,'.inattend-installation'),'InAttend installation v1');writeFileSync(join(root,'dist','index.html'),'application');writeFileSync(join(root,'runtime','node.exe'),'application');
   for(const [name,value] of [['.env.mssql','config'],['.data/secrets/secret.dpapi','credential'],['notes.txt','user file']])writeFileSync(join(root,name),value);
   const run=mode=>spawnSync(fixture,[mode,root],{windowsHide:true,timeout:10000}).status;
+  assert.equal(run('ownership'),0);
   assert.equal(run('registration'),0);
   assert.equal(run('traversal'),1);assert.equal(run('protected'),1);assert.equal(existsSync(join(root,'dist','index.html')),true);
   assert.equal(run('valid'),0);assert.equal(existsSync(join(root,'dist','index.html')),false);assert.equal(existsSync(join(root,'runtime','node.exe')),false);

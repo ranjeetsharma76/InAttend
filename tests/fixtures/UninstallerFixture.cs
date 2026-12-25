@@ -5,6 +5,14 @@ using Microsoft.Win32;
 static class UninstallerFixture {
     static int Main(string[] args) {
         try {
+            if (args[0] == "ownership") {
+                var root=args[1];var perUser=System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"InAttend\Launcher\InAttend.exe");
+                if(!InAttendUninstaller.IsOwnedShortcut(root,System.IO.Path.Combine(root,"InAttend.exe"),""))return 10;
+                if(!InAttendUninstaller.IsOwnedShortcut(root,perUser,"--install-root \""+root+"\""))return 11;
+                if(InAttendUninstaller.IsOwnedShortcut(root,perUser,"--install-root \"C:\\Elsewhere\""))return 12;
+                if(InAttendUninstaller.IsOwnedShortcut(root,System.IO.Path.Combine(root,"Unrelated.exe"),""))return 13;
+                return 0;
+            }
             if (args[0] == "registration") {
                 string key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\" + InAttendUninstaller.RegistrationName(args[1]);
                 if (Registry.CurrentUser.OpenSubKey(key) != null) return 3;
