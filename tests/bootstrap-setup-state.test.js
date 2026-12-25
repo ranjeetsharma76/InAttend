@@ -12,6 +12,7 @@ import {bootstrapTriggerHealthMigration} from '../server/modules/attendance/boot
 import {parseMssqlSetupState,readSetupState} from '../server/bootstrap-discovery.js';
 import {openDatabase} from '../server/database.js';
 import {createApp} from '../server/app.js';
+import {isMssqlStartupReady} from '../shared/setupStartup.js';
 
 const baseRow=(extra={})=>({
  user_count:'0',
@@ -110,6 +111,23 @@ test('SQLite readSetupState matches empty, recovery, and complete states',async(
   assert.equal(recovery.setupRequired,false);
   assert.equal(recovery.setupRecoveryRequired,true);
  }finally{await db.close()}
+});
+
+test('SQL setup completion exposes the running provider and only reports ready for a healthy SQL server',async()=>{
+ let row=baseRow();
+ const db={provider:'mssql',bootstrapIsSeparate:true,bootstrapSetupState:async()=>[row],query:async()=>{throw Error('No branding fixture')}};
+ const server=createApp(db).listen(0,'127.0.0.1');
+ await new Promise(resolve=>server.once('listening',resolve));
+ const status=async()=>await (await fetch(`http://127.0.0.1:${server.address().port}/api/status`)).json();
+ try{
+  const empty=await status();assert.equal(empty.dbProvider,'mssql');assert.equal(isMssqlStartupReady(empty),false);
+  row=baseRow({user_count:1,active_system_admin_count:1,has_companies:1,has_setup_lock:1});
+  const ready=await status();assert.equal(ready.dbProvider,'mssql');assert.equal(isMssqlStartupReady(ready),true);
+  row=baseRow({has_companies:1});
+  const recovery=await status();assert.equal(recovery.setupRecoveryRequired,true);assert.equal(isMssqlStartupReady(recovery),false);
+  assert.equal(isMssqlStartupReady({dbProvider:'sqlite',setupRequired:false,setupRecoveryRequired:false}),false);
+  assert.equal(isMssqlStartupReady({setupRequired:false,setupRecoveryRequired:false}),false);
+ }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve))}
 });
 
 test('mssql /api/status and /api/setup use setup-state proc and enforce recovery without PII',async()=>{

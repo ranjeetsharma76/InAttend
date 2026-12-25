@@ -2,6 +2,7 @@ import {InAttendLogo} from '../components/brand/InAttendLogo';
 import {Check, Database, HardDrive, ShieldCheck, Settings2} from 'lucide-react';
 import {useEffect, useRef, useState, type FormEvent} from 'react';
 import {api} from '../api';
+import {isMssqlStartupReady} from '../../shared/setupStartup.js';
 
 const sqliteSteps=['Database','Organization','Administrator','Review'] as const;
 const mssqlSteps=['Database','Connection','Administrator','Organization','Review & Finish'] as const;
@@ -284,8 +285,8 @@ export function SetupWizard({setupEnabled,dbProvider,onComplete}:{setupEnabled:b
     for(let i=0;i<25;i++){
       await new Promise(r=>setTimeout(r,800));
       try{
-        const st=await api<{setupRequired?:boolean;dbProvider?:string}>('/status');
-        if(st&&st.setupRequired===false&&st.dbProvider==='mssql'){window.location.href='/';return}
+        const st=await api<{setupRequired?:boolean;setupRecoveryRequired?:boolean;dbProvider?:string}>('/status');
+        if(isMssqlStartupReady(st)){window.location.href='/';return}
       }catch{}
     }
     setSwitching(false);
