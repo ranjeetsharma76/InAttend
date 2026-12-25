@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {resolve} from 'node:path';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
 import {createManagedSqlSetup,verifyManagedSqlRuntime} from '../server/setup-mssql-managed-login.js';
 
 const target={server:'test-server',port:1433,instance:'',database:'fresh',encrypt:true,trustServerCertificate:false};
@@ -35,6 +39,30 @@ test('failed cleanup retains the protected receipt',async()=>{
 test('interrupted setup can recover the generated login from its protected receipt',async()=>{
  const f=fixture(),r=await f.manager.prepare(target);assert.deepEqual(await f.manager.recover(r.managedId),{status:'removed',username:r.username});assert.equal(f.records.size,0);
  await assert.rejects(f.manager.recover('../other'));
+});
+test('managed setup stores and removes its receipt using Windows DPAPI',{skip:process.platform!=='win32'},async()=>{
+ const directory=await mkdtemp(join(tmpdir(),'inattend-managed-login-test-'));
+ try{
+  const sid=execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command','[Security.Principal.WindowsIdentity]::GetCurrent().User.Value'],{encoding:'utf8'}).trim();
+  execFileSync('icacls.exe',[directory,'/inheritance:r','/grant:r',`*${sid}:(OI)(CI)F`],{stdio:'ignore'});
+  const invoke=async op=>op==='inspect'?JSON.stringify({serverName:'fixture',operatorSid:'0x0102'}):op==='create'?'ok':'removed';
+  const manager=createManagedSqlSetup({directory,invoke}),result=await manager.prepare(target);
+  const path=join(directory,`setup-managed-${result.managedId}.dpapi`),bytes=await readFile(path);
+  const cfg={...target,authMode:'sql',username:result.username,password:''},resolved=await manager.resolve(result.managedId,cfg);
+  assert.equal(bytes.includes(Buffer.from(resolved.password)),false);
+  await manager.remove(result.managedId,cfg);await assert.rejects(readFile(path),{code:'ENOENT'});
+ }finally{await rm(directory,{recursive:true,force:true})}
+});
+test('SQL Server accepts the managed-login batches in parse-only mode',{skip:process.platform!=='win32'||!process.env.INATTEND_SQL_PARSE_SERVER},async()=>{
+ const source=await readFile('scripts/windows/managed-sql-setup-login.ps1','utf8');
+ const lines=[...source.matchAll(/\$command\.CommandText="(.*?)"/g)].map(m=>m[1]);
+ const create=lines.find(line=>line.includes('CREATE LOGIN [$login]'));
+ const remove=lines.find(line=>line.includes('DROP LOGIN [$login]'));
+ assert.ok(create&&remove);
+ for(const sql of [create,remove]){
+  const text=sql.replaceAll('$($d.password)','Ia!'+ 'A'.repeat(32)+'9z').replaceAll('$login','inattend_setup_'+ 'a'.repeat(32)).replaceAll('$sid','0x'+ 'B'.repeat(32)).replaceAll('$database','inattend_parse_fixture');
+  execFileSync('sqlcmd.exe',['-S',process.env.INATTEND_SQL_PARSE_SERVER,'-E','-b','-d','master','-Q','SET PARSEONLY ON; '+text],{encoding:'utf8',timeout:15000});
+ }
 });
 test('permanent runtime identity must connect to the right database with an active administrator before cleanup',async()=>{
  const state={has_view_definition:1,enabled_rls_policies:0,expected_triggers:5,healthy_triggers:5,user_count:1,active_system_admin_count:1,has_companies:1,has_tenants:1,has_setup_lock:1};
